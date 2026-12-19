@@ -72,11 +72,15 @@ To run the study checks individually, or to inspect the complete timing breakdow
 
 ```sh
 python3 -m scripts.verify_policy_study web --repeat
-python3 -m scripts.policy_timing docs/results/policy-repeat-collection.json --plan docs/results/policy-repeat-plan.json
+python3 -m scripts.policy_timing docs/results/policy-repeat-collection.json --plan docs/results/policy-repeat-plan.json --recorded-sources
 node --test tests/browser/policy-recordings.test.js
 ```
 
-The [verifier](../scripts/verify_policy_study.py) checks each decompressed CSV against the SHA-256 in its summary, validates that the windows do not overlap and recomputes counts, dollar totals and switch records for 192 combinations per run. The [timing audit](../scripts/policy_timing.py) checks the recorded batch counts and nearest-rank percentiles. With `--plan` it also checks that the plan predates the capture and the checkout matches the 16 recorded hashes. Future code changes will fail that last check. Omit the flag to inspect the historical timings alone.
+The [verifier](../scripts/verify_policy_study.py) checks each decompressed CSV against the SHA-256 in its summary, validates that the windows do not overlap and recomputes counts, dollar totals and switch records for 192 combinations per run. The [timing audit](../scripts/policy_timing.py) checks batch counts, nearest-rank percentiles and whether the plan predates the capture.
+
+**Which code produced these results?** The original study could reconnect a quiet Bitfinex book after 45 seconds despite valid heartbeats. That could interrupt its routing history. The [live adapter](../web/depth.mjs) now keeps the connection open while the quote still expires after 10 seconds. The published observations and hashes are unchanged.
+
+`make verify-routing` uses `--recorded-sources` to verify the [original depth adapter](results/policy-repeat-sources/web/depth.mjs) and the 15 unchanged files against the locked plan. The audit names every archived file it reads. Omit `--recorded-sources` to compare the current checkout directly. That strict check reports the expected mismatch for `web/depth.mjs`. Omit both flags to inspect timings alone.
 
 Both archives preserve decisions and outcomes. They omit the full order books and rolling history. To reproduce one quote and the downside estimate from the books themselves, use the [separate BTC example](EXECUTION.md#when-the-routers-disagree). Its selection rule looked for a disagreement between the policies, and it contributes no rows to either benchmark.
 

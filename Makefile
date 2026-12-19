@@ -57,7 +57,7 @@ PYTHON ?= python3
 verify-routing:
 	@$(PYTHON) -B -S -m scripts.verify_policy_study web --repeat
 	@$(PYTHON) -B -S -m scripts.policy_timing docs/results/policy-repeat-collection.json \
-		--plan docs/results/policy-repeat-plan.json --brief
+		--plan docs/results/policy-repeat-plan.json --recorded-sources --brief
 	@node scripts/verify_execution.mjs web/router-example.json
 	@node scripts/verify_execution.mjs web/router-decision-example.json
 	@node --test --test-reporter=spec tests/browser/decision-figure.test.js \

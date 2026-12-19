@@ -200,6 +200,8 @@ The [price chart guide](PRICE-CHART.md) covers adjustable studies, venue spreads
 
 The depth adapter starts each connection with an empty book and waits for a snapshot. Coinbase supplies a full snapshot. Kraken uses 25 levels per side and a checksum over the first ten. Bitfinex provides sequenced updates. Bitstamp supplies replacement snapshots. An invalid update, crossed book, sequence gap or failed checksum clears the displayed depth and starts a new subscription.
 
+Bitfinex has separate connection and quote deadlines. The first snapshot must arrive within 15 seconds. Once the book opens, a valid heartbeat on its channel keeps the connection alive for another 45 seconds. Only a validated depth update refreshes the price timestamp. After 10 seconds without one, the router excludes that book until fresh depth arrives.
+
 The UI receives the nearest 25 price levels on each side at most five times a second. The grouping selector rounds bids down and asks up. The spread always comes from the ungrouped best prices. Switching venue or asset discards the old book. The selected exchange row uses this live bid and ask when available. Other rows use the most recent quote snapshot. Displayed cumulative quantities cover visible levels only.
 
 ### Paused trades during an outage

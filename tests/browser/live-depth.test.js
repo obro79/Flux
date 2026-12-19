@@ -8,6 +8,8 @@ async function setup(t, venue, asset = "BTC") {
   const { WSS_ORIGINS } = await import("../../web/feeds.mjs");
   const sockets = [],
     books = [],
+    samples = [],
+    updates = [],
     states = [];
   class Socket {
     sent = [];
@@ -36,13 +38,15 @@ async function setup(t, venue, asset = "BTC") {
     asset,
     onBook: (book) => books.push(book),
     onStatus: (state) => states.push(state),
+    onSample: (received) => samples.push(received),
+    onUpdate: (readTop) => updates.push(readTop),
   });
   t.after(stop);
   const [ws] = sockets;
   assert.ok(WSS_ORIGINS.includes(new URL(ws.url).origin));
   ws.onopen();
   assert.deepEqual(states, ["connecting"]);
-  return { ws, sockets, books, states, stop };
+  return { ws, sockets, books, states, samples, updates, stop };
 }
 
 function level(side, price, size) {
@@ -180,6 +184,66 @@ test("Bitfinex sequenced heartbeats, signed sizes and deleted asks", async (t) =
   assert.deepEqual(books[1].bids, [[100, 4]]);
   ws.receive([15, [100, 1, 6], 6]);
   assert.equal(states.at(-1), "retrying");
+});
+
+async function bitfinex(t, snapshot = true) {
+  const feed = await setup(t, "bitfinex");
+  feed.ws.receive({ event: "subscribed", channel: "book", symbol: "tBTCUSD", chanId: 15 });
+  if (snapshot) feed.ws.receive([15, [[100, 1, 2], [101, 1, -3]], 1]);
+  return feed;
+}
+
+test("Bitfinex heartbeats keep the connection alive without refreshing depth", async (t) => {
+  const { ws, books, states, samples, updates } = await bitfinex(t);
+  const received = Date.now();
+  for (const sequence of [2, 3, 4]) {
+    t.mock.timers.tick(20_000);
+    assert.ok(!ws.closed);
+    ws.receive([15, "hb", sequence]);
+  }
+  t.mock.timers.tick(44_999);
+  assert.deepEqual(states, ["connecting", "open"]);
+  assert.deepEqual(samples, [received]);
+  assert.equal(books.length, 1);
+  assert.equal(books[0].received, received);
+  assert.equal(updates.length, 1);
+  assert.equal(updates[0]().received, received);
+  t.mock.timers.tick(1);
+  assert.ok(ws.closed);
+  assert.equal(states.at(-1), "retrying");
+});
+
+test("Bitfinex heartbeats cannot postpone the initial snapshot deadline", async (t) => {
+  const { ws, states, books, samples, updates } = await bitfinex(t, false);
+  t.mock.timers.tick(14_000);
+  ws.receive([15, "hb", 1]);
+  t.mock.timers.tick(999);
+  assert.deepEqual(states, ["connecting"]);
+  t.mock.timers.tick(1);
+  assert.ok(ws.closed);
+  assert.equal(states.at(-1), "retrying");
+  assert.deepEqual([books, samples, updates], [[], [], []]);
+});
+
+test("Bitfinex ignores heartbeats from another channel for the open socket deadline", async (t) => {
+  const { ws, states } = await bitfinex(t);
+  t.mock.timers.tick(44_000);
+  ws.receive([16, "hb", 2]);
+  t.mock.timers.tick(999);
+  assert.equal(states.at(-1), "open");
+  t.mock.timers.tick(1);
+  assert.ok(ws.closed);
+  assert.equal(states.at(-1), "retrying");
+});
+
+test("Bitfinex retries immediately on a gap in heartbeat sequence numbers", async (t) => {
+  const { ws, states, sockets } = await bitfinex(t);
+  ws.receive([15, "hb", 2]);
+  ws.receive([15, "hb", 4]);
+  assert.ok(ws.closed);
+  assert.equal(states.at(-1), "retrying");
+  t.mock.timers.tick(2100);
+  assert.equal(sockets.length, 2);
 });
 
 test("hidden changes and reverted bursts do not republish the visible 25 levels", async (t) => {

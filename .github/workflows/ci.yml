@@ -23,6 +23,7 @@ jobs:
           copy="$RUNNER_TEMP/flux-crlf"
           git -c core.autocrlf=true checkout-index --all --prefix="$copy/"
           diff -qr web "$copy/web"
+          diff -qr docs/results/policy-repeat-sources "$copy/docs/results/policy-repeat-sources"
           for input in tests/browser/policy-study.cjs docs/routing-decision*.svg docs/results/*.csv; do
             cmp "$input" "$copy/$input"
           done
@@ -101,7 +102,8 @@ jobs:
           uv run pytest -q
           node --test tests/browser/*.test.js
           uv run python -m scripts.verify_policy_study web --repeat
-          uv run python -m scripts.policy_timing docs/results/policy-repeat-collection.json
+          uv run python -m scripts.policy_timing docs/results/policy-repeat-collection.json \
+            --plan docs/results/policy-repeat-plan.json --recorded-sources --brief
       - name: Compare the same trades with two grace windows
         run: |
           result=0

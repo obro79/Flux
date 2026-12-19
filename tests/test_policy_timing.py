@@ -99,10 +99,69 @@ def plan(tmp_path):
 
 
 def test_plan_checks_source_bytes(plan, collection, tmp_path):
-    assert timing.verify_plan(plan, collection, tmp_path) == 1
+    assert timing.verify_plan(plan, collection, tmp_path) == {"verifiedSources": 1, "archivedSources": []}
     (tmp_path / "web/router.mjs").write_bytes(b"changed")
     with pytest.raises(ValueError, match="digest mismatch"):
         timing.verify_plan(plan, collection, tmp_path)
+
+
+def test_recorded_sources_require_plan(monkeypatch, capsys):
+    monkeypatch.setattr(sys, "argv", ["policy_timing", "collection.json", "--recorded-sources"])
+    with pytest.raises(SystemExit):
+        timing.main()
+    assert "--recorded-sources requires --plan" in capsys.readouterr().err
+
+
+def test_recorded_sources_report_exact_overrides(plan, collection, tmp_path, monkeypatch, capsys):
+    name = "web/depth.mjs"
+    plan["sha256"][name] = hashlib.sha256(b"original").hexdigest()
+    archived = tmp_path / timing.ARCHIVE / name
+    archived.parent.mkdir(parents=True)
+    archived.write_bytes(b"original")
+    (tmp_path / name).write_bytes(b"updated")
+    with pytest.raises(ValueError, match="digest mismatch for web/depth.mjs"):
+        timing.verify_plan(plan, collection, tmp_path)
+
+    monkeypatch.setattr(timing, "ROOT", tmp_path)
+    inputs = tmp_path / "collection.json"
+    lock = tmp_path / "plan.json"
+    inputs.write_text(json.dumps(collection))
+    lock.write_text(json.dumps(plan))
+    argv = ["policy_timing", str(inputs), "--plan", str(lock), "--recorded-sources"]
+    monkeypatch.setattr(sys, "argv", argv)
+    timing.main()
+    report = json.loads(capsys.readouterr().out)
+    assert report["verifiedSources"] == 2
+    assert report["archivedSources"] == [name]
+    monkeypatch.setattr(sys, "argv", [*argv, "--brief"])
+    timing.main()
+    output = capsys.readouterr().out
+    assert "Verified 2 source hashes" in output
+    assert name in output and "web/router.mjs" not in output
+
+    (tmp_path / "web/router.mjs").unlink()
+    with pytest.raises(ValueError, match="missing source"):
+        timing.verify_plan(plan, collection, tmp_path, recorded_sources=True)
+
+
+@pytest.mark.parametrize("invalid", ["tampered", "linked", "dangling", "directory", "linked-parent"])
+def test_bad_archive_cannot_fall_back_to_matching_checkout(plan, collection, tmp_path, invalid):
+    target = tmp_path / "web/router.mjs"
+    archived = tmp_path / timing.ARCHIVE / "web/router.mjs"
+    archived.parent.parent.mkdir(parents=True)
+    if invalid == "linked-parent":
+        archived.parent.symlink_to(target.parent, target_is_directory=True)
+    else:
+        archived.parent.mkdir()
+        if invalid == "tampered":
+            archived.write_bytes(b"changed")
+        elif invalid == "directory":
+            archived.mkdir()
+        else:
+            archived.symlink_to(target if invalid == "linked" else tmp_path / "missing")
+    assert timing.verify_plan(plan, collection, tmp_path)["archivedSources"] == []
+    with pytest.raises(ValueError, match="source"):
+        timing.verify_plan(plan, collection, tmp_path, recorded_sources=True)
 
 
 @pytest.mark.parametrize("stamp", ["2026-12-18T19:00:01Z", "2026-12-18T19:00:02Z", "2026-12-18T19:00:00"])
@@ -119,3 +178,5 @@ def test_plan_rejects_unrelated_and_linked_sources(plan, collection, tmp_path):
         plan["sha256"] = {name: hashlib.sha256(b"test").hexdigest()}
         with pytest.raises(ValueError, match="source"):
             timing.verify_plan(plan, collection, tmp_path)
+        with pytest.raises(ValueError, match="source"):
+            timing.verify_plan(plan, collection, tmp_path, recorded_sources=True)

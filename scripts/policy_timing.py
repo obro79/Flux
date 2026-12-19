@@ -5,12 +5,14 @@ import hashlib
 import json
 import math
 import re
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 
 from scripts.pack_policy_study import ASSETS, CONFIGS, integer, require, unique
 
 ROOT = Path(__file__).resolve().parents[1]
+ARCHIVE = Path("docs/results/policy-repeat-sources")
 
 
 def utc(text):
@@ -19,20 +21,41 @@ def utc(text):
     return stamp
 
 
-def verify_plan(plan, collection, root=ROOT):
+def source_file(root: Path, relative: Path) -> Path | None:
+    # Only genuine absence permits using the checkout. Reject even dangling
+    # links before following any directory beneath the repository root.
+    path = root
+    for part in relative.parts:
+        path /= part
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return None
+        require(not stat.S_ISLNK(mode) and path.resolve() == path, f"linked source {relative}")
+    require(stat.S_ISREG(mode), f"invalid source {relative}")
+    return path
+
+
+def verify_plan(plan, collection, root=ROOT, *, recorded_sources=False):
+    """Verify the checkout by default. Report every archived source used on request."""
     require(utc(plan["lockedUtc"]) < utc(collection["startedAt"]), "plan must precede collection")
     sources = plan["sha256"]
     require(isinstance(sources, dict) and sources, "missing plan digests")
     root = root.resolve()
+    archived = []
     for name, digest in sources.items():
         allowed = name in ("tests/browser/policy-study.cjs", "web/vercel.json") or re.fullmatch(
             r"web/[a-z0-9-]+\.mjs", name
         )
         require(allowed, f"invalid plan source {name}")
-        path = root / name
-        require(path.resolve() == path and path.is_file(), f"missing or linked source {name}")
+        path = source_file(root, ARCHIVE / name) if recorded_sources else None
+        if path is None:
+            path = source_file(root, Path(name))
+            require(path is not None, f"missing source {name}")
+        else:
+            archived.append(name)
         require(hashlib.sha256(path.read_bytes()).hexdigest() == digest, f"source digest mismatch for {name}")
-    return len(sources)
+    return {"verifiedSources": len(sources), "archivedSources": archived}
 
 
 def stats(times, skips, interrupted):
@@ -90,13 +113,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("collection", type=Path)
     parser.add_argument("--plan", type=Path, help="Check the lock time and source hashes against this checkout")
+    parser.add_argument(
+        "--recorded-sources", action="store_true", help=f"Check recorded files in {ARCHIVE} where present"
+    )
     parser.add_argument("--brief", action="store_true", help="Print combined timings in plain text")
     args = parser.parse_args()
+    if args.recorded_sources and not args.plan:
+        parser.error("--recorded-sources requires --plan")
     try:
         collection = read(args.collection)
         report = summarize(collection)
         if args.plan:
-            report["verifiedSources"] = verify_plan(read(args.plan), collection)
+            audit = verify_plan(read(args.plan), collection, root=ROOT, recorded_sources=args.recorded_sources)
+            report.update(audit)
         if args.brief:
             overall = report["overall"]
             print(f"Browser planning time across {overall['batches']:,} batches of {len(CONFIGS)} scenarios")
@@ -104,6 +133,8 @@ def main():
             print(f"  Excluded {overall['skips']:,} skips and {overall['interrupted']:,} interruptions")
             if args.plan:
                 print(f"  Verified {report['verifiedSources']} source hashes against the pre-recorded plan")
+                if report["archivedSources"]:
+                    print(f"  Archived sources in {ARCHIVE}: {', '.join(report['archivedSources'])}")
             return
         print(json.dumps(report, indent=2, allow_nan=False))
     except (OSError, KeyError, TypeError, ValueError, OverflowError) as error:

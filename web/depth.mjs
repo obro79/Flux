@@ -3,6 +3,7 @@ import { symbols, bitfinexSymbol } from "./catalog.mjs";
 // Read-only spot level 2. Each connection starts with empty state and requires
 // its own snapshot. A malformed delta invalidates the entire session.
 const MAX_LEVELS = 100_000; // Coinbase sends the full resting book.
+// A reader returns "depth", "heartbeat", or false for an unrelated frame.
 const venues = {
   coinbase: {
     url: "wss://advanced-trade-ws.coinbase.com",
@@ -22,7 +23,7 @@ const venues = {
         }
         book.finish();
       }
-      return true;
+      return "depth";
     },
   },
   kraken: {
@@ -47,7 +48,7 @@ const venues = {
         book.finish(25);
         if (checksum(book) !== data.checksum) throw new Error("Kraken checksum mismatch");
       }
-      return true;
+      return "depth";
     },
   },
   bitstamp: {
@@ -73,7 +74,7 @@ const venues = {
         }
       }
       book.finish(25);
-      return true;
+      return "depth";
     },
   },
   bitfinex: {
@@ -108,7 +109,8 @@ const venues = {
       if (!Array.isArray(frame) || frame[0] !== book.channel) return false;
       const [, data, sequence] = frame;
       book.advance(sequence);
-      if (data === "hb") return false;
+      // A heartbeat counts only after the initial snapshot and sequence check.
+      if (data === "hb") return book.ready ? "heartbeat" : false;
       const snapshot = Array.isArray(data[0]);
       book.begin(snapshot ? "snapshot" : "update");
       for (const [price, count, amount] of snapshot ? data : [data]) {
@@ -117,7 +119,7 @@ const venues = {
         book.set(amount > 0 ? "bids" : "asks", price, count === 0 ? 0 : Math.abs(amount));
       }
       book.finish();
-      return true;
+      return "depth";
     },
   },
 };
@@ -317,14 +319,17 @@ export function subscribeDepth({ venue, asset, onBook, onStatus = () => {}, onSa
         if (typeof data !== "string" || data.length > 16_000_000) throw new Error("Unexpected frame");
         // Preserve Kraken decimal scale before JSON.parse converts numbers.
         if (venue === "kraken") data = data.replace(/("(?:price|qty)"\s*:\s*)(\d+(?:\.\d+)?)/g, '$1"$2"');
-        if (!feed.read(book, JSON.parse(data), asset)) return;
+        const kind = feed.read(book, JSON.parse(data), asset);
+        if (!kind) return;
         if (!book.ready) throw new Error("Waiting for snapshot");
+        watchdog(45_000);
+        // Transport liveness cannot refresh a quote or enter the router's history.
+        if (kind === "heartbeat") return;
       } catch {
         fail();
         return;
       }
       received = now;
-      watchdog(45_000);
       const first = opened === undefined;
       if (first) {
         opened = now;

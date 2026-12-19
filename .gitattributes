@@ -1,5 +1,6 @@
 # Preserve deployment inputs, pinned study sources and generated figures.
 web/** text=auto eol=lf
+*.mjs text eol=lf
 *.cjs text eol=lf
 *.svg text eol=lf
 *.csv -text whitespace=cr-at-eol

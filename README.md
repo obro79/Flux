@@ -37,7 +37,7 @@ Follow BTC, ETH, SOL, XRP, DOGE, ADA, LINK, AVAX, LTC, SUI, XLM and DOT against 
 
 Each run covers three minutes per market. Sixteen scenarios share each snapshot. These are simulations on public depth with hypothetical fees and arrival times. [Check the method, raw observations and limits](docs/ROUTING-BENCHMARK.md). Open [Heatmap](https://flux-markets.vercel.app/policy.html?view=matrix&run=repeat) to inspect an order, or [Risk test](https://flux-markets.vercel.app/policy.html?view=risk&run=repeat) to change how much downside the router tolerates.
 
-**Verify the numbers offline.** From this source snapshot, run `make verify-routing` with Python 3.12+ and Node 22+. It recalculates results from both CSVs, verifies the 16 source hashes fixed before the second run and replays the two recorded orders. The [checks](docs/ROUTING-BENCHMARK.md#verify-the-published-study) use only the standard libraries.
+**Verify the numbers offline.** Run `make verify-routing` with Python 3.12+ and Node 22+. It recalculates both CSVs, verifies the 16 source hashes fixed before the repeat and replays two recorded orders. The [audit](docs/ROUTING-BENCHMARK.md#verify-the-published-study) uses the original depth adapter from before the Bitfinex heartbeat fix and 15 unchanged source files. It needs only the standard libraries.
 
 [Replay a recorded 5 BTC buy](https://flux-markets.vercel.app/study.html#replay). The split initially beat the best complete single-venue quote by **$22.80** after modeled fees. It led by **$4.52 at 250 ms** and trailed by **$4.02 at one second**. Select a bar, change the fee tier or set different delays by venue. This example uses public depth and a $1M prior volume assumption per exchange. No trades were placed.
 
