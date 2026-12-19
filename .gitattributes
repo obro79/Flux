@@ -1,6 +1,7 @@
-# The repeat plan pins source hashes. Preserve those bytes on Windows too.
-*.mjs text eol=lf
+# Preserve deployment inputs, pinned study sources and generated figures.
+web/** text=auto eol=lf
 *.cjs text eol=lf
+*.svg text eol=lf
 *.csv -text whitespace=cr-at-eol
 *.gz binary
 *.png binary

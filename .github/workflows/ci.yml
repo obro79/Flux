@@ -18,6 +18,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Preserve the public build and study inputs with automatic CRLF checkout
+        run: |
+          copy="$RUNNER_TEMP/flux-crlf"
+          git -c core.autocrlf=true checkout-index --all --prefix="$copy/"
+          diff -qr web "$copy/web"
+          for input in tests/browser/policy-study.cjs docs/routing-decision*.svg docs/results/*.csv; do
+            cmp "$input" "$copy/$input"
+          done
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
