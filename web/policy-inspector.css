@@ -1,0 +1,241 @@
+/* The order and switch timelines share a scale, cursor and receipt. */
+.scope-modes {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-left: auto;
+  border-bottom: 1px solid var(--border);
+}
+.scope-modes button {
+  gap: 4px;
+  color: var(--label);
+  height: 34px;
+  font-size: 12.5px;
+  line-height: 1.1;
+  box-shadow: 0 1px transparent;
+}
+.scope-modes button[aria-pressed="true"] {
+  box-shadow: 0 2px var(--line);
+  color: var(--ink);
+}
+.scope-modes span {
+  font-variant-numeric: tabular-nums;
+  color: var(--label);
+}
+.scope-modes button[aria-pressed="true"] span {
+  color: #87b2ff;
+}
+.scope-modes button:disabled {
+  opacity: 1;
+  color: var(--muted);
+}
+#orderStatus {
+  padding: 22px 0;
+  min-height: 190px;
+}
+#retryOrders {
+  height: 36px;
+  color: var(--line);
+  margin-top: 10px;
+}
+#inspectScope {
+  display: none;
+}
+#inspect > .inspect-title {
+  gap: 10px;
+}
+#inspect #tally button,
+#tally span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  line-height: 1.3;
+  font: inherit;
+  white-space: nowrap;
+}
+#inspect #tally button {
+  min-height: 34px;
+  align-items: center;
+  color: var(--soft);
+}
+#tally i {
+  width: 11px;
+}
+#tally svg {
+  width: 13px;
+  height: 13px;
+}
+#inspect #tally button:hover,
+.scope-modes button:enabled:hover {
+  color: var(--ink);
+}
+#tally b.missing {
+  color: #94baff;
+}
+#bars .gap {
+  stroke: #94baff;
+  stroke-width: 1.5;
+}
+#bars .isolated {
+  fill: #75a4ff;
+}
+#record .plan-note {
+  margin: 12px 0 14px;
+  color: var(--soft);
+}
+#record h3 {
+  padding: 12px 0;
+  font-size: 13px;
+  border-top: 1px solid var(--border);
+}
+#record :is(.plan-lines, .arrival-lines) {
+  row-gap: 9px;
+}
+#receipt > .inspect-title {
+  position: relative;
+  justify-content: flex-start;
+  column-gap: 5px;
+}
+#receipt .step {
+  margin-left: auto;
+}
+#shareDecision {
+  width: 30px;
+  height: 32px;
+  color: var(--label);
+}
+#shareDecision:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+#shareDecision svg {
+  width: 15px;
+  height: 15px;
+}
+#shareResult:not(:empty) {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 76px;
+  padding: 7px 11px;
+  background: #202631;
+  border: 1px solid #394355;
+  color: var(--ink);
+  font-size: 12px;
+  pointer-events: none;
+}
+#manualLink {
+  width: 100%;
+  min-width: 0;
+  margin: 8px 0 0;
+  padding: 9px;
+  color: var(--ink);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  font: 13px Desk, monospace;
+}
+#chartTip,
+#record dd,
+#position {
+  font-variant-numeric: tabular-nums;
+}
+#inspect .plot-value {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+@media (max-width: 929px) {
+  #benchmark #inspectScope {
+    display: block;
+    margin-bottom: 13px;
+    font-size: 12px;
+    color: var(--soft);
+  }
+  #inspect > .inspect-title {
+    height: 49px;
+  }
+  #inspect #backToTable {
+    flex: none;
+    width: 32px;
+  }
+  #inspect #moves {
+    height: clamp(154px, 21vh, 235px);
+  }
+  #inspect .step button {
+    width: 36px;
+    height: 34px;
+  }
+}
+@container (max-width: 414px) {
+  #marketName span {
+    display: none;
+  }
+  .scope-modes button {
+    flex-wrap: wrap;
+    row-gap: 0;
+    height: 40px;
+  }
+}
+@container (max-width: 365px) {
+  #marketName {
+    font-size: 16px;
+  }
+  #marketName svg {
+    width: 21px;
+    height: 21px;
+    margin-right: 6px;
+  }
+  #inspect > .inspect-title {
+    gap: 6px;
+  }
+  .picker {
+    gap: 1px;
+  }
+  .scope-modes {
+    gap: 10px;
+  }
+  .scope-modes button {
+    font-size: 12px;
+  }
+  #tally {
+    font-size: 11px;
+    gap: 2px;
+  }
+  #tally b {
+    margin-right: 0;
+    font-size: 13px;
+  }
+  #tally i {
+    width: 8px;
+  }
+  #orderModes button {
+    padding-inline: 6px;
+  }
+}
+@container (max-width: 350px) {
+  #benchmark #receipt h2 {
+    font-size: 14px;
+  }
+  #receipt > .inspect-title {
+    column-gap: 2px;
+  }
+  .scope-modes {
+    gap: 7px;
+  }
+  .scope-modes button {
+    font-size: 11.5px;
+  }
+  #tally i {
+    display: none;
+  }
+  #inspect #tally button {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-color: #424b57;
+  }
+  #inspect dd,
+  #inspect dt {
+    font-size: 12px;
+  }
+  #inspect .plot-value strong {
+    font-size: 22px;
+  }
+}

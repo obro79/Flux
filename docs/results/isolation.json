@@ -1,0 +1,33 @@
+{
+  "during_indicator_stop": {
+    "pause_seconds": 8,
+    "new_quotes": 248,
+    "accepted_candle_trades": 248,
+    "api_ready": "ok"
+  },
+  "after_restart": {
+    "new_indicator_trades": 337,
+    "websocket_fields": 12
+  },
+  "markets": [
+    "bitfinex/BTC-USD",
+    "bitfinex/ETH-USD",
+    "bitfinex/SOL-USD",
+    "bitstamp/BTC-USD",
+    "bitstamp/ETH-USD",
+    "bitstamp/SOL-USD",
+    "coinbase/BTC-USD",
+    "coinbase/ETH-USD",
+    "coinbase/SOL-USD",
+    "kraken/BTC-USD",
+    "kraken/ETH-USD",
+    "kraken/SOL-USD"
+  ],
+  "duration_seconds": 75.9,
+  "acks": {
+    "coinbase": 644,
+    "kraken": 135,
+    "bitstamp": 62,
+    "bitfinex": 75
+  }
+}

@@ -1,0 +1,303 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="dark" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'"
+    />
+    <title>Flux · Market replay</title>
+    <style>
+      /* STYLE */
+    </style>
+  </head>
+  <body>
+    <header>
+      <div class="bar wrap">
+        <div class="brand">
+          <svg width="33" height="30" viewBox="0 0 34 30" fill="currentColor" aria-hidden="true">
+            <path d="M8 2h25l-4 7H4zM4 12h22l-4 7H0zM4 22h10l-4 7H0z" /></svg
+          >Flux
+        </div>
+        <nav aria-label="Workspace">
+          <button data-page="replay" aria-current="page"><i data-icon="bars"></i>Replay</button>
+          <button data-page="audit"><i data-icon="compare"></i>Compare</button>
+          <button data-page="pipeline"><i data-icon="nodes"></i>Pipeline</button>
+          <button data-page="results"><i data-icon="speed"></i>Benchmarks</button>
+        </nav>
+        <div class="actions">
+          <span id="source"></span>
+          <button id="own"><i data-icon="file"></i>Use your CSV</button>
+          <a
+            class="icon"
+            aria-label="Flux on GitHub"
+            title="Flux on GitHub"
+            href="https://github.com/obro79/Flux"
+            target="_blank"
+            rel="noreferrer"
+            ><i data-icon="code"></i
+          ></a>
+        </div>
+      </div>
+    </header>
+    <main class="wrap">
+      <section id="replay" aria-label="Market replay">
+        <h1 class="sr-only">Market replay</h1>
+        <div class="summary">
+          <div class="instrument">
+            <div id="asset" aria-hidden="true"></div>
+            <label class="pick"
+              ><span id="product"></span><i data-icon="down"></i><span id="venue"></span
+              ><select aria-label="Market" id="market"></select
+            ></label>
+          </div>
+          <div class="quote">
+            <strong id="price"></strong>
+            <div class="priceChange"><span id="change"></span><small>Since open</small></div>
+          </div>
+          <dl>
+            <div>
+              <dt>Accepted</dt>
+              <dd id="accepted"></dd>
+            </div>
+            <div>
+              <dt>Duplicates</dt>
+              <dd id="duplicate"></dd>
+            </div>
+            <div>
+              <dt>Late</dt>
+              <dd id="late"></dd>
+            </div>
+            <div>
+              <dt>Invalid</dt>
+              <dd id="invalid"></dd>
+            </div>
+          </dl>
+          <button
+            id="download"
+            aria-label="Export candles"
+            title="Download all one-minute candles for this market"
+          >
+            <i data-icon="download"></i>Export 1m CSV
+          </button>
+        </div>
+        <div class="desk">
+          <div class="plot">
+            <div class="tools">
+              <div id="intervals" role="group" aria-label="Chart interval">
+                <button data-minutes="1" aria-pressed="true">1m</button>
+                <button data-minutes="5" aria-pressed="false">5m</button>
+                <button data-minutes="15" aria-pressed="false">15m</button>
+                <button data-minutes="60" aria-pressed="false">1h</button>
+              </div>
+              <button
+                class="vwap"
+                id="vwap"
+                aria-pressed="true"
+                title="Volume-weighted average price of each minute"
+              >
+                <span></span>VWAP
+              </button>
+              <button id="signals" aria-expanded="false" aria-controls="indicators">
+                <i data-icon="line"></i>Indicators
+              </button>
+              <div class="toggle" id="graphType">
+                <button aria-pressed="true" aria-label="Candlestick chart" title="Candles">
+                  <i data-icon="bars"></i>
+                </button>
+                <button aria-pressed="false" aria-label="Line chart" title="Line">
+                  <i data-icon="line"></i>
+                </button>
+              </div>
+            </div>
+            <div class="plotMeta">
+              <div id="readout"></div>
+              <span id="date"></span>
+            </div>
+        <section id="indicators" hidden aria-label="Indicator snapshots">
+          <div id="values"></div>
+          <p>
+            First arrivals count, even when late. Repeated IDs keep the previous values. A dash means the
+            window is warming up. Volatility is per trade.
+          </p>
+        </section>
+            <div id="canvas">
+              <canvas id="chart" role="img" tabindex="0" aria-label="One-minute prices and traded volume in UTC" aria-describedby="chartKeys"></canvas>
+              <div id="tip" hidden></div>
+              <span class="sr-only" id="chartKeys">Use left and right to inspect candles. Enter selects the last trade in that candle. Escape clears the crosshair.</span>
+            </div>
+          </div>
+          <aside>
+            <div class="tools">
+              <b>Trade tape</b>
+              <div class="toggle" id="filters">
+                <button aria-pressed="true">All</button><button aria-pressed="false">Rejected</button>
+              </div>
+            </div>
+            <div class="row columns">
+              <span>Time (UTC)</span><span id="priceHeading">Price</span><span id="sizeHeading">Size</span><span>Result</span>
+            </div>
+            <div id="tape" aria-label="Recent trades"></div>
+          </aside>
+        </div>
+        <div class="transport">
+          <div class="controls">
+            <button class="icon" id="restart" aria-label="Restart from first event" title="Restart">
+              <i data-icon="restart"></i>
+            </button>
+            <button class="icon primary" id="play" aria-label="Play" title="Play or pause (Space)">
+              <i data-icon="play"></i>
+            </button>
+            <button class="icon" id="next" aria-label="Next trade" title="Next trade (right arrow)">
+              <i data-icon="step"></i>
+            </button>
+            <label class="speed-picker">
+              <select id="speed" aria-label="Playback speed">
+                <option value="1">1×</option>
+                <option value="4">4×</option>
+                <option value="12">12×</option>
+              </select>
+              <i data-icon="down" aria-hidden="true"></i>
+            </label>
+          </div>
+          <div id="timeline">
+            <div id="ticks"></div>
+            <input type="range" min="0" value="0" id="seek" aria-label="Replay position" />
+          </div>
+          <div id="position"></div>
+          <button id="jump" title="Jump to the next duplicate, late or invalid row">
+            Next rejection<i data-icon="arrow"></i>
+          </button>
+        </div>
+        <section id="decision" aria-label="Current trade">
+          <div><span class="sub" id="lineNumber">Selected trade</span><strong id="tradeID"></strong></div>
+          <div><span class="sub">Event time</span><strong id="eventTime"></strong></div>
+          <div><span class="sub">Arrival time</span><strong id="arrival"></strong></div>
+          <div class="lag"><span class="sub">Arrival lag</span><strong id="lag"></strong></div>
+          <div class="explanation">
+            <span id="status"></span>
+            <div>
+              <div id="why"></div>
+              <button id="inspectDeadline" aria-haspopup="dialog" aria-controls="deadlineDialog" hidden>Inspect deadline<i data-icon="arrow"></i></button>
+              <button id="originalTrade" hidden></button>
+            </div>
+          </div>
+        </section>
+        <footer><span id="foot"></span><span><kbd>Space</kbd> Play or pause <kbd>←</kbd> <kbd>→</kbd> Step through trades</span></footer>
+      </section>
+      <!-- AUDIT -->
+      <section id="pipeline" class="story" hidden>
+        <h1>From trade to candle</h1>
+        <p>
+          Flux writes a minute of trades to PostgreSQL before it lets Kafka move past the data needed to
+          rebuild that minute.
+        </p>
+        <div class="flow" aria-label="Pipeline architecture">
+          <div class="node">
+            <i data-icon="line"></i><b>Exchange feeds</b
+            ><small>Coinbase · Kraken<br />Bitstamp · Bitfinex</small>
+          </div>
+          <i data-icon="arrow"></i>
+          <div class="node"><i data-icon="nodes"></i><b>Kafka</b><small>Keyed by venue and pair</small></div>
+          <i data-icon="fork"></i>
+          <div class="branches">
+            <div>
+              <div class="node accent"><b>Candle builder</b><small>OHLCV and VWAP</small></div>
+              <i data-icon="arrow"></i>
+              <div class="node"><b>PostgreSQL</b><small>REST history</small></div>
+            </div>
+            <div>
+              <div class="node"><b>Prices &amp; indicators</b><small>Two consumer groups</small></div>
+              <i data-icon="arrow"></i>
+              <div class="node"><b>Redis</b><small>WebSocket snapshots</small></div>
+            </div>
+          </div>
+        </div>
+        <h2>Inside a real restart test</h2>
+        <p>
+          One local Kafka partition, a disposable PostgreSQL schema and six synthetic trade records. Choose a
+          step to see where a restarted worker would resume.
+        </p>
+        <div id="stages"></div>
+        <div class="stepInfo" id="stageInfo"></div>
+        <p class="note">
+          Imported files run in the browser. This diagram describes the live service path. Kafka
+          retention and stable market partitioning are required for recovery.
+        </p>
+      </section>
+      <section id="results" class="story" hidden>
+        <div class="result-intro">
+          <div>
+            <h1>Router performance</h1>
+            <p id="runtimeSource">Recorded local measurements with synthetic order books.</p>
+          </div>
+          <button id="saveResults"><i data-icon="download"></i>Download test results</button>
+        </div>
+        <section id="quoteRuntime" aria-label="Quote computation time">
+          <div>
+            <div class="runtime-columns">
+              <span>Workload</span><span>µs / quote</span>
+              <span class="fresh-key">Fresh</span><span class="reuse-key">Reuse</span>
+            </div>
+            <div id="workloads" role="group" aria-label="Inspect quote workload"></div>
+          </div>
+          <div id="runtimeDetail" role="status" aria-atomic="true">
+            <h2 id="runtimeName"></h2>
+            <div><strong id="runtimeSaving"></strong><span id="savingLabel"></span></div>
+            <p id="runtimeRange"></p>
+            <p id="runtimeExplanation"></p>
+          </div>
+          <details id="runtimeMethod">
+            <summary>How the timing was measured</summary>
+            <p id="timingScope"></p>
+            <p>Fresh recalculates the quote and savings curve every time. Reuse checks the current depth and
+              settings first. Both paths use the new receipt time. This measures local pricing only and
+              excludes data validation, risk estimates, network delays and rendering.</p>
+            <code id="runtimeCommand"></code>
+          </details>
+          <details id="quoteSample">
+            <summary>Quote reuse on public order books <span id="sampleShare"></span></summary>
+            <div class="quote-sample-grid">
+              <table id="reuseByMarket" aria-label="Quote reuse by market" aria-describedby="reuseTerms">
+                <thead>
+                  <tr>
+                    <th scope="col">Market<span class="reuse-scale" aria-hidden="true"><span>0%</span><span id="reuseCeiling"></span></span></th>
+                    <th scope="col">Reused / tested</th>
+                    <th scope="col">One side</th><th scope="col">Share</th></tr>
+                </thead>
+                <tbody></tbody>
+                <tfoot></tfoot>
+              </table>
+              <div class="sample-notes">
+                <div>
+                  <h3 id="sampleChecked"></h3>
+                  <p id="sampleBenefit"></p>
+                  <p id="reuseTerms"><span class="fresh-key">Same depth</span> means bids and asks held steady.
+                    <br /><span class="reuse-key">One side</span> counts buys when only bids changed and sells when
+                    only asks changed.</p>
+                </div>
+                <div>
+                  <p id="sampleScope"></p>
+                  <p id="sampleSkips"></p>
+                </div>
+              </div>
+            </div>
+          </details>
+        </section>
+        <h2>Market data pipeline</h2>
+        <p>Recorded local tests. Loading your own trades in Replay leaves these results unchanged.</p>
+        <div id="evidence"></div>
+      </section>
+    </main>
+    <!-- IMPORT -->
+    <!-- DEADLINE -->
+    <script type="application/json" id="data">
+      /* DATA */
+    </script>
+    <script>
+      /* APP */
+    </script>
+  </body>
+</html>

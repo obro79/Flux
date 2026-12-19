@@ -1,0 +1,148 @@
+#sheetBody #latencyPanel #replaySource {
+  margin-block: 6px 10px;
+  color: var(--soft);
+}
+.replay-finding {
+  margin-block: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+.replay-finding strong {
+  display: block;
+  letter-spacing: -0.015em;
+  font-size: clamp(15px, 3.5vw, 19px);
+}
+.replay-finding span:not(:empty) {
+  display: block;
+  margin-top: 3px;
+}
+#study #exampleError {
+  flex-basis: 100%;
+  color: var(--down);
+}
+#replayDownloadError {
+  color: var(--down);
+  line-height: 1.5;
+}
+#copyReplay {
+  min-width: 32px;
+  min-height: 36px;
+  color: var(--line);
+}
+#copyReplay svg {
+  width: 16px;
+  height: 16px;
+}
+#copyReplay[data-copied] i {
+  display: none;
+}
+#copyReplay[data-copied]::after {
+  content: "";
+  width: 7px;
+  height: 12px;
+  border: solid var(--up);
+  border-width: 0 2px 2px 0;
+  transform: translateY(-2px) rotate(45deg);
+}
+#manualReplayLink {
+  width: 100%;
+  min-height: 38px;
+  padding-inline: 8px;
+  font: 16px var(--mono);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  background: var(--bg);
+  border-radius: 0;
+}
+#latencyPanel[data-replay] .test-mode {
+  gap: 0;
+  margin-bottom: 12px;
+}
+#latencyPanel button[data-reprice] {
+  flex: 1 1 0;
+  min-width: 0;
+  padding-inline: 3px;
+  background: transparent;
+  min-height: 38px;
+  border-bottom: 2px solid var(--border);
+}
+#latencyPanel [data-reprice][aria-pressed="true"] {
+  border-color: var(--line);
+  color: var(--ink);
+}
+#sheet [data-replay] :is(button, select, summary):focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: -2px;
+}
+#sheet #mixDelays:disabled {
+  opacity: 0.55;
+}
+@media (max-width: 550px) {
+  #sheet [data-replay] .test-intro {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  #sheet [data-replay]:has(.replay-finding) .test-intro > span {
+    display: none;
+  }
+  #sheet :is(#mixReset, #mixDelays, #latencyCSV, #latencyJSON, .mix-delays select) {
+    min-height: 38px;
+  }
+  #sheet .mix-delays select {
+    font-size: 16px;
+  }
+  #sheet .mix-delays .delay-fields label {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  #sheet [data-replay] .trial-heading strong {
+    font-size: 12px;
+  }
+}
+#mixDelays,
+#mixReset {
+  padding-inline: 9px;
+  height: 30px;
+  color: var(--line);
+  background: var(--selected);
+  font-weight: 500;
+  font-size: 12px;
+}
+.mix-delays {
+  border-top: 1px solid var(--border);
+}
+.mix-delays select {
+  grid-column: span 2;
+  background-color: var(--bg);
+  height: 34px;
+  border: 1px solid var(--border);
+  padding-inline: 8px 24px;
+  font: 13px var(--mono);
+  color: var(--ink);
+  width: 100%;
+}
+.mix-delays .delay-fields {
+  margin: 3px 0 8px;
+}
+.mix-delays label:has(option[value="off"]:checked) span {
+  color: var(--muted);
+}
+@media (max-width: 425px) {
+  .mix-delays .delay-fields label {
+    gap: 2px;
+  }
+  .mix-delays .delay-fields small {
+    font-size: 10.5px;
+  }
+  .mix-delays .delay-fields label > span {
+    font-size: 11px;
+  }
+}
+@media (max-width: 355px) {
+  #latencyPanel button[data-reprice] {
+    font-size: 11px;
+    padding-inline: 1px;
+  }
+  .mix-delays label i {
+    display: none;
+  }
+}

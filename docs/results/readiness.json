@@ -1,0 +1,50 @@
+{
+  "scope": "One ASGI lifespan. Readiness clients redirected to a non-listening loopback port, then restored.",
+  "observations": [
+    {
+      "phase": "baseline",
+      "health": 200,
+      "ready": 200,
+      "checks": {
+        "redis": true,
+        "postgres": true
+      }
+    },
+    {
+      "phase": "redis_down",
+      "health": 200,
+      "ready": 503,
+      "checks": {
+        "redis": false,
+        "postgres": true
+      }
+    },
+    {
+      "phase": "redis_recovered",
+      "health": 200,
+      "ready": 200,
+      "checks": {
+        "redis": true,
+        "postgres": true
+      }
+    },
+    {
+      "phase": "postgres_down",
+      "health": 200,
+      "ready": 503,
+      "checks": {
+        "redis": true,
+        "postgres": false
+      }
+    },
+    {
+      "phase": "postgres_recovered",
+      "health": 200,
+      "ready": 200,
+      "checks": {
+        "redis": true,
+        "postgres": true
+      }
+    }
+  ]
+}

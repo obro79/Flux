@@ -1,114 +1,19 @@
 import asyncio
-import logging
-from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 
-from base_consumer import BaseConsumer
-from models import Trade
-from utils import retry_policy
+from aiokafka import TopicPartition
 
+from services.consumer.base_consumer import BaseConsumer
+from services.consumer.metrics import candle_flushes_total, candle_trades_total
 from services.database.database import Database
+from services.market_data.candles import CandleAggregator, minute_bucket
+from services.market_data.models import Trade
+from services.utils import retry_policy
 
-logger = logging.getLogger(__name__)
-
-
-def minute_bucket(timestamp: datetime) -> datetime:
-    return timestamp.astimezone(timezone.utc).replace(second=0, microsecond=0)
-
-
-class CandleBuffer:
-    def __init__(self) -> None:
-        self.open: float | None = None
-        self.high: float = float("-inf")
-        self.low: float = float("inf")
-        self.close: float = 0.0
-        self.volume: float = 0.0
-        self.open_time: datetime | None = None
-        self.close_time: datetime | None = None
-
-    def add_trade(self, trade_time: datetime, price: float, size: float) -> None:
-        if self.open is None:
-            self.open = price
-            self.open_time = trade_time
-        elif self.open_time is not None and trade_time < self.open_time:
-            self.open = price
-            self.open_time = trade_time
-
-        if self.close_time is None or trade_time >= self.close_time:
-            self.close = price
-            self.close_time = trade_time
-
-        self.high = max(self.high, price)
-        self.low = min(self.low, price)
-        self.volume += size
-
-    def is_empty(self) -> bool:
-        return self.open is None
-
-    def to_dict(self) -> dict[str, float | None]:
-        return {
-            "open": self.open,
-            "high": self.high,
-            "low": self.low,
-            "close": self.close,
-            "volume": self.volume,
-        }
+__all__ = ["CandleAggregator", "TickerConsumer", "minute_bucket"]
 
 
-class CandleAggregator:
-    def __init__(self, grace_period: timedelta = timedelta(seconds=5)) -> None:
-        self.buffers: dict[tuple[str, str], dict[datetime, CandleBuffer]] = {}
-        self.grace_period = grace_period
-
-    def add_trade(self, trade: Trade) -> None:
-        product_buffers = self.buffers.setdefault(
-            (trade.exchange, trade.product_id),
-            {},
-        )
-        bucket = minute_bucket(trade.time)
-        buffer = product_buffers.setdefault(bucket, CandleBuffer())
-        buffer.add_trade(trade.time, trade.price, trade.size)
-
-    def flush_ready(self, now: datetime | None = None) -> list[dict[str, object]]:
-        reference_time = now or datetime.now(timezone.utc)
-        ready: list[dict[str, object]] = []
-
-        for (exchange, product_id), product_buffers in list(self.buffers.items()):
-            ready_minutes = sorted(
-                bucket
-                for bucket in product_buffers
-                if reference_time >= bucket + timedelta(minutes=1) + self.grace_period
-            )
-            for bucket in ready_minutes:
-                ready.append(
-                    {
-                        "exchange": exchange,
-                        "product_id": product_id,
-                        "timestamp": bucket,
-                        **product_buffers.pop(bucket).to_dict(),
-                    }
-                )
-            if not product_buffers:
-                del self.buffers[(exchange, product_id)]
-
-        return ready
-
-    def flush_all(self) -> list[dict[str, object]]:
-        ready: list[dict[str, object]] = []
-
-        for (exchange, product_id), product_buffers in list(self.buffers.items()):
-            for bucket in sorted(product_buffers):
-                ready.append(
-                    {
-                        "exchange": exchange,
-                        "product_id": product_id,
-                        "timestamp": bucket,
-                        **product_buffers[bucket].to_dict(),
-                    }
-                )
-            del self.buffers[(exchange, product_id)]
-
-        return ready
+type Partition = TopicPartition | None
 
 
 class TickerConsumer(BaseConsumer):
@@ -116,63 +21,88 @@ class TickerConsumer(BaseConsumer):
         self,
         db: Database | None = None,
         flush_grace_period: timedelta = timedelta(seconds=5),
+        *,
+        group_id: str = "candle_builder",
     ) -> None:
-        super().__init__(group_id="candle_builder")
+        super().__init__(group_id=group_id)
         self.aggregator = CandleAggregator(grace_period=flush_grace_period)
         self.db = db or Database()
-        self._flush_task: asyncio.Task | None = None
+        # The default engine supports direct, non-Kafka callers.
+        self._engines: dict[Partition, CandleAggregator] = {None: self.aggregator}
+        self._active: set[Partition] = set()
+        self._written = 0
+        self._pending: list[tuple[Partition, dict[str, object]]] = []
 
     @retry_policy
+    def _persist_pending(self) -> None:
+        # Resume at the first unconfirmed write. Keep every offset pinned
+        # until the entire batch is durable.
+        while self._written < len(self._pending):
+            _, candle = self._pending[self._written]
+            self.db.insert_candle(candle)
+            self._written += 1
+
+    def _acknowledge(self) -> None:
+        for partition, candle in self._pending:
+            self.mark_durable((partition, candle["exchange"], candle["product_id"], candle["timestamp"]))
+        candle_flushes_total.inc(len(self._pending))
+        self._pending.clear()
+        self._written = 0
+
     def flush_ready_candles(self, now: datetime | None = None) -> None:
-        for candle in self.aggregator.flush_ready(now=now):
-            self.db.insert_candle(candle)
-            logger.info(
-                "Flushed candle",
-                extra={
-                    "exchange": candle["exchange"],
-                    "product_id": candle["product_id"],
-                    "timestamp": candle["timestamp"],
-                    "candle": candle,
-                },
-            )
-
-    @retry_policy
-    def flush_all_candles(self) -> None:
-        for candle in self.aggregator.flush_all():
-            self.db.insert_candle(candle)
-            logger.info(
-                "Flushed final candle",
-                extra={
-                    "exchange": candle["exchange"],
-                    "product_id": candle["product_id"],
-                    "timestamp": candle["timestamp"],
-                    "candle": candle,
-                },
-            )
-
-    async def flush_loop(self) -> None:
-        while True:
-            await asyncio.sleep(1)
-            try:
-                self.flush_ready_candles()
-            except Exception:
-                logger.exception("Flush error")
+        """Synchronous entry point for explicitly clocked callers."""
+        for partition, engine in self._engines.items():
+            self._pending.extend((partition, row) for row in engine.flush_ready(now))
+        self._persist_pending()
+        self._acknowledge()
 
     async def process_trade(self, trade: Trade) -> None:
-        self.aggregator.add_trade(trade)
+        partition = getattr(self, "current_partition", None)
+        if partition not in self._engines:
+            self._engines[partition] = CandleAggregator(self.aggregator.grace_period)
+        self._active.add(partition)
+        engine = self._engines[partition]
+        # Seal in partition order, before the next trade can change a closed
+        # candle. Poll boundaries control I/O only during a backlog.
+        for row in engine.flush_ready(trade.time):
+            self._pending.append((partition, row))
+        result = engine.add_trade(trade)
+        candle_trades_total.labels(result=result).inc()
+        if result == "accepted":
+            self.defer_until_durable((partition, trade.exchange, trade.product_id, minute_bucket(trade.time)))
 
-    async def on_start(self) -> None:
-        self._flush_task = asyncio.create_task(self.flush_loop())
+    async def on_batch_end(self) -> None:
+        if self.caught_up():
+            now = datetime.now(timezone.utc)
+            # An idle poll before the first record cannot seal historical data.
+            for partition in self._active:
+                for row in self._engines[partition].flush_ready(now):
+                    self._pending.append((partition, row))
+        if self._pending:
+            # Keep psycopg and retry sleeps off the shared consumer event loop.
+            write = asyncio.create_task(asyncio.to_thread(self._persist_pending))
+            try:
+                await asyncio.shield(write)
+            except asyncio.CancelledError:
+                await write  # Finish before disconnecting. Uncommitted offsets replay safely.
+                raise
+            self._acknowledge()
+
+    def on_revoke(self) -> None:
+        self.aggregator = CandleAggregator(grace_period=self.aggregator.grace_period)
+        self._engines = {None: self.aggregator}
+        self._active.clear()
+        self._pending.clear()
+        self._written = 0
 
     async def on_stop(self) -> None:
-        if self._flush_task:
-            self._flush_task.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._flush_task
-        self.flush_all_candles()
+        # Unfinished minutes keep their Kafka offsets pinned for replay.
         self.db.disconnect()
 
 
+async def main() -> None:
+    await TickerConsumer().run()
+
+
 if __name__ == "__main__":
-    consumer = TickerConsumer()
-    asyncio.run(consumer.run())
+    asyncio.run(main())

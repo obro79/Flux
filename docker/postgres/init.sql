@@ -7,5 +7,7 @@ CREATE TABLE IF NOT EXISTS candles_1m (
     low DOUBLE PRECISION NOT NULL,
     close DOUBLE PRECISION NOT NULL,
     volume DOUBLE PRECISION NOT NULL,
+    trades BIGINT,
+    vwap DOUBLE PRECISION,
     PRIMARY KEY (exchange, product_id, timestamp)
 );

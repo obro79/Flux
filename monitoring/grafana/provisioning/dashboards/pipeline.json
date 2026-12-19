@@ -8,7 +8,7 @@
     "to": "now"
   },
   "schemaVersion": 39,
-  "version": 1,
+  "version": 5,
   "panels": [
     {
       "title": "Service Health",
@@ -29,7 +29,7 @@
       "targets": [
         {
           "expr": "up{job=~\"ingestion|consumer|api\"}",
-          "legendFormat": "{{job}}",
+          "legendFormat": "{{job}} / {{instance}}",
           "refId": "A"
         }
       ]
@@ -127,7 +127,7 @@
       ]
     },
     {
-      "title": "DLQ Volume",
+      "title": "DLQ Messages in the Last 5 Minutes",
       "type": "timeseries",
       "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
       "datasource": { "type": "prometheus", "uid": "prometheus" },
@@ -143,7 +143,7 @@
       },
       "targets": [
         {
-          "expr": "sum by (exchange, consumer_group) (dlq_messages_total)",
+          "expr": "sum by (exchange, consumer_group) (increase(dlq_messages_total[5m]))",
           "legendFormat": "{{exchange}} / {{consumer_group}}",
           "refId": "A"
         }
@@ -214,6 +214,660 @@
         {
           "expr": "sum by (handler, status) (rate(http_requests_total{status=~\"4..|5..\"}[5m]))",
           "legendFormat": "{{handler}} {{status}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Candle Trade Decisions",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (result) (rate(candle_trades_total[1m]))",
+          "legendFormat": "{{result}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Candle Writes Acknowledged in the Last 5 Minutes",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(candle_flushes_total[5m]))",
+          "legendFormat": "Writes including retries",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Feed Issues in the Last 5 Minutes",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 24 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (exchange) (increase(ingestion_reconnects_total[5m]))",
+          "legendFormat": "{{exchange}} / reconnects",
+          "refId": "A"
+        },
+        {
+          "expr": "sum by (exchange) (increase(ingestion_invalid_frames_total[5m]))",
+          "legendFormat": "{{exchange}} / invalid frames",
+          "refId": "B"
+        },
+        {
+          "expr": "sum by (exchange) (increase(ingestion_rejected_trades_total[5m]))",
+          "legendFormat": "{{exchange}} / rejected trades",
+          "refId": "C"
+        }
+      ]
+    },
+    {
+      "title": "WebSocket Subscribers and Shared Pollers",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 32 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum(flux_ws_subscribers)",
+          "legendFormat": "Subscriptions",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(flux_ws_pollers)",
+          "legendFormat": "Market pollers",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "title": "WebSocket Snapshot Activity",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 32 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum(rate(flux_ws_polls_total[1m]))",
+          "legendFormat": "Redis polls",
+          "refId": "A"
+        },
+        {
+          "expr": "sum(rate(flux_ws_replaced_frames_total[1m]))",
+          "legendFormat": "Superseded frames",
+          "refId": "B"
+        }
+      ]
+    },
+    {
+      "title": "WebSocket Snapshot Failures in the Last 5 Minutes",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 32 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(flux_ws_poll_errors_total[5m]))",
+          "legendFormat": "Failed polls",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Consumer Batch p95",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 40 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, consumer_group) (rate(consumer_batch_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{consumer_group}}",
+          "refId": "A"
+        }
+      ],
+      "description": "Successful nonempty batches include flushing and offset commits. Kafka poll wait is excluded."
+    },
+    {
+      "title": "Kafka Commit p95",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 40 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, consumer_group) (rate(consumer_commit_duration_seconds_bucket[5m])))",
+          "legendFormat": "{{consumer_group}}",
+          "refId": "A"
+        }
+      ],
+      "description": "Duration of offset commit attempts, including failures and idle flushes."
+    },
+    {
+      "title": "Offsets Held for Durability",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 40 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (consumer_group) (consumer_pinned_offsets)",
+          "legendFormat": "{{consumer_group}}",
+          "refId": "A"
+        }
+      ],
+      "description": "Sum of processed minus acknowledged positions across partitions. Open candles can hold offsets even when fetch lag is zero."
+    },
+    {
+      "title": "Sampled Event Age p95",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 48 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, consumer_group) (rate(consumer_event_age_seconds_bucket[5m])))",
+          "legendFormat": "{{consumer_group}}",
+          "refId": "A"
+        }
+      ],
+      "description": "First valid trade per partition per batch at handling. Includes replay. Negative ages count as zero. Highest finite bucket is one day."
+    },
+    {
+      "title": "Future Trade Samples in the Last 5 Minutes",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 48 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (consumer_group) (increase(consumer_future_events_total[5m]))",
+          "legendFormat": "{{consumer_group}}",
+          "refId": "A"
+        }
+      ],
+      "description": "Samples ahead of the consumer clock may indicate clock skew. Only the first valid trade per partition per batch is sampled."
+    },
+    {
+      "title": "Exchange WebSockets Open",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 56
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "short",
+          "min": 0,
+          "max": 1,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "ingestion_ws_connected{job=\"ingestion\"}",
+          "legendFormat": "{{exchange}}",
+          "refId": "A"
+        }
+      ],
+      "description": "1 when the socket is open after subscription requests were sent. Check Feed Issues for subscription errors."
+    },
+    {
+      "title": "Time Since Last Feed Frame",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 56
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "clamp_min(time() - (ingestion_last_frame_timestamp_seconds{job=\"ingestion\"} > 0), 0)",
+          "legendFormat": "{{exchange}}",
+          "refId": "A"
+        }
+      ],
+      "description": "Includes heartbeats and control frames. Bitstamp can be quiet. Blank before the first frame."
+    },
+    {
+      "title": "Time Since Last Kafka Acknowledgment",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 56
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "clamp_min(time() - (ingestion_last_ack_timestamp_seconds{job=\"ingestion\"} > 0), 0)",
+          "legendFormat": "{{exchange}}",
+          "refId": "A"
+        }
+      ],
+      "description": "A quiet market can have an old acknowledgment. Check pending send age before investigating a stall."
+    },
+    {
+      "title": "Pending Kafka Send Age",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 64
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "clamp_min(time() - (ingestion_publish_started_timestamp_seconds{job=\"ingestion\"} > 0), 0)",
+          "legendFormat": "{{exchange}}",
+          "refId": "A"
+        }
+      ],
+      "description": "Only sends pending at scrape time appear. A sustained wait blocks further reads for that exchange."
+    },
+    {
+      "title": "Kafka Publish Wait p95",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 64
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 10
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, exchange) (rate(ingestion_publish_wait_seconds_bucket{job=\"ingestion\"}[5m])))",
+          "legendFormat": "{{exchange}}",
+          "refId": "A"
+        }
+      ],
+      "description": "Completed attempts over five minutes, including failures and cancellations. Highest finite bucket is five minutes."
+    },
+    {
+      "title": "New Snapshot Trades per Second",
+      "description": "First observation of each key in the current window. Raw and indicator groups process the same traffic independently.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 72
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8
+          },
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (consumer_group, exchange) (rate(snapshot_trades_total{job=\"consumer\",result=\"new\"}[5m]))",
+          "legendFormat": "{{consumer_group}} / {{exchange}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Snapshot Duplicates in the Last 5 Minutes",
+      "description": "Matching repeats skipped within each group. Compare with rebalances and source retransmission. Never add groups to count unique trades.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 72
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (consumer_group, exchange) (increase(snapshot_trades_total{job=\"consumer\",result=\"duplicate\"}[5m]))",
+          "legendFormat": "{{consumer_group}} / {{exchange}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Snapshot Conflicts in the Last 5 Minutes",
+      "description": "Same exchange, product, UTC minute and trade ID with a changed payload. The first observation wins in each group.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 72
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "sum by (consumer_group, exchange) (increase(snapshot_trades_total{job=\"consumer\",result=\"conflict\"}[5m]))",
+          "legendFormat": "{{consumer_group}} / {{exchange}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Snapshot Keys Retained",
+      "description": "65,536 keys per group per process. Reaching capacity is normal. Restarts and assignment revocation clear the window.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 80
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8
+          },
+          "unit": "short",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "snapshot_dedup_entries{job=\"consumer\"}",
+          "legendFormat": "{{consumer_group}} / {{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Snapshot Key Evictions per Second",
+      "description": "Oldest keys removed as new ones arrive at capacity. Eviction shortens replay coverage without dropping incoming trades.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 80
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8
+          },
+          "unit": "ops",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "rate(snapshot_dedup_evictions_total{job=\"consumer\"}[5m])",
+          "legendFormat": "{{consumer_group}} / {{instance}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "title": "Redis Snapshot Write p95",
+      "description": "Five-minute duration estimate by group. Compare with batch duration, Kafka commits and lag to locate slow writes.",
+      "type": "timeseries",
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 80
+      },
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "lineWidth": 2,
+            "fillOpacity": 8
+          },
+          "unit": "s",
+          "min": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "expr": "histogram_quantile(0.95, sum by (le, consumer_group) (rate(snapshot_write_duration_seconds_bucket{job=\"consumer\"}[5m])))",
+          "legendFormat": "{{consumer_group}}",
           "refId": "A"
         }
       ]

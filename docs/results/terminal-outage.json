@@ -1,0 +1,87 @@
+{
+  "scope": "One signed-out Chrome tab on Flux Markets. Public exchange feeds and REST snapshots. Network loss simulated in this browser context. No Kafka run.",
+  "url": "https://flux-markets.vercel.app/?asset=BTC&venue=coinbase&minutes=1",
+  "viewport": [
+    1440,
+    940
+  ],
+  "networkRestoreRequestedUtc": "2026-12-18T13:51:14.753Z",
+  "snapshots": [
+    {
+      "phase": "before",
+      "utc": "2026-12-18T13:50:07.993Z",
+      "connection": "4/4 feeds",
+      "quote": "Live",
+      "displayedDepthRows": 24,
+      "chartNotice": "",
+      "sessionTradesAllMarkets": 12,
+      "tapePaused": true,
+      "visibleTapeRows": 8
+    },
+    {
+      "phase": "offline",
+      "utc": "2026-12-18T13:50:08.176Z",
+      "connection": "Offline",
+      "quote": "Offline",
+      "displayedDepthRows": 0,
+      "chartNotice": "",
+      "sessionTradesAllMarkets": 12,
+      "tapePaused": true,
+      "visibleTapeRows": 8
+    },
+    {
+      "phase": "still-offline",
+      "utc": "2026-12-18T13:51:14.688Z",
+      "connection": "Offline",
+      "quote": "Offline",
+      "displayedDepthRows": 0,
+      "chartNotice": "History refresh delayed",
+      "sessionTradesAllMarkets": 12,
+      "tapePaused": true,
+      "visibleTapeRows": 8
+    },
+    {
+      "phase": "reconnected",
+      "utc": "2026-12-18T13:51:15.663Z",
+      "connection": "4/4 feeds",
+      "quote": "Live",
+      "displayedDepthRows": 24,
+      "chartNotice": "History refresh delayed",
+      "sessionTradesAllMarkets": 18,
+      "tapePaused": true,
+      "visibleTapeRows": 8
+    },
+    {
+      "phase": "history-refreshed",
+      "utc": "2026-12-18T13:51:37.679Z",
+      "connection": "4/4 feeds",
+      "quote": "Live",
+      "displayedDepthRows": 24,
+      "chartNotice": "",
+      "sessionTradesAllMarkets": 1232,
+      "tapePaused": true,
+      "visibleTapeRows": 8
+    },
+    {
+      "phase": "resumed",
+      "utc": "2026-12-18T13:51:37.812Z",
+      "connection": "4/4 feeds",
+      "quote": "Live",
+      "displayedDepthRows": 24,
+      "chartNotice": "",
+      "sessionTradesAllMarkets": 1236,
+      "tapePaused": false,
+      "visibleTapeRows": 80
+    }
+  ],
+  "pausedCsvBeforeDisconnect": {
+    "rows": 8,
+    "sha256": "7b931297c2fe8205b5d9abd8d447cb9ab80f0f7c304bb21ab4a6ffd913135207"
+  },
+  "pausedCsvAfterHistoryRefresh": {
+    "rows": 8,
+    "sha256": "7b931297c2fe8205b5d9abd8d447cb9ab80f0f7c304bb21ab4a6ffd913135207"
+  },
+  "pageErrors": 0,
+  "pipelineRequests": 0
+}

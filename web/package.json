@@ -1,0 +1,7 @@
+{
+  "dependencies": {
+    "@vercel/sandbox": "5.4.0"
+  },
+  "name": "flux-markets",
+  "private": true
+}

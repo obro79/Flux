@@ -1,63 +1,93 @@
 import asyncio
-from datetime import datetime, timezone
-from types import SimpleNamespace
+import json
+from datetime import UTC, datetime
+from threading import get_ident
+from unittest.mock import Mock
 
 import pytest
-from fastapi import HTTPException
+from fastapi import FastAPI
 
-from services.api.routes.candles import get_candles
+from services.api.routes.candles import router
 
 
-class FakeDatabase:
-    def get_candles(
-        self,
-        product_id: str,
-        limit: int = 100,
-        exchange: str = "coinbase",
-    ) -> list[dict[str, object]]:
+def request(query="", resolution="1m"):
+    app = FastAPI()
+    app.include_router(router, prefix="/candles")
+    main_thread = get_ident()
+
+    def read(*args, **kwargs):
+        assert get_ident() != main_thread
         return [
             {
-                "exchange": exchange,
-                "product_id": product_id,
-                "timestamp": datetime(2026, 4, 13, 22, 39, tzinfo=timezone.utc),
-                "open": 100.0,
-                "high": 101.0,
-                "low": 99.0,
+                "exchange": "coinbase",
+                "product_id": "BTC-USD",
+                "timestamp": datetime(2026, 4, 13, 22, 30, tzinfo=UTC),
+                "open": 100,
+                "high": 101,
+                "low": 99,
                 "close": 100.5,
                 "volume": 0.5,
+                "trades": 7,
+                "vwap": 100.25,
             }
-        ][:limit]
+        ]
+
+    db = app.state.db = Mock()
+    db.get_candles.side_effect = read
+    messages = []
+
+    async def send(message):
+        messages.append(message)
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": f"/candles/BTC-USD/{resolution}",
+        "query_string": query.encode(),
+        "headers": [],
+    }
+    asyncio.run(app(scope, receive, send))
+    return messages[0]["status"], json.loads(messages[1]["body"]), db.get_candles
 
 
-def fake_request() -> SimpleNamespace:
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(db=FakeDatabase())))
+def test_get_candles_returns_1m_rows():
+    status, rows, read = request()
+    assert status == 200
+    assert rows[0]["trades"] == 7 and rows[0]["vwap"] == 100.25
+    read.assert_called_once_with("BTC-USD", 100, exchange="coinbase", resolution="1m", before=None)
 
 
-def test_get_candles_returns_1m_rows() -> None:
-    rows = asyncio.run(
-        get_candles(
-            fake_request(),
-            product_id="BTC-USD",
-            resolution="1m",
-            exchange="coinbase",
-            limit=3,
-        )
+@pytest.mark.parametrize("resolution", ["5m", "15m", "1h"])
+def test_cursor_normalized_to_utc(resolution):
+    status, _, read = request("exchange=kraken&limit=1&before=2026-04-13T15:00:00-07:00", resolution)
+    assert status == 200
+    read.assert_called_once_with(
+        "BTC-USD", 1, exchange="kraken", resolution=resolution, before=datetime(2026, 4, 13, 22, tzinfo=UTC)
     )
-
-    assert rows[0]["exchange"] == "coinbase"
-    assert rows[0]["product_id"] == "BTC-USD"
+    assert read.call_args.kwargs["before"].tzinfo is UTC
 
 
-def test_get_candles_rejects_unsupported_resolution() -> None:
-    with pytest.raises(HTTPException) as exc:
-        asyncio.run(
-            get_candles(
-                fake_request(),
-                product_id="BTC-USD",
-                resolution="5m",
-                exchange="coinbase",
-                limit=3,
-            )
-        )
+@pytest.mark.parametrize(
+    "query",
+    [
+        "limit=-1",
+        "limit=0",
+        "limit=1001",
+        "before=bad",
+        "before=0001-01-01T00:00:00%2B08:00",
+        "before=2026-04-13T15:00:00",
+    ],
+)
+def test_invalid_request(query):
+    status, _, read = request(query)
+    assert status == 422
+    read.assert_not_called()
 
-    assert exc.value.status_code == 400
+
+def test_get_candles_rejects_unsupported_resolution():
+    status, _, read = request(resolution="2m")
+    assert status == 400
+    read.assert_not_called()

@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="416" viewBox="0 0 840 416" role="img" aria-labelledby="title detail">
+<title id="title">Simulated buy of 1.09718714 BTC at seven delays</title>
+<desc id="detail">2026-12-18 21:22:39 UTC. 82.3% Bitfinex · 17.7% Bitstamp. The split was quoted $0.162 cheaper than Bitfinex. Simulated savings at arrival after modeled fees, in USD. 0 ms, estimated downside $0.000, split, quote only $0.16, latency aware $0.16. 50 ms, estimated downside $0.000, split, quote only $0.16, latency aware $0.16. 100 ms, estimated downside $0.000, split, quote only $0.16, latency aware $0.16. 250 ms, estimated downside $0.005, split, quote only −$0.96, latency aware −$0.96. 500 ms, estimated downside $0.095, split, quote only −$0.27, latency aware −$0.27. 1 s, estimated downside $0.218, Bitfinex, quote only −$0.86, latency aware $0.00. 2 s, estimated downside $0.356, Bitfinex, quote only −$1.55, latency aware $0.00.</desc>
+<rect width="100%" height="100%" fill="#0b0c0e"/>
+<g font-family="system-ui, sans-serif" font-weight="460" style="font-variant-numeric:tabular-nums">
+<text x="24" y="30" font-size="21" fill="#f2f4f7" text-anchor="start">Simulated buy of 1.09718714 BTC</text>
+<text x="816" y="30" font-size="13" fill="#a4abb6" text-anchor="end">2026-12-18 21:22:39 UTC</text>
+<text x="24" y="54" font-size="15" fill="#a4abb6" text-anchor="start">Initial split · 82.3% Bitfinex · 17.7% Bitstamp</text>
+<path d="M24 69H816" stroke="#292d34"/>
+<text x="24" y="91" font-size="15" fill="#89b2ff" text-anchor="start">Quoted saving vs Bitfinex  $0.162</text>
+<text x="816" y="91" font-size="15" fill="#a4abb6" text-anchor="end">Arrival savings vs Bitfinex</text>
+<text x="24" y="116" font-size="15" fill="#a4abb6" text-anchor="start">Delay</text>
+<text x="109" y="116" font-size="15" fill="#a4abb6" text-anchor="start">Estimated downside</text>
+<text x="472" y="116" font-size="15" fill="#a4abb6" text-anchor="start">Aware route</text>
+<text x="682" y="116" font-size="15" fill="#a4abb6" text-anchor="end">Quote only</text>
+<text x="816" y="116" font-size="15" fill="#a4abb6" text-anchor="end">Latency aware</text>
+<path d="M24 128H816" stroke="#292d34"/>
+<rect x="187" y="142" width="247" height="6" fill="#242830"/>
+<rect x="187" y="142" width="0.00" height="6" fill="#808b9b"/>
+<path d="M286.94 138v14" stroke="#89b2ff" stroke-width="2"/>
+<text x="24" y="151" font-size="15" fill="#f2f4f7" text-anchor="start">0 ms</text>
+<text x="109" y="151" font-size="15" fill="#f2f4f7" text-anchor="start">$0.000</text>
+<text x="472" y="151" font-size="15" fill="#f2f4f7" text-anchor="start">Split</text>
+<text x="682" y="151" font-size="15" fill="#f2f4f7" text-anchor="end">$0.16</text>
+<text x="816" y="151" font-size="15" fill="#f2f4f7" text-anchor="end">$0.16</text>
+<rect x="187" y="178" width="247" height="6" fill="#242830"/>
+<rect x="187" y="178" width="0.00" height="6" fill="#808b9b"/>
+<path d="M286.94 174v14" stroke="#89b2ff" stroke-width="2"/>
+<text x="24" y="187" font-size="15" fill="#f2f4f7" text-anchor="start">50 ms</text>
+<text x="109" y="187" font-size="15" fill="#f2f4f7" text-anchor="start">$0.000</text>
+<text x="472" y="187" font-size="15" fill="#f2f4f7" text-anchor="start">Split</text>
+<text x="682" y="187" font-size="15" fill="#f2f4f7" text-anchor="end">$0.16</text>
+<text x="816" y="187" font-size="15" fill="#f2f4f7" text-anchor="end">$0.16</text>
+<rect x="187" y="214" width="247" height="6" fill="#242830"/>
+<rect x="187" y="214" width="0.00" height="6" fill="#808b9b"/>
+<path d="M286.94 210v14" stroke="#89b2ff" stroke-width="2"/>
+<text x="24" y="223" font-size="15" fill="#f2f4f7" text-anchor="start">100 ms</text>
+<text x="109" y="223" font-size="15" fill="#f2f4f7" text-anchor="start">$0.000</text>
+<text x="472" y="223" font-size="15" fill="#f2f4f7" text-anchor="start">Split</text>
+<text x="682" y="223" font-size="15" fill="#f2f4f7" text-anchor="end">$0.16</text>
+<text x="816" y="223" font-size="15" fill="#f2f4f7" text-anchor="end">$0.16</text>
+<rect x="187" y="250" width="247" height="6" fill="#242830"/>
+<rect x="187" y="250" width="3.06" height="6" fill="#808b9b"/>
+<path d="M286.94 246v14" stroke="#89b2ff" stroke-width="2"/>
+<text x="24" y="259" font-size="15" fill="#f2f4f7" text-anchor="start">250 ms</text>
+<text x="109" y="259" font-size="15" fill="#f2f4f7" text-anchor="start">$0.005</text>
+<text x="472" y="259" font-size="15" fill="#f2f4f7" text-anchor="start">Split</text>
+<text x="682" y="259" font-size="15" fill="#f2f4f7" text-anchor="end">−$0.96</text>
+<text x="816" y="259" font-size="15" fill="#f2f4f7" text-anchor="end">−$0.96</text>
+<rect x="187" y="286" width="247" height="6" fill="#242830"/>
+<rect x="187" y="286" width="58.51" height="6" fill="#808b9b"/>
+<path d="M286.94 282v14" stroke="#89b2ff" stroke-width="2"/>
+<text x="24" y="295" font-size="15" fill="#f2f4f7" text-anchor="start">500 ms</text>
+<text x="109" y="295" font-size="15" fill="#f2f4f7" text-anchor="start">$0.095</text>
+<text x="472" y="295" font-size="15" fill="#f2f4f7" text-anchor="start">Split</text>
+<text x="682" y="295" font-size="15" fill="#f2f4f7" text-anchor="end">−$0.27</text>
+<text x="816" y="295" font-size="15" fill="#f2f4f7" text-anchor="end">−$0.27</text>
+<rect x="187" y="322" width="247" height="6" fill="#242830"/>
+<rect x="187" y="322" width="134.81" height="6" fill="#89b2ff"/>
+<path d="M286.94 318v14" stroke="#89b2ff" stroke-width="2"/>
+<text x="24" y="331" font-size="15" fill="#f2f4f7" text-anchor="start">1 s</text>
+<text x="109" y="331" font-size="15" fill="#f2f4f7" text-anchor="start">$0.218</text>
+<text x="472" y="331" font-size="15" fill="#89b2ff" text-anchor="start">Bitfinex</text>
+<text x="682" y="331" font-size="15" fill="#f2f4f7" text-anchor="end">−$0.86</text>
+<text x="816" y="331" font-size="15" fill="#89b2ff" text-anchor="end">$0.00</text>
+<rect x="187" y="358" width="247" height="6" fill="#242830"/>
+<rect x="187" y="358" width="219.86" height="6" fill="#89b2ff"/>
+<path d="M286.94 354v14" stroke="#89b2ff" stroke-width="2"/>
+<text x="24" y="367" font-size="15" fill="#f2f4f7" text-anchor="start">2 s</text>
+<text x="109" y="367" font-size="15" fill="#f2f4f7" text-anchor="start">$0.356</text>
+<text x="472" y="367" font-size="15" fill="#89b2ff" text-anchor="start">Bitfinex</text>
+<text x="682" y="367" font-size="15" fill="#f2f4f7" text-anchor="end">−$1.55</text>
+<text x="816" y="367" font-size="15" fill="#89b2ff" text-anchor="end">$0.00</text>
+<path d="M24 380H816" stroke="#292d34"/>
+<text x="24" y="403" font-size="14" fill="#a4abb6" text-anchor="start">When downside reaches the blue tick, the router gives up the split and uses Bitfinex alone.</text>
+</g>
+</svg>

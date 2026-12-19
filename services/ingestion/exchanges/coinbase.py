@@ -1,44 +1,22 @@
-import json
+from typing import Any
 
-import websockets
-from exchanges.normalizers import normalize_coinbase_message
-from utils import retry_policy
+from services.market_data.models import MarketTradeMessage
+from services.products import PRODUCTS
 
 from .base import BaseExchange
+from .normalizers import normalize_coinbase_message
 
 
 class CoinbaseExchange(BaseExchange):
-    def __init__(self) -> None:
-        super().__init__()
-        self.websocket_url: str = "wss://advanced-trade-ws.coinbase.com"
-        self.tickers: list[str] = ["BTC-USD", "ETH-USD", "SOL-USD"]
+    name = "coinbase"
+    websocket_url = "wss://advanced-trade-ws.coinbase.com"
+    tickers = PRODUCTS
 
-    @property
-    def name(self) -> str:
-        return "coinbase"
+    def subscriptions(self) -> list[dict[str, Any]]:
+        return [
+            {"type": "subscribe", "product_ids": list(self.tickers), "channel": "market_trades"},
+            {"type": "subscribe", "channel": "heartbeats"},
+        ]
 
-    @retry_policy
-    async def run(self) -> None:
-        await self.start_producer()
-        try:
-            async with websockets.connect(self.websocket_url) as websocket:
-                await websocket.send(
-                    json.dumps(
-                        {
-                            "type": "subscribe",
-                            "product_ids": [ticker for ticker in self.tickers],
-                            "channel": "market_trades",
-                        }
-                    )
-                )
-
-                async for message in websocket:
-                    payload = json.loads(message)
-                    normalized = normalize_coinbase_message(payload)
-                    if normalized is None:
-                        continue
-                    await self.publish(
-                        "market_trades", normalized.model_dump_json().encode()
-                    )
-        finally:
-            await self.stop_producer()
+    def normalize(self, payload: dict[str, Any]) -> MarketTradeMessage | None:
+        return normalize_coinbase_message(payload)

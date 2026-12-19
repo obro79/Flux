@@ -1,0 +1,474 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0c0e" />
+    <meta
+      name="description"
+      content="Run the Flux pipeline for three minutes. Follow public trades through Kafka, consumer groups, PostgreSQL and Redis."
+    />
+    <title>Flux · Kafka pipeline</title>
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self'" />
+    <link rel="icon" href="/flux.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/market.css" />
+    <link rel="stylesheet" href="/pipeline.css" />
+    <script type="module" src="/pipeline.mjs"></script>
+  </head>
+  <body data-state="idle">
+    <header>
+      <a class="brand" href="/" aria-label="Flux home"
+        ><img src="/flux.svg" alt="" width="31" height="28" /><span>Flux</span></a
+      >
+      <nav aria-label="Workspace">
+        <a href="/" title="Markets"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 3v4m0 9v5M4 7h6v9H4zM17 2v8m0 8v4m-3-12h6v8h-6z" /></svg></i
+          ><span>Markets</span></a
+        >
+        <a href="/lab.html#replay"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 5v5h5M3 10a9 9 0 1 1 .6 6M10 8l6 4-6 4z" /></svg></i
+          >Replay</a
+        >
+        <a href="/lab.html#audit"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 4H3v16h5m8-16h5v16h-5M12 2v20" /></svg></i
+          >Compare</a
+        >
+        <a aria-current="page" href="/pipeline.html"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 3h6v6H3zM15 15h6v6h-6zM6 9v6a3 3 0 0 0 3 3h6M9 6h6a3 3 0 0 1 3 3v6" /></svg></i
+          >Pipeline</a
+        >
+        <a href="/policy.html"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 18a10 10 0 1 1 18 0H3zM12 14l5-6m-9 3 1 1" /></svg></i
+          >Benchmarks</a
+        >
+      </nav>
+    </header>
+    <main>
+      <section class="run" aria-labelledby="pipelineTitle">
+        <div class="run-copy">
+          <div class="run-heading">
+            <h1 id="pipelineTitle">Kafka pipeline</h1>
+            <span id="state" role="status">Loading</span>
+            <time id="timer" aria-label="Time remaining" hidden></time>
+          </div>
+          <p id="runNote" role="status">Opening the recorded session…</p>
+        </div>
+        <div class="run-controls">
+          <button type="button" id="example" hidden>View recorded run</button>
+          <a href="/lab.html#pipeline" class="crash-link">
+            <svg
+              viewBox="0 0 24 24"
+              width="16"
+              height="16"
+              aria-hidden="true"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linejoin="round"
+            >
+              <path d="M3 5v5h5M3 10a9 9 0 1 1 .6 6M10 8l6 4-6 4z" />
+            </svg>
+            Recorded crash test</a
+          >
+          <button id="start" type="button" disabled>Start live run</button>
+        </div>
+      </section>
+      <section class="topology" aria-label="Trade flow from exchanges to the API">
+        <div class="stages">
+          <div class="stage">
+            <h2>Exchange feeds</h2>
+            <div class="nodes">
+              <button type="button" data-node="coinbase" aria-pressed="false" aria-controls="nodeDetail">
+                <svg class="venue-mark" aria-hidden="true" viewBox="0 0 32 32">
+                  <circle cx="16" cy="16" r="16" fill="#2365ff" />
+                  <circle cx="16" cy="16" r="10" fill="white" />
+                  <rect x="12" y="12" width="8" height="8" rx="1.5" fill="#2365ff" />
+                </svg>
+                <span class="node-copy"><b>Coinbase</b><span data-value>—</span></span>
+              </button>
+              <button type="button" data-node="kraken" aria-pressed="false" aria-controls="nodeDetail">
+                <svg class="venue-mark" aria-hidden="true" viewBox="0 0 32 32">
+                  <path
+                    d="M2 24v-8a14 14 0 0 1 28 0v9a2.5 2.5 0 0 1-5 0v-6a1.4 1.4 0 0 0-2.8 0v6a2.3 2.3 0 0 1-4.6 0v-6a1.6 1.6 0 0 0-3.2 0v6a2.3 2.3 0 0 1-4.6 0v-6a1.4 1.4 0 0 0-2.8 0v6a2.5 2.5 0 0 1-5 0z"
+                    fill="#976cff"
+                  />
+                </svg>
+                <span class="node-copy"><b>Kraken</b><span data-value>—</span></span>
+              </button>
+              <button type="button" data-node="bitstamp" aria-pressed="false" aria-controls="nodeDetail">
+                <svg class="venue-mark" aria-hidden="true" viewBox="0 0 32 32">
+                  <rect x="1" y="1" width="30" height="30" rx="8" fill="#24b079" />
+                  <path
+                    fill="white"
+                    d="M9 7h5v6c7-4 13 3 9 10-3 4-8 3-10 1v2H9zm5 12a2.8 2.8 0 1 0 5.6 0 2.8 2.8 0 1 0-5.6 0"
+                    fill-rule="evenodd"
+                  />
+                </svg>
+                <span class="node-copy"><b>Bitstamp</b><span data-value>—</span></span>
+              </button>
+              <button type="button" data-node="bitfinex" aria-pressed="false" aria-controls="nodeDetail">
+                <svg class="venue-mark" aria-hidden="true" viewBox="0 0 32 32">
+                  <path fill="#82c95c" d="M4 27C0 11 18 8 29 3 28 22 19 31 4 27" />
+                  <path fill="#43835d" d="M4 27 29 3C27 22 19 31 4 27" />
+                </svg>
+                <span class="node-copy"><b>Bitfinex</b><span data-value>—</span></span>
+              </button>
+            </div>
+          </div>
+          <div class="stage">
+            <h2>Broker</h2>
+            <div class="nodes">
+              <button type="button" data-node="kafka" aria-pressed="false" aria-controls="nodeDetail">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M12 8V5m0 11v3m3-10 3-2m-3 8 3 2M8 12a4 4 0 1 0 8 0 4 4 0 1 0-8 0M10 3a2 2 0 1 0 4 0 2 2 0 1 0-4 0m0 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M18 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0m0 12a2 2 0 1 0 4 0 2 2 0 1 0-4 0"
+                  />
+                </svg>
+                <span class="node-copy"><b>Apache Kafka</b><span data-value>—</span></span>
+              </button>
+            </div>
+          </div>
+          <div class="stage">
+            <h2>Consumer groups</h2>
+            <div class="nodes">
+              <button type="button" data-node="candles" aria-pressed="false" aria-controls="nodeDetail">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M7 2v5m0 9v6M4 7h6v9H4zM17 2v3m0 8v9m-3-17h6v8h-6z" />
+                </svg>
+                <span class="node-copy"><b>Candles</b><span data-value>—</span></span>
+              </button>
+              <button type="button" data-node="quotes" aria-pressed="false" aria-controls="nodeDetail">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M3 6h18M3 12h10M3 18h7m5 0 3-3 3 3" />
+                </svg>
+                <span class="node-copy"><b>Quotes</b><span data-value>—</span></span>
+              </button>
+              <button type="button" data-node="indicators" aria-pressed="false" aria-controls="nodeDetail">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 13h4l3-9 5 16 3-11 2 4h3" /></svg>
+                <span class="node-copy"><b>Indicators</b><span data-value>—</span></span>
+              </button>
+            </div>
+          </div>
+          <div class="stage">
+            <h2>Storage</h2>
+            <div class="nodes">
+              <button type="button" data-node="postgres" aria-pressed="false" aria-controls="nodeDetail">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M4 6a8 3 0 1 0 16 0 8 3 0 1 0-16 0v12a8 3 0 0 0 16 0V6M4 12a8 3 0 0 0 16 0" />
+                </svg>
+                <span class="node-copy"><b>PostgreSQL</b><span data-value>—</span></span>
+              </button>
+              <button type="button" data-node="redis" aria-pressed="false" aria-controls="nodeDetail">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5" />
+                </svg>
+                <span class="node-copy"><b>Redis</b><span data-value>—</span></span>
+              </button>
+            </div>
+          </div>
+          <div class="stage">
+            <h2>Delivery</h2>
+            <div class="nodes">
+              <button type="button" data-node="api" aria-pressed="false" aria-controls="nodeDetail">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                  <path d="M7 6 1 12l6 6M17 6l6 6-6 6m-3-15-4 18" />
+                </svg>
+                <span class="node-copy"><b>FastAPI</b><span data-value>—</span></span>
+              </button>
+            </div>
+          </div>
+          <svg class="wires" viewBox="0 0 1000 192" preserveAspectRatio="none" aria-hidden="true">
+            <defs>
+              <marker
+                id="arrow"
+                markerWidth="6"
+                markerHeight="8"
+                refX="6"
+                refY="4"
+                orient="auto"
+                markerUnits="userSpaceOnUse"
+              >
+                <path d="M0 0 6 4 0 8Z" fill="#697282" />
+              </marker>
+            </defs>
+            <path class="coinbase" d="M150 24H170V96H212.5" />
+            <path class="kraken" d="M150 72H170V96H212.5" />
+            <path class="bitstamp" d="M150 120H170V96H212.5" />
+            <path class="bitfinex" d="M150 168H170V96H212.5" />
+            <path class="candles" d="M362.5 96H390V32H425" />
+            <path class="quotes" d="M362.5 96H425" />
+            <path class="indicators" d="M362.5 96H390V160H425" />
+            <path class="postgres" d="M575 32H637.5" />
+            <path class="redis" d="M575 96H605V128H637.5M575 160H605V128H637.5" />
+            <path class="api" d="M787.5 32H817V96H850M787.5 128H817V96H850" />
+          </svg>
+        </div>
+        <div id="nodeDetail" role="region" aria-labelledby="nodeName">
+          <span class="inspected"
+            ><svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M12 11v6M12 7v2" /></svg
+            ><strong id="nodeName">Apache Kafka</strong></span
+          >
+          <span aria-live="polite" id="nodeDescription"></span>
+          <span id="nodeData"></span>
+        </div>
+      </section>
+      <section class="graphs" aria-label="Kafka metrics">
+        <div class="graph">
+          <div class="heading">
+            <h2>Kafka publish rate</h2>
+            <span><strong id="rateValue">—</strong> batches/s</span>
+          </div>
+          <div class="plot">
+            <svg
+              id="rateChart"
+              role="img"
+              aria-label="Kafka publish rate in batches/s"
+              viewBox="0 0 600 90"
+              preserveAspectRatio="none"
+            ></svg>
+          </div>
+        </div>
+        <div class="graph">
+          <div class="heading">
+            <h2>Consumer lag</h2>
+            <span><strong id="lagValue">—</strong> <span id="lagUnit">records</span></span>
+          </div>
+          <div class="plot">
+            <svg
+              id="lagChart"
+              role="img"
+              aria-label="Consumer lag in records"
+              viewBox="0 0 600 90"
+              preserveAspectRatio="none"
+            ></svg>
+          </div>
+        </div>
+      </section>
+      <section id="groups" data-columns="activity" aria-labelledby="groupsTitle">
+        <div class="heading">
+          <h2 id="groupsTitle">Consumer groups</h2>
+          <span id="updated">Waiting for a run</span>
+          <button
+            type="button"
+            id="metricsCSV"
+            aria-label="Download pipeline metrics as CSV"
+            title="Download pipeline metrics as CSV"
+            disabled
+          >
+            <svg
+              width="16"
+              height="16"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.8"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4" />
+            </svg>
+            <span>CSV</span>
+          </button>
+        </div>
+        <div class="column-controls" role="group" aria-label="Consumer metrics to display">
+          <button data-columns="activity" aria-pressed="true">Activity</button>
+          <button data-columns="timing" aria-pressed="false">Latency &amp; lag</button>
+          <button data-columns="delivery" aria-pressed="false">Delivery</button>
+        </div>
+        <div class="scroll" role="region" aria-label="Consumer metrics">
+          <table aria-labelledby="groupsTitle">
+            <thead>
+              <tr>
+                <th>Group</th>
+                <th>State</th>
+                <th>Batches</th>
+                <th>Trades</th>
+                <th>Writes</th>
+                <th>Duplicates</th>
+                <th title="Dead letter queue">DLQ</th>
+                <th>p95 (ms)</th>
+                <th title="Held offsets">Held</th>
+                <th>Lag</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr data-group="candles">
+                <th scope="row">Candles</th>
+                <td data-field="state">—</td>
+                <td data-field="batches">—</td>
+                <td data-field="handled">—</td>
+                <td data-field="writes">—</td>
+                <td data-field="duplicates">—</td>
+                <td data-field="dlq">—</td>
+                <td data-field="p95">—</td>
+                <td data-field="held">—</td>
+                <td data-field="lag">—</td>
+              </tr>
+              <tr data-group="quotes">
+                <th scope="row">Quotes</th>
+                <td data-field="state">—</td>
+                <td data-field="batches">—</td>
+                <td data-field="handled">—</td>
+                <td data-field="writes">—</td>
+                <td data-field="duplicates">—</td>
+                <td data-field="dlq">—</td>
+                <td data-field="p95">—</td>
+                <td data-field="held">—</td>
+                <td data-field="lag">—</td>
+              </tr>
+              <tr data-group="indicators">
+                <th scope="row">Indicators</th>
+                <td data-field="state">—</td>
+                <td data-field="batches">—</td>
+                <td data-field="handled">—</td>
+                <td data-field="writes">—</td>
+                <td data-field="duplicates">—</td>
+                <td data-field="dlq">—</td>
+                <td data-field="p95">—</td>
+                <td data-field="held">—</td>
+                <td data-field="lag">—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="note">
+          <details>
+            <summary>How to read these metrics</summary>
+            <p>
+              Each group reads the same trades. Candles hold offsets until PostgreSQL confirms the write. One
+              Kafka record can carry several trades. Each group counts the trades it accepts. Duplicate and
+              dead-letter (DLQ) counts show skipped repeats and records sent for inspection.
+            </p>
+            <p>
+              Lag measures unread records at the last Kafka check. Held offsets cover records already
+              processed but awaiting a commit. The lag chart adds the three groups. The CSV includes this
+              view’s samples, with cumulative batches and trades alongside each group’s lag. Missing values
+              stay blank. Batch p95 estimates the 95th percentile of successful processing times since
+              startup, including writes and commits.
+            </p>
+            <p>
+              Redis counts key writes. PostgreSQL counts candle writes, including idempotent retries.
+              Indicators need enough trades to fill their windows. A minute candle appears after the close and
+              grace period.
+            </p>
+          </details>
+        </div>
+      </section>
+      <div class="outputs">
+        <section id="snapshots" data-columns="quotes" aria-labelledby="pricesTitle">
+          <div class="heading">
+            <h2 id="pricesTitle">Redis prices</h2>
+            <span id="marketCount"></span>
+            <label class="asset-filter">
+              <select id="assetFilter" aria-label="Filter Redis prices by asset">
+                <option value="">All assets</option>
+              </select>
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.8"
+                aria-hidden="true"
+              >
+                <path d="m6 9 6 6 6-6" />
+              </svg>
+            </label>
+          </div>
+          <div class="column-controls" role="group" aria-label="Redis values to display">
+            <button data-columns="quotes" aria-pressed="true">Prices</button>
+            <button data-columns="indicators" aria-pressed="false">Indicators</button>
+          </div>
+          <div class="scroll" tabindex="0" role="region" aria-label="Market prices and indicators">
+            <table aria-labelledby="pricesTitle">
+              <thead>
+                <tr>
+                  <th>Venue</th>
+                  <th>Product</th>
+                  <th>Price</th>
+                  <th>Last size</th>
+                  <th>SMA 5</th>
+                  <th>RSI 14</th>
+                  <th>EMA 12</th>
+                </tr>
+              </thead>
+              <tbody id="prices">
+                <tr>
+                  <td class="blank" colspan="7">Prices and indicators appear as trades arrive.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+        <section class="candle" aria-labelledby="candleTitle">
+          <div class="heading">
+            <h2 id="candleTitle">Latest PostgreSQL candle</h2>
+            <span>1 min</span>
+          </div>
+          <div class="candle-context">
+            <b id="candleMarket">—</b><span id="candleTime">Awaiting a closed minute</span>
+          </div>
+          <div class="candle-range" hidden>
+            <span id="candleWick"><span id="candleBody"></span></span>
+            <span><b id="candleMove"></b><small>Open to close</small></span>
+          </div>
+          <dl>
+            <div>
+              <dt>Open</dt>
+              <dd data-candle="open">—</dd>
+            </div>
+            <div>
+              <dt>High</dt>
+              <dd data-candle="high">—</dd>
+            </div>
+            <div>
+              <dt>Low</dt>
+              <dd data-candle="low">—</dd>
+            </div>
+            <div>
+              <dt>Close</dt>
+              <dd data-candle="close">—</dd>
+            </div>
+            <div>
+              <dt>Volume</dt>
+              <dd data-candle="volume">—</dd>
+            </div>
+            <div>
+              <dt>VWAP</dt>
+              <dd data-candle="vwap">—</dd>
+            </div>
+            <div>
+              <dt>Trades</dt>
+              <dd data-candle="trades">—</dd>
+            </div>
+          </dl>
+        </section>
+      </div>
+      <div class="bottom">
+        <span>Public spot trades · All times in UTC</span>
+        <a href="/">Back to Markets</a>
+      </div>
+    </main>
+  </body>
+</html>

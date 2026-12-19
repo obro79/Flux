@@ -1,0 +1,385 @@
+{
+  "version": 1,
+  "chrome": "159.0.8154.108",
+  "startedAt": "2026-12-18T22:16:01.173Z",
+  "seconds": 90,
+  "cadenceMs": 125,
+  "usd": 10000,
+  "volumeUsd": 1000000,
+  "scope": "Four valid venues. Fixed size from first full tick. Misses include cold starts after skips.",
+  "assets": {
+    "BTC": {
+      "startedAt": "2026-12-18T22:16:01.420Z",
+      "quantity": 0.21781074,
+      "ticks": 719,
+      "skips": 22,
+      "missingByVenue": {
+        "coinbase": 6,
+        "kraken": 7,
+        "bitstamp": 7,
+        "bitfinex": 22
+      },
+      "unchangedBoth": 7,
+      "unchangedWithNewReceipt": 2,
+      "buy": {
+        "full": 697,
+        "cold": 1,
+        "hits": 12,
+        "misses": 685,
+        "oppositeOnly": 5,
+        "oppositeOnlyHits": 5
+      },
+      "sell": {
+        "full": 697,
+        "cold": 1,
+        "hits": 12,
+        "misses": 685,
+        "oppositeOnly": 5,
+        "oppositeOnlyHits": 5
+      },
+      "stoppedAt": "2026-12-18T22:17:31.422Z"
+    },
+    "ETH": {
+      "startedAt": "2026-12-18T22:16:01.423Z",
+      "quantity": 6.55830166,
+      "ticks": 719,
+      "skips": 17,
+      "missingByVenue": {
+        "coinbase": 5,
+        "kraken": 8,
+        "bitstamp": 8,
+        "bitfinex": 17
+      },
+      "unchangedBoth": 10,
+      "unchangedWithNewReceipt": 3,
+      "buy": {
+        "full": 702,
+        "cold": 1,
+        "hits": 18,
+        "misses": 684,
+        "oppositeOnly": 8,
+        "oppositeOnlyHits": 8
+      },
+      "sell": {
+        "full": 702,
+        "cold": 1,
+        "hits": 11,
+        "misses": 691,
+        "oppositeOnly": 1,
+        "oppositeOnlyHits": 1
+      },
+      "stoppedAt": "2026-12-18T22:17:31.423Z"
+    },
+    "SOL": {
+      "startedAt": "2026-12-18T22:17:31.631Z",
+      "quantity": 171.81244953,
+      "ticks": 719,
+      "skips": 9,
+      "missingByVenue": {
+        "coinbase": 5,
+        "kraken": 9,
+        "bitstamp": 8,
+        "bitfinex": 8
+      },
+      "unchangedBoth": 21,
+      "unchangedWithNewReceipt": 8,
+      "buy": {
+        "full": 710,
+        "cold": 1,
+        "hits": 53,
+        "misses": 657,
+        "oppositeOnly": 32,
+        "oppositeOnlyHits": 32
+      },
+      "sell": {
+        "full": 710,
+        "cold": 1,
+        "hits": 37,
+        "misses": 673,
+        "oppositeOnly": 16,
+        "oppositeOnlyHits": 16
+      },
+      "stoppedAt": "2026-12-18T22:19:01.632Z"
+    },
+    "XRP": {
+      "startedAt": "2026-12-18T22:17:31.633Z",
+      "quantity": 12902.10207498,
+      "ticks": 719,
+      "skips": 14,
+      "missingByVenue": {
+        "coinbase": 5,
+        "kraken": 7,
+        "bitstamp": 8,
+        "bitfinex": 14
+      },
+      "unchangedBoth": 24,
+      "unchangedWithNewReceipt": 13,
+      "buy": {
+        "full": 705,
+        "cold": 1,
+        "hits": 48,
+        "misses": 657,
+        "oppositeOnly": 24,
+        "oppositeOnlyHits": 24
+      },
+      "sell": {
+        "full": 705,
+        "cold": 1,
+        "hits": 59,
+        "misses": 646,
+        "oppositeOnly": 35,
+        "oppositeOnlyHits": 35
+      },
+      "stoppedAt": "2026-12-18T22:19:01.635Z"
+    },
+    "DOGE": {
+      "startedAt": "2026-12-18T22:19:01.850Z",
+      "quantity": 207433.69770791,
+      "ticks": 719,
+      "skips": 50,
+      "missingByVenue": {
+        "coinbase": 38,
+        "kraken": 49,
+        "bitstamp": 33,
+        "bitfinex": 43
+      },
+      "unchangedBoth": 107,
+      "unchangedWithNewReceipt": 7,
+      "buy": {
+        "full": 669,
+        "cold": 2,
+        "hits": 118,
+        "misses": 551,
+        "oppositeOnly": 11,
+        "oppositeOnlyHits": 11
+      },
+      "sell": {
+        "full": 669,
+        "cold": 2,
+        "hits": 132,
+        "misses": 537,
+        "oppositeOnly": 25,
+        "oppositeOnlyHits": 25
+      },
+      "stoppedAt": "2026-12-18T22:20:31.851Z"
+    },
+    "ADA": {
+      "startedAt": "2026-12-18T22:19:01.850Z",
+      "quantity": 76252.93097203,
+      "ticks": 719,
+      "skips": 70,
+      "missingByVenue": {
+        "coinbase": 36,
+        "kraken": 44,
+        "bitstamp": 29,
+        "bitfinex": 70
+      },
+      "unchangedBoth": 118,
+      "unchangedWithNewReceipt": 2,
+      "buy": {
+        "full": 649,
+        "cold": 2,
+        "hits": 149,
+        "misses": 500,
+        "oppositeOnly": 31,
+        "oppositeOnlyHits": 31
+      },
+      "sell": {
+        "full": 649,
+        "cold": 2,
+        "hits": 162,
+        "misses": 487,
+        "oppositeOnly": 44,
+        "oppositeOnlyHits": 44
+      },
+      "stoppedAt": "2026-12-18T22:20:31.852Z"
+    },
+    "LINK": {
+      "startedAt": "2026-12-18T22:20:32.069Z",
+      "quantity": 1278.82961514,
+      "ticks": 719,
+      "skips": 18,
+      "missingByVenue": {
+        "coinbase": 5,
+        "kraken": 9,
+        "bitstamp": 7,
+        "bitfinex": 18
+      },
+      "unchangedBoth": 22,
+      "unchangedWithNewReceipt": 3,
+      "buy": {
+        "full": 701,
+        "cold": 1,
+        "hits": 81,
+        "misses": 620,
+        "oppositeOnly": 59,
+        "oppositeOnlyHits": 59
+      },
+      "sell": {
+        "full": 701,
+        "cold": 1,
+        "hits": 46,
+        "misses": 655,
+        "oppositeOnly": 24,
+        "oppositeOnlyHits": 24
+      },
+      "stoppedAt": "2026-12-18T22:22:02.070Z"
+    },
+    "AVAX": {
+      "startedAt": "2026-12-18T22:20:32.070Z",
+      "quantity": 1652.03241288,
+      "ticks": 719,
+      "skips": 19,
+      "missingByVenue": {
+        "coinbase": 5,
+        "kraken": 6,
+        "bitstamp": 7,
+        "bitfinex": 19
+      },
+      "unchangedBoth": 184,
+      "unchangedWithNewReceipt": 22,
+      "buy": {
+        "full": 700,
+        "cold": 1,
+        "hits": 258,
+        "misses": 442,
+        "oppositeOnly": 74,
+        "oppositeOnlyHits": 74
+      },
+      "sell": {
+        "full": 700,
+        "cold": 1,
+        "hits": 316,
+        "misses": 384,
+        "oppositeOnly": 132,
+        "oppositeOnlyHits": 132
+      },
+      "stoppedAt": "2026-12-18T22:22:02.072Z"
+    },
+    "LTC": {
+      "startedAt": "2026-12-18T22:22:02.268Z",
+      "quantity": 235.89773833,
+      "ticks": 719,
+      "skips": 11,
+      "missingByVenue": {
+        "coinbase": 5,
+        "kraken": 9,
+        "bitstamp": 7,
+        "bitfinex": 11
+      },
+      "unchangedBoth": 70,
+      "unchangedWithNewReceipt": 10,
+      "buy": {
+        "full": 708,
+        "cold": 1,
+        "hits": 148,
+        "misses": 560,
+        "oppositeOnly": 78,
+        "oppositeOnlyHits": 78
+      },
+      "sell": {
+        "full": 708,
+        "cold": 1,
+        "hits": 108,
+        "misses": 600,
+        "oppositeOnly": 38,
+        "oppositeOnlyHits": 38
+      },
+      "stoppedAt": "2026-12-18T22:23:32.268Z"
+    },
+    "SUI": {
+      "startedAt": "2026-12-18T22:22:02.269Z",
+      "quantity": 16897.88607445,
+      "ticks": 719,
+      "skips": 9,
+      "missingByVenue": {
+        "coinbase": 5,
+        "kraken": 6,
+        "bitstamp": 7,
+        "bitfinex": 9
+      },
+      "unchangedBoth": 74,
+      "unchangedWithNewReceipt": 2,
+      "buy": {
+        "full": 710,
+        "cold": 1,
+        "hits": 137,
+        "misses": 573,
+        "oppositeOnly": 63,
+        "oppositeOnlyHits": 63
+      },
+      "sell": {
+        "full": 710,
+        "cold": 1,
+        "hits": 128,
+        "misses": 582,
+        "oppositeOnly": 54,
+        "oppositeOnlyHits": 54
+      },
+      "stoppedAt": "2026-12-18T22:23:32.270Z"
+    },
+    "XLM": {
+      "startedAt": "2026-12-18T22:23:32.504Z",
+      "quantity": 84517.10097892,
+      "ticks": 719,
+      "skips": 16,
+      "missingByVenue": {
+        "coinbase": 4,
+        "kraken": 9,
+        "bitstamp": 7,
+        "bitfinex": 16
+      },
+      "unchangedBoth": 67,
+      "unchangedWithNewReceipt": 17,
+      "buy": {
+        "full": 703,
+        "cold": 1,
+        "hits": 109,
+        "misses": 594,
+        "oppositeOnly": 42,
+        "oppositeOnlyHits": 42
+      },
+      "sell": {
+        "full": 703,
+        "cold": 1,
+        "hits": 136,
+        "misses": 567,
+        "oppositeOnly": 69,
+        "oppositeOnlyHits": 69
+      },
+      "stoppedAt": "2026-12-18T22:25:02.506Z"
+    },
+    "DOT": {
+      "startedAt": "2026-12-18T22:23:32.505Z",
+      "quantity": 17056.11461709,
+      "ticks": 719,
+      "skips": 26,
+      "missingByVenue": {
+        "coinbase": 4,
+        "kraken": 7,
+        "bitstamp": 7,
+        "bitfinex": 26
+      },
+      "unchangedBoth": 176,
+      "unchangedWithNewReceipt": 1,
+      "buy": {
+        "full": 693,
+        "cold": 1,
+        "hits": 256,
+        "misses": 437,
+        "oppositeOnly": 80,
+        "oppositeOnlyHits": 80
+      },
+      "sell": {
+        "full": 693,
+        "cold": 1,
+        "hits": 306,
+        "misses": 387,
+        "oppositeOnly": 130,
+        "oppositeOnlyHits": 130
+      },
+      "stoppedAt": "2026-12-18T22:25:02.507Z"
+    }
+  },
+  "stoppedAt": "2026-12-18T22:25:02.531Z"
+}

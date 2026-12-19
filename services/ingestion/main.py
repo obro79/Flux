@@ -1,23 +1,27 @@
-import asyncio
-import sys
-from pathlib import Path
+import argparse
+from functools import partial
 
 from prometheus_client import start_http_server
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-from exchanges.coinbase import CoinbaseExchange
-from exchanges.kraken import KrakenExchange
+from services.ingestion.exchanges import VENUES
+from services.lifecycle import run_service, run_workers
 
 
-async def main() -> None:
-    """Main function for the ingestion service."""
-    print("Starting ingestion service...")
-    start_http_server(8001)
-    exchanges = [CoinbaseExchange(), KrakenExchange()]
-    await asyncio.gather(*(exchange.run() for exchange in exchanges))
+async def main(metrics_host: str | None = None, metrics_port: int = 8001) -> None:
+    adapters = {name: adapter() for name, adapter in VENUES.items()}
+    if metrics_host is None:
+        server, _ = start_http_server(metrics_port)
+    else:
+        server, _ = start_http_server(metrics_port, addr=metrics_host)
+    try:
+        await run_workers({name: adapter.run() for name, adapter in adapters.items()})
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    parser = argparse.ArgumentParser(description="Run Flux exchange ingestion.")
+    parser.add_argument("--metrics-host", default="0.0.0.0")
+    parser.add_argument("--metrics-port", type=int, default=8001)
+    run_service(partial(main, **vars(parser.parse_args())))

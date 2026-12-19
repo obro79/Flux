@@ -1,0 +1,39 @@
+{
+  "workload": "Synthetic BTC/USD decisions, no network or arrival waits",
+  "node": "v24.18.0",
+  "cpu": "Apple M4",
+  "runs": 500,
+  "warmup": 25,
+  "venues": 4,
+  "levelsPerSide": 25,
+  "historySamples": 201,
+  "cadenceMs": 125,
+  "singleDecision": {
+    "quantity": 1,
+    "delayMs": 250,
+    "legs": 3,
+    "choice": "keep",
+    "reason": "edge",
+    "riskUsd": 2.817510907302075,
+    "samples": 199,
+    "attempts": 199
+  },
+  "batchRiskDecisions": 16,
+  "milliseconds": {
+    "quoteFrame": {
+      "p50": 0.1137,
+      "p95": 0.1295,
+      "p99": 0.1625
+    },
+    "quoteFrameAndChooseRoute": {
+      "p50": 0.2735,
+      "p95": 0.3455,
+      "p99": 0.4442
+    },
+    "planBatch16": {
+      "p50": 2.466,
+      "p95": 2.7808,
+      "p99": 3.2574
+    }
+  }
+}

@@ -1,0 +1,47 @@
+<dialog id="csv" aria-labelledby="importTitle" aria-describedby="importHint">
+  <div class="tools">
+    <h2 id="importTitle">Open a trade replay</h2>
+    <button class="icon" id="dismiss" aria-label="Close"><i data-icon="close"></i></button>
+  </div>
+  <p id="importHint">Files stay in this browser. Use UTF-8 CSVs up to 16 MiB and 50,000 rows each.</p>
+
+  <div class="import-slot">
+    <input hidden type="file" id="tradesFile" accept=".csv,text/csv" aria-label="Trade CSV" />
+    <button class="import-drop" id="tradesDrop" autofocus>
+      <i data-icon="file"></i>
+      <span>Trades <small id="tradesName">Drop a CSV here or choose a file</small></span>
+      <i data-icon="arrow"></i>
+    </button>
+  </div>
+  <div class="import-slot">
+    <input hidden type="file" id="candlesFile" accept=".csv,text/csv" aria-label="Reference candle CSV" />
+    <button class="import-drop" id="candlesDrop">
+      <i data-icon="bars"></i>
+      <span>Reference candles <em>Optional</em><small id="candlesName">Compare with your 1-minute candles</small></span>
+      <i data-icon="arrow"></i>
+    </button>
+    <button id="clearCandles" class="icon" aria-label="Remove reference candles" hidden>
+      <i data-icon="close"></i>
+    </button>
+  </div>
+
+  <details>
+    <summary>CSV format</summary>
+    <p>Trades in arrival order</p>
+    <code>exchange,product_id,trade_id,time,price,size,side</code>
+    <p>Use BUY or SELL and ISO timestamps with a UTC offset or Z. Add <code>received_at</code> for arrival times.</p>
+    <p>Reference candles at UTC minute starts</p>
+    <code>exchange,product_id,timestamp,open,high,low,close,volume</code>
+    <p>Include <code>trades</code> and <code>vwap</code> to compare those values too.</p>
+  </details>
+  <div id="importError" role="alert"></div>
+  <div class="import-actions">
+    <button id="template"><i data-icon="download"></i>Download example CSV</button>
+    <button id="importRun" disabled>Open replay</button>
+  </div>
+  <div class="import-actions import-examples">
+    <button id="tryExample" aria-describedby="exampleHint">Try an example</button>
+    <span id="exampleHint">Find mismatched candles</span>
+    <button id="restoreReport">Restore original report</button>
+  </div>
+</dialog>
