@@ -1,5 +1,6 @@
 import pytest
-from indicators import RunningEMA, RunningRSI, RunningSMA
+
+from services.consumer.indicators import RunningEMA, RunningRSI, RunningSMA
 
 
 def test_running_ema_warms_up_with_sma_then_updates() -> None:
@@ -73,3 +74,22 @@ def test_running_rsi_is_0_when_there_are_no_gains() -> None:
         rsi.add(price)
 
     assert rsi.add(3) == pytest.approx(0.0)
+
+
+@pytest.mark.parametrize("window", [1, 5, 50, 51, 500])
+def test_sma_matches_accurate_rescan_after_outlier_eviction(window):
+    import math
+    import random
+
+    rng = random.Random(43)
+    prices = [1e18] + [rng.uniform(0.01, 1) for _ in range(1200)]
+    sma = RunningSMA(window)
+    for i, price in enumerate(prices):
+        current = prices[max(0, i - window + 1) : i + 1]
+        assert sma.add(price) == pytest.approx(math.fsum(current) / len(current), rel=1e-13)
+
+
+@pytest.mark.parametrize("cls", [RunningEMA, RunningSMA, RunningRSI])
+def test_rejects_empty_window(cls):
+    with pytest.raises(ValueError):
+        cls(0)

@@ -11,5 +11,10 @@
 		Referrer-Policy "strict-origin-when-cross-origin"
 	}
 
-	reverse_proxy api:8000
+	# Prometheus scrapes the API directly on the private network.
+	respond /metrics* 404
+
+	reverse_proxy api:8000 {
+		header_up X-Forwarded-For {remote_host}
+	}
 }

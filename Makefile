@@ -26,10 +26,10 @@ test-api:
 	curl "http://localhost:8000/candles/BTC-USD/1m?exchange=coinbase&limit=3"
 
 smoke:
-	uv run scripts/local_integration_smoke.py
+	uv run python -m scripts.local_integration_smoke
 
 smoke-kafka:
-	uv run scripts/kafka_smoke.py --exchange coinbase --product-id BTC-USD --count 3 --age-seconds 70
+	uv run python -m scripts.kafka_smoke --exchange coinbase --product-id BTC-USD --count 3 --age-seconds 70
 
 prod-up:
 	docker compose -f docker-compose.prod.yaml --env-file .env.production up -d --build
@@ -41,4 +41,35 @@ prod-logs:
 	docker compose -f docker-compose.prod.yaml --env-file .env.production logs -f --tail=100
 
 prod-smoke:
-	. ./.env.production; curl -fsS "https://$${API_DOMAIN}/health"; curl -fsS "https://$${API_DOMAIN}/markets"
+	@set -eu; \
+	domain=$$(docker compose -f docker-compose.prod.yaml --env-file .env.production exec -T caddy printenv API_DOMAIN); \
+	test -n "$$domain"; \
+	for path in health ready markets; do \
+		status=$$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "https://$$domain/$$path"); \
+		printf '/%s HTTP %s\n' "$$path" "$$status"; \
+		test "$$status" = 200 || exit 1; \
+	done
+
+.PHONY: demo benchmark capture verify-routing
+
+# Offline checks for the supplied recordings. No project environment or downloads.
+PYTHON ?= python3
+verify-routing:
+	@$(PYTHON) -B -S -m scripts.verify_policy_study web --repeat
+	@$(PYTHON) -B -S -m scripts.policy_timing docs/results/policy-repeat-collection.json \
+		--plan docs/results/policy-repeat-plan.json --recorded-sources --brief
+	@node scripts/verify_execution.mjs web/router-example.json
+	@node scripts/verify_execution.mjs web/router-decision-example.json
+	@node --test --test-reporter=spec tests/browser/decision-figure.test.js \
+		tests/browser/policy-recordings.test.js tests/browser/router-execution-oracle.test.js \
+		tests/browser/router-quote-parity.test.js tests/browser/router-endurance.test.js
+
+demo:
+	uv run --no-project --python 3.12 --with pydantic==2.12.5 python -m scripts.replay_report
+
+benchmark:
+	uv run python -m scripts.benchmark --events 1000000 --runs 3
+
+capture:
+	uv run python -m scripts.capture --seconds 60 --output trades.csv
+	uv run python -m scripts.replay_report trades.csv -o captured.html

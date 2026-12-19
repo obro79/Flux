@@ -1,0 +1,169 @@
+{
+  "fixture": "Synthetic BTC-USD depth from four simulated sockets in a local browser. No orders were submitted.",
+  "browser": "Headless Chrome 159.0.8154.108",
+  "node": "24.18.0",
+  "cpu": "Apple M4",
+  "quantityBtc": 3,
+  "pulseMs": 175,
+  "cycleSeconds": 90,
+  "bitfinexPauseSeconds": 14,
+  "hashInput": "Uncompressed UTF-8 JSON Lines, including the last newline.",
+  "runs": {
+    "development": {
+      "build": "Earlier development build before quote reuse and the final responsive changes.",
+      "log": "router-endurance/development.jsonl.gz",
+      "sha256": "50d78c248ba91a17a0a0f703dd6297d06dca2ec2a04aa9fd68ece0a1ec2ed1a2",
+      "summary": {
+        "start": "2026-12-18T20:50:27.004Z",
+        "end": "2026-12-18T23:17:27.025Z",
+        "elapsedSeconds": 8820.026141917,
+        "frames": 97979,
+        "updates": 50101,
+        "snapshots": 424,
+        "freezes": 98,
+        "stale": 98,
+        "recoveries": 98,
+        "inspections": 98,
+        "runs": 98,
+        "layoutFailures": 0,
+        "checks": 8820,
+        "widths": [
+          320,
+          360,
+          390,
+          768,
+          1024,
+          1280,
+          1366,
+          1440
+        ],
+        "threeOfFourSamples": 108,
+        "sampledRecoveries": 98,
+        "allocationMismatches": 0,
+        "overflowMismatches": 0,
+        "longTasks": {
+          "count": 0,
+          "max": 0,
+          "total": 0
+        },
+        "postGC": {
+          "count": 31,
+          "first": {
+            "heapBytes": 3832740,
+            "nodes": 1739,
+            "listeners": 196
+          },
+          "last": {
+            "heapBytes": 4538280,
+            "nodes": 1725,
+            "listeners": 196
+          }
+        }
+      }
+    },
+    "candidate": {
+      "build": "Same JavaScript as the release. Only book.css and market.css changed afterward.",
+      "log": "router-endurance/candidate.jsonl.gz",
+      "sha256": "0b2383161ce663cffe480d0cd3470024441a48a03716fc091482506f8d38ea72",
+      "summary": {
+        "start": "2026-12-18T22:52:18.330Z",
+        "end": "2026-12-18T23:22:18.354Z",
+        "elapsedSeconds": 1800.027679584,
+        "frames": 20004,
+        "updates": 10229,
+        "snapshots": 88,
+        "freezes": 20,
+        "stale": 20,
+        "recoveries": 20,
+        "inspections": 20,
+        "runs": 20,
+        "layoutFailures": 0,
+        "checks": 1800,
+        "widths": [
+          320,
+          360,
+          390,
+          768,
+          1024,
+          1280,
+          1366,
+          1440
+        ],
+        "threeOfFourSamples": 22,
+        "sampledRecoveries": 20,
+        "allocationMismatches": 0,
+        "overflowMismatches": 0,
+        "longTasks": {
+          "count": 0,
+          "max": 0,
+          "total": 0
+        },
+        "postGC": {
+          "count": 7,
+          "first": {
+            "heapBytes": 3683832,
+            "nodes": 1743,
+            "listeners": 214
+          },
+          "last": {
+            "heapBytes": 4316324,
+            "nodes": 1735,
+            "listeners": 214
+          }
+        }
+      }
+    },
+    "release": {
+      "build": "Local copy of the fee editor release, published December 18 at 22:59 UTC.",
+      "log": "router-endurance/release.jsonl.gz",
+      "sha256": "5b9faccf4c180e07f6fe4d924a1283fe75f3af1725c16261ad22aa52d0a6bc38",
+      "summary": {
+        "start": "2026-12-18T23:00:29.253Z",
+        "end": "2026-12-18T23:18:29.268Z",
+        "elapsedSeconds": 1080.01350025,
+        "frames": 12003,
+        "updates": 6137,
+        "snapshots": 54,
+        "freezes": 12,
+        "stale": 12,
+        "recoveries": 12,
+        "inspections": 12,
+        "runs": 12,
+        "layoutFailures": 0,
+        "checks": 1080,
+        "widths": [
+          320,
+          360,
+          390,
+          768,
+          1024,
+          1280,
+          1366,
+          1440
+        ],
+        "threeOfFourSamples": 13,
+        "sampledRecoveries": 12,
+        "allocationMismatches": 0,
+        "overflowMismatches": 0,
+        "longTasks": {
+          "count": 0,
+          "max": 0,
+          "total": 0
+        },
+        "postGC": {
+          "count": 5,
+          "first": {
+            "heapBytes": 3862180,
+            "nodes": 1758,
+            "listeners": 214
+          },
+          "last": {
+            "heapBytes": 4265840,
+            "nodes": 1735,
+            "listeners": 214
+          }
+        }
+      }
+    }
+  }
+}

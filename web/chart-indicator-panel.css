@@ -1,0 +1,216 @@
+#studyPanel {
+  position: fixed;
+  z-index: 12;
+  width: 332px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 6px;
+  color: var(--ink);
+  background: #14161a;
+  border: 1px solid #34383f;
+  box-shadow: 0 10px 28px #0007;
+  font: 13px/1.35 var(--sans);
+  text-align: left;
+  scroll-padding-block: 42px 32px;
+}
+
+#studyPanel :is(.study-head, .study-section, .study-row, .study-switch) {
+  display: flex;
+  align-items: center;
+}
+
+#studyPanel .study-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: inherit;
+  min-height: 40px;
+  border-bottom: 1px solid #2c3036;
+  padding: 0 5px 0 13px;
+}
+
+#studyPanel strong {
+  font-size: 14px;
+  font-weight: 560;
+  margin-right: auto;
+}
+
+#studyPanel button {
+  height: 30px;
+  width: auto;
+  gap: 0;
+  padding-inline: 7px;
+  color: var(--soft);
+}
+
+#studyPanel button:hover {
+  background: #23272e;
+  color: var(--ink);
+}
+
+#studyPanel .study-section {
+  justify-content: space-between;
+  padding: 10px 13px 5px;
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 540;
+}
+
+#studyPanel .study-row + .study-section {
+  border-top: 1px solid #2c3036;
+  margin-top: 5px;
+}
+
+#studyPanel :is(.study-section span, small, .study-field) {
+  font: 11.5px/1.35 var(--sans);
+  color: #a6aeba;
+}
+
+#studyPanel .study-row {
+  flex-wrap: wrap;
+  padding: 0 13px;
+  column-gap: 7px;
+}
+
+#studyPanel .study-row:is(:hover, :focus-within) {
+  background: #1e2228;
+}
+
+#studyPanel .study-switch {
+  min-height: 36px;
+  flex: 1;
+  gap: 9px;
+  cursor: pointer;
+  color: var(--soft);
+}
+
+#studyPanel .study-switch:has(:checked) {
+  color: var(--ink);
+}
+
+#studyPanel [type="checkbox"] {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  cursor: pointer;
+  appearance: none;
+  display: grid;
+  place-content: center;
+  border: 1px solid #687180;
+  border-radius: 0;
+  background: var(--bg);
+}
+
+#studyPanel [type="checkbox"]:checked {
+  border-color: var(--line);
+  background: #122342;
+}
+
+#studyPanel [type="checkbox"]:checked::before {
+  content: "";
+  width: 4px;
+  height: 8px;
+  border: solid #82b1ff;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-1px) rotate(45deg);
+}
+
+#studyPanel [type="checkbox"]:focus-visible {
+  outline-offset: 2px;
+}
+
+#studyPanel button[data-vwap-clear] {
+  color: #8ab4ff;
+  margin-right: -7px;
+}
+
+@media (forced-colors: active) {
+  #studyPanel [type="checkbox"] {
+    appearance: auto;
+  }
+  #studyPanel [type="checkbox"]:checked::before {
+    content: none;
+  }
+}
+
+#studyPanel .study-switch span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#studyPanel .study-switch span::before {
+  content: "";
+  width: 13px;
+  height: 2px;
+  background: var(--study-color);
+}
+
+#studyPanel small[id^="study-"] {
+  flex: 0 0 100%;
+  margin: -4px 0 7px;
+  padding-left: 25px;
+}
+
+#studyPanel .study-field {
+  display: grid;
+  justify-items: center;
+  gap: 2px;
+}
+
+#studyPanel .study-row:has([data-period="macdFast"]) {
+  padding-block: 4px;
+}
+
+#studyPanel .study-field:has([data-period="deviation"]) {
+  grid-auto-flow: column;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+}
+
+#studyPanel [data-period] {
+  width: 45px;
+  height: 26px;
+  border: 1px solid #373c45;
+  border-radius: 0;
+  background: #0d0f12;
+  color: var(--ink);
+  font: 12px var(--mono);
+  padding: 0 2px;
+  text-align: center;
+}
+
+#studyPanel [aria-invalid="true"] {
+  border-color: var(--down);
+  outline-color: var(--down);
+}
+
+#studyError {
+  position: sticky;
+  bottom: -6px;
+  background: #291b20;
+  padding: 7px 12px;
+  color: #ffa7b4;
+  font-size: 12px;
+}
+
+@media (pointer: coarse), (max-width: 555px) {
+  #studyPanel .study-switch,
+  #studyPanel button {
+    min-height: 42px;
+  }
+  #studyPanel [type="checkbox"] {
+    width: 18px;
+    height: 18px;
+  }
+  #studyPanel [data-period] {
+    height: 35px;
+    font-size: 16px;
+  }
+  #studyPanel .study-row {
+    padding-inline: 10px;
+    column-gap: 5px;
+  }
+}

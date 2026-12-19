@@ -1,19 +1,16 @@
 import argparse
 import asyncio
-import sys
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
 
 from aiokafka import AIOKafkaProducer
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from services.market_data.models import MarketTradeMessage, Trade
+from services.config import kafka_bootstrap_servers
+from services.market_data.models import MarketTradeMessage, Trade, market_key
 
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Emit Kafka smoke traffic locally.")
-    parser.add_argument("--bootstrap-server", default="localhost:9092")
+    parser.add_argument("--bootstrap-server", default=kafka_bootstrap_servers())
     parser.add_argument("--topic", default="market_trades")
     parser.add_argument("--exchange", default="coinbase")
     parser.add_argument("--product-id", default="BTC-USD")
@@ -75,7 +72,7 @@ async def main() -> None:
                     age_seconds=args.age_seconds,
                 )
 
-            await producer.send_and_wait(args.topic, payload)
+            await producer.send_and_wait(args.topic, payload, key=market_key(args.exchange, args.product_id))
             if args.delay_ms:
                 await asyncio.sleep(args.delay_ms / 1000)
     finally:

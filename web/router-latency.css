@@ -1,0 +1,991 @@
+#sheet:has(#latencyPanel) {
+  max-width: min(95vw, 720px);
+  max-height: 93dvh;
+  background: var(--chrome);
+  scroll-padding-block: 60px 12px;
+}
+#sheet:has(#latencyPanel) .sheet-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 10px 20px;
+  background: var(--chrome);
+}
+#sheet:has(#latencyPanel) #sheetBody {
+  padding: 10px 20px 16px;
+  isolation: isolate;
+}
+#latencyPanel {
+  font-size: 13px;
+  color: var(--soft);
+}
+#sheetBody #latencyPanel p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 5px 0 12px;
+}
+#latencyPanel strong {
+  font-weight: 560;
+  color: var(--ink);
+}
+#latencyPanel button:enabled:hover {
+  color: var(--ink);
+  background: var(--border);
+}
+#latencyPanel :is(.up, .down) {
+  color: var(--up);
+}
+#latencyPanel .down {
+  color: var(--down);
+}
+.test-intro,
+.delay-presets,
+.test-actions,
+.trial-heading,
+.test-verdict,
+.batch-detail {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.test-intro > strong {
+  font-size: 15px;
+}
+#latencyInputs {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.delay-presets {
+  gap: 4px;
+  padding-top: 14px;
+}
+.delay-presets > span {
+  margin-right: auto;
+  color: var(--ink);
+  font-weight: 530;
+}
+.delay-presets button {
+  font-size: 12px;
+  min-height: 30px;
+  padding-inline: 11px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+}
+.delay-presets [aria-pressed="true"] {
+  border-color: var(--line);
+}
+.delay-presets [aria-pressed="true"],
+#trialList [aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--line);
+}
+.delay-fields {
+  margin: 8px 0 15px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 14px;
+}
+.delay-fields label {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 4px;
+  align-items: center;
+}
+.delay-fields label > span:first-child {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+}
+.delay-fields .venue svg {
+  width: 15px;
+  height: 15px;
+}
+.delay-fields small {
+  color: var(--muted);
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.delay-entry,
+#latencyCount {
+  display: flex;
+  background-color: var(--bg);
+  border: 1px solid #3d414a;
+  border-radius: 0;
+  color: var(--soft);
+  height: 34px;
+  align-items: center;
+  font-size: 12px;
+  padding: 0 9px;
+}
+.delay-entry {
+  grid-column: 1/-1;
+  gap: 6px;
+  color: var(--muted);
+  cursor: text;
+}
+.delay-entry input {
+  font: 14px var(--mono);
+  border: 0;
+  background: none;
+  padding: 0;
+  width: 0;
+  flex: 1;
+  min-width: 0;
+  color: var(--ink);
+  outline: none;
+}
+.delay-entry:has(input:enabled):hover,
+#latencyCount:enabled:hover {
+  border-color: var(--muted);
+}
+#latencyInputs .delay-entry:focus-within {
+  border-color: var(--line);
+  outline: 1px solid var(--line);
+  outline-offset: -2px;
+}
+#latencyInputs .delay-entry:has([aria-invalid="true"]) {
+  border-color: var(--down);
+}
+#latencyPanel:has(#latencyInputs:not([hidden]) [aria-invalid="true"]) #latencyState {
+  color: var(--down);
+}
+.test-actions {
+  padding-bottom: 16px;
+}
+.test-actions label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+#latencyCount {
+  min-width: 63px;
+  font-size: 13px;
+  padding-right: 24px;
+}
+#latencyState {
+  font-size: 12px;
+  margin-left: auto;
+  color: var(--muted);
+}
+#latencyRun {
+  height: 36px;
+  min-width: calc((100% - 42px) / 4);
+  font-weight: 580;
+  padding-inline: 12px;
+  background: var(--action);
+  color: white;
+}
+#latencyPanel #latencyRun:enabled:hover {
+  background: var(--action-hover);
+}
+#latencyPanel #latencyRun:focus-visible {
+  outline-color: white;
+  outline-offset: -4px;
+}
+#latencyPanel:has(fieldset:disabled) #latencyRun {
+  background: var(--border);
+}
+#latencyPanel:has(fieldset:disabled) .delay-entry {
+  opacity: 0.7;
+}
+#latencyBatch,
+#latencyResult,
+#latencyPanel details {
+  border-top: 1px solid var(--border);
+}
+.trial-heading,
+.batch-detail,
+.test-verdict {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.trial-heading {
+  padding: 12px 0 9px;
+}
+#latencyDecision,
+#latencyTrial {
+  font-size: 12px;
+}
+#latencyDecision {
+  color: var(--muted);
+  font-family: var(--mono);
+}
+.delay-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: var(--bg);
+  font-size: 12px;
+}
+.delay-metrics div {
+  padding: 10px 13px;
+}
+.delay-metrics div + div {
+  border-left: 1px solid var(--border);
+}
+#latencyPanel .delay-metrics strong {
+  display: block;
+  font: 500 20px/1.35 var(--mono);
+  letter-spacing: -0.03em;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+.test-verdict {
+  font-size: 12.5px;
+  padding: 10px 0;
+}
+.test-verdict span + span {
+  color: var(--muted);
+}
+#latencyPanel b {
+  font-weight: 500;
+  color: var(--soft);
+}
+#latencyPanel table {
+  table-layout: auto;
+  color: var(--soft);
+}
+#latencyPanel th,
+#latencyPanel td {
+  border-top: 1px solid var(--border);
+  height: 32px;
+  padding: 5px;
+  font-size: 12px;
+}
+#latencyPanel tr > :first-child {
+  padding-left: 0;
+  text-align: left;
+}
+#latencyPanel tr > :last-child {
+  padding-right: 0;
+}
+#latencyPanel tbody th,
+#latencyPanel tbody td:last-child {
+  color: var(--ink);
+}
+#latencyPanel tbody th {
+  font-weight: 520;
+}
+#latencyVenues .allocated [data-value="split"] {
+  color: var(--line);
+}
+#latencyPanel summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-size: 12.5px;
+}
+#latencyPanel summary:hover {
+  color: var(--ink);
+}
+.test-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.test-scroll table {
+  white-space: nowrap;
+}
+#latencyVenues small {
+  display: none;
+}
+@media (max-width: 640px) {
+  .test-scroll :is(table, tbody) {
+    display: block;
+  }
+  .test-scroll thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  #latencyVenues tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-top: 1px solid var(--border);
+    padding-block: 10px 12px;
+    gap: 7px 12px;
+  }
+  #latencyPanel #latencyVenues :is(th, td) {
+    height: auto;
+    padding: 0;
+    border: none;
+    white-space: normal;
+    font-size: 12px;
+    text-align: left;
+    line-height: 1.45;
+    color: var(--ink);
+  }
+  #latencyPanel #latencyVenues .feed-age {
+    grid-area: 1 / 2;
+    text-align: right;
+    font-family: var(--sans);
+    color: var(--soft);
+  }
+  #latencyVenues small {
+    display: block;
+    color: var(--muted);
+    font-family: var(--sans);
+    font-size: 11px;
+  }
+}
+.batch-detail,
+#batchMissing {
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 7px;
+}
+#trialList {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
+  margin-block: 10px;
+}
+#trialList button {
+  min-height: 30px;
+  background: var(--bg);
+  font: 12px var(--mono);
+}
+#trialList [aria-pressed="true"] {
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+@media (max-width: 680px) {
+  .delay-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px 14px;
+  }
+  .delay-entry input,
+  #latencyCount {
+    font-size: 16px;
+  }
+  #sheet:has(#latencyPanel) #sheetBody,
+  #sheet:has(#latencyPanel) .sheet-head {
+    padding: 8px 12px;
+  }
+  .delay-entry {
+    height: 32px;
+  }
+  .delay-metrics div {
+    padding: 9px;
+  }
+  #latencyPanel .delay-metrics strong {
+    font-size: 16px;
+  }
+  #latencyPanel td {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  #latencyPanel #latencyVenues td {
+    white-space: nowrap;
+  }
+}
+@media (max-width: 460px) {
+  .test-intro {
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .test-intro span {
+    font-size: 11.5px;
+  }
+  .test-intro strong {
+    font-size: 13px;
+  }
+  #latencyPanel,
+  #sheetBody #latencyPanel p,
+  .test-verdict {
+    font-size: 12px;
+  }
+  .test-actions {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #latencyRun {
+    margin-left: auto;
+    min-width: calc((100% - 10px) / 2);
+  }
+  #latencyState {
+    order: 3;
+    width: 100%;
+    font-size: 11.5px;
+  }
+  .delay-presets button {
+    padding-inline: 6px;
+    font-size: 11.5px;
+  }
+  .delay-fields {
+    column-gap: 10px;
+  }
+  .delay-fields small {
+    font-size: 10.5px;
+  }
+  .delay-fields label > span:first-child {
+    gap: 3px;
+  }
+  .delay-metrics div {
+    padding: 7px 5px;
+    font-size: 11px;
+  }
+  #latencyPanel .delay-metrics strong {
+    font-size: 14px;
+  }
+  #latencyPanel td,
+  #latencyPanel th {
+    font-size: 11px;
+    padding: 4px 2px;
+  }
+  #trialList {
+    grid-template-columns: repeat(5, 1fr);
+  }
+}
+@media (max-width: 360px) {
+  #latencyPanel .venue {
+    display: none;
+  }
+  #latencyPanel .delay-metrics strong {
+    font-size: 12px;
+  }
+  .test-intro span {
+    width: 100%;
+    order: 3;
+  }
+  .delay-presets button {
+    padding-inline: 3px;
+  }
+}
+
+.test-report {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-block: 3px;
+  font-size: 12.5px;
+  border-top: 1px solid var(--border);
+}
+.test-report a {
+  min-height: 38px;
+}
+.test-report span {
+  font-size: 12px;
+  color: var(--muted);
+}
+.test-report a:hover {
+  text-decoration: underline;
+}
+.test-report svg {
+  width: 14px;
+  height: 14px;
+}
+
+#latencyJSON,
+#latencyCSV {
+  min-height: 30px;
+  color: var(--line);
+  padding: 0 4px;
+}
+#latencyJSON {
+  margin-left: auto;
+}
+.test-mode {
+  display: flex;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+.test-mode button {
+  width: 50%;
+  color: var(--soft);
+  font-weight: 500;
+  background: var(--bg);
+  min-height: 34px;
+}
+.test-mode [aria-pressed="true"] {
+  color: var(--line);
+  background: var(--selected);
+}
+.sweep-fees {
+  display: flex;
+  gap: 8px 20px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+.sweep-fees span {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.sweep-fees svg {
+  width: 14px;
+  height: 14px;
+}
+#sweepResults {
+  border-top: 1px solid var(--border);
+}
+#sweepPlot {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  margin-bottom: 10px;
+}
+#sweepPlot button {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  font: 12px var(--mono);
+  padding: 5px 0;
+  color: var(--muted);
+}
+#sweepPlot button[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--ink);
+}
+#sweepPlot .sweep-value {
+  color: var(--soft);
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#sweepPlot .sweep-delay {
+  font-size: 11.5px;
+}
+.sweep-track {
+  height: 78px;
+  position: relative;
+  margin-block: 4px;
+}
+.sweep-track::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  width: 100%;
+  height: 1px;
+  bottom: var(--zero);
+  background: #535862;
+}
+.sweep-track span {
+  position: absolute;
+  left: 23%;
+  bottom: var(--start);
+  height: var(--extent);
+  width: 54%;
+  min-height: 2px;
+  background: var(--muted);
+}
+#sweepPlot .positive .sweep-value {
+  color: var(--up);
+}
+#sweepPlot .negative .sweep-value {
+  color: #ff7586;
+}
+#sweepPlot .positive .sweep-track span {
+  background: #1ca57b;
+}
+#sweepPlot .negative .sweep-track span {
+  background: #dc455f;
+}
+@media (max-width: 580px) {
+  #sweepPlot {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  #sweepPlot button {
+    grid-template-columns: 7ch minmax(0, 1fr) 12ch;
+    gap: 8px;
+    font-size: 12px;
+    min-height: 34px;
+    padding: 4px 6px;
+  }
+  #sweepPlot .sweep-value {
+    grid-area: 1 / 3;
+    text-align: right;
+  }
+  #sweepPlot .sweep-delay {
+    grid-area: 1 / 1;
+    text-align: left;
+  }
+  .sweep-track {
+    grid-area: 1 / 2;
+    height: 10px;
+  }
+  .sweep-track::after {
+    left: var(--zero);
+    bottom: -4px;
+    width: 1px;
+    height: 18px;
+  }
+  .sweep-track span {
+    left: var(--start);
+    width: var(--extent);
+    min-width: 2px;
+    height: 100%;
+    bottom: 0;
+  }
+  .sweep-fees {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .sweep-fees span {
+    font-size: 11px;
+    gap: 4px;
+  }
+  .sweep-fees svg {
+    width: 12px;
+    height: 12px;
+  }
+  #sweepResults .trial-heading {
+    font-size: 11px;
+  }
+  .test-intro span {
+    order: 3;
+    width: 100%;
+  }
+}
+@media (max-width: 385px) {
+  .sweep-fees .venue {
+    display: none;
+  }
+}
+
+/* Live sweeps and v2 replays share an axis and row for both decisions. */
+#sweepPlot[data-paired] {
+  --columns: 60px minmax(48px, 1fr) repeat(3, 100px);
+  grid-template-columns: minmax(0, 1fr);
+}
+#sweepPlot[data-paired] :is(button, .sweep-columns) {
+  display: grid;
+  grid-template-columns: var(--columns);
+  gap: 6px;
+  min-height: 36px;
+  padding: 4px 9px;
+  text-align: right;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+}
+#sweepPlot[data-paired] button[aria-pressed="true"] {
+  box-shadow: inset 2px 0 var(--line);
+}
+#sweepPlot[data-paired] .sweep-columns {
+  font-size: 12px;
+  min-height: 30px;
+  color: var(--soft);
+  border-bottom-color: var(--border);
+}
+.sweep-columns > span:first-child {
+  text-align: left;
+}
+.sweep-columns > span:nth-child(3)::before,
+.sweep-columns > span:nth-child(4)::before {
+  display: inline-block;
+  content: "";
+  height: 6px;
+  width: 12px;
+  vertical-align: 2px;
+  background: var(--muted);
+  margin-right: 6px;
+}
+.sweep-columns > span:nth-child(4)::before,
+#sweepPlot[data-paired] .sweep-track i {
+  background: #6096ff;
+  border: 1px solid #d8e4ff;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+#sweepPlot[data-paired] .sweep-value {
+  grid-area: 1 / 3;
+}
+#sweepPlot[data-paired] .sweep-delay {
+  grid-area: 1 / 1;
+  color: var(--soft);
+  text-align: left;
+}
+#sweepPlot[data-paired] .sweep-aware {
+  grid-area: 1 / 4;
+  color: var(--ink);
+}
+#sweepPlot[data-paired] .sweep-change {
+  grid-area: 1 / 5;
+}
+#sweepPlot[data-paired] :is(.sweep-aware, .sweep-change) {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#sweepPlot[data-paired] .sweep-track {
+  grid-area: 1 / 2;
+  margin-inline: 5px;
+  height: 9px;
+}
+#sweepPlot[data-paired] .sweep-track::after {
+  left: var(--zero);
+  width: 1px;
+  bottom: -6px;
+  height: 21px;
+}
+#sweepPlot[data-paired] .sweep-track span {
+  bottom: 0;
+  left: var(--start);
+  width: var(--extent);
+  min-width: 2px;
+  height: 100%;
+}
+#sweepPlot[data-paired] .sweep-track i {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  box-shadow: 0 0 0 1px var(--bg);
+}
+#receiptFallback {
+  color: var(--soft);
+  margin-block: 8px;
+  line-height: 1.5;
+}
+#receiptFallback button {
+  color: var(--line);
+  min-height: 32px;
+}
+@media (max-width: 610px) {
+  #sweepPlot[data-paired] {
+    --columns: 51px minmax(22px, 1fr) 84px 78px;
+  }
+  #sweepPlot[data-paired] :is(button, .sweep-columns) {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  #sweepPlot[data-paired] :is(.sweep-change, .sweep-columns span:last-child) {
+    display: none;
+  }
+}
+@media (max-width: 390px) {
+  #sweepPlot[data-paired] {
+    --columns: 52px minmax(20px, 1fr) 78px 66px;
+  }
+  #sweepPlot[data-paired] :is(button, .sweep-columns) {
+    font-size: 11px;
+    gap: 3px;
+  }
+  #sweepPlot[data-paired] .sweep-delay {
+    font-size: 11px;
+  }
+  .sweep-columns > span:nth-child(3)::before {
+    width: 9px;
+    margin-right: 4px;
+  }
+}
+
+#latencyScope {
+  display: flex;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding: 10px 0 4px;
+  font-size: 12px;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+}
+#reviewRun,
+.sheet-back {
+  color: var(--line);
+  gap: 3px;
+  min-height: 36px;
+}
+#reviewRun {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+#reviewRun svg,
+.sheet-back svg {
+  width: 14px;
+  height: 14px;
+}
+.sheet-back {
+  margin-left: -3px;
+  font-size: 14px;
+}
+#sheet:has(.sheet-back) #sheetTitle {
+  font-size: 17px;
+}
+#latencyPanel #batchSample {
+  display: block;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.4;
+  max-width: 74ch;
+}
+#latencyPanel #batchSample {
+  margin-top: 3px;
+}
+#sweepPlot .zero .sweep-track span {
+  background: var(--ink);
+  z-index: 1;
+}
+#sweepPlot .missing .sweep-value {
+  color: var(--muted);
+  font: 11.5px/1.25 var(--sans);
+}
+#sweepPlot button:focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: -2px;
+}
+#policyCSV {
+  color: var(--line);
+  line-height: 26px;
+  padding-inline: 6px;
+}
+#policyTrial .trial-heading {
+  padding-top: 7px;
+}
+
+/* Only the live test has a run action. Recorded study controls share the
+   modal shell, metric markup and sweep chart. */
+#latencyPanel:has(#latencyRun) {
+  .test-intro {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .test-intro > strong {
+    font-weight: 600;
+    letter-spacing: -0.015em;
+    overflow-wrap: anywhere;
+  }
+  .test-intro > span {
+    color: var(--muted);
+  }
+  .test-mode {
+    gap: 0;
+    margin: 0;
+  }
+  .test-mode button {
+    min-height: 36px;
+    font-weight: 550;
+    background: transparent;
+    border-bottom: 2px solid var(--border);
+  }
+  .test-mode button:enabled:hover {
+    background: var(--hover);
+  }
+  .test-mode button[aria-pressed="true"] {
+    border-color: var(--line);
+  }
+  #sweepIntro {
+    padding-top: 8px;
+  }
+  .test-actions label,
+  .delay-fields label > span:first-child {
+    color: var(--ink);
+    font-weight: 500;
+  }
+  .delay-fields {
+    margin-block: 12px 16px;
+  }
+  .trial-heading > strong {
+    font-size: 14px;
+    letter-spacing: -0.01em;
+  }
+  .trial-heading > span {
+    color: var(--soft);
+    font-size: 12px;
+  }
+  .delay-metrics {
+    color: var(--soft);
+    font-weight: 450;
+  }
+  .delay-metrics div {
+    min-width: 0;
+  }
+  #policyTrial .delay-metrics div:last-child {
+    background: var(--selected);
+    color: var(--line);
+  }
+  #policyTrial .delay-metrics div:has(.up) {
+    background: color-mix(in srgb, var(--up) 9%, var(--bg));
+    color: var(--up);
+  }
+  #policyTrial .delay-metrics div:has(.down) {
+    background: color-mix(in srgb, var(--down) 8%, var(--bg));
+    color: #ff7586;
+  }
+  #policyTrial .delay-metrics .down {
+    color: inherit;
+  }
+  #latencyBatch .delay-metrics,
+  #latencyResult .delay-metrics {
+    background: transparent;
+  }
+  :is(#latencyBatch, #latencyResult) .delay-metrics div {
+    padding-block: 0;
+  }
+  :is(#latencyBatch, #latencyResult) .delay-metrics div:first-child {
+    padding-left: 0;
+  }
+  :is(#latencyBatch, #latencyResult) .delay-metrics strong {
+    font-size: clamp(13px, 3.8vw, 17px);
+    font-weight: 450;
+  }
+  #trialList button:focus-visible,
+  summary:focus-visible,
+  .test-scroll:focus-visible {
+    outline: 2px solid var(--line);
+    outline-offset: -2px;
+  }
+  #trialList [aria-pressed="true"]:focus-visible {
+    outline-color: var(--ink);
+  }
+  .test-verdict {
+    color: var(--ink);
+  }
+  #latencyResult tbody td {
+    font-family: var(--mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+#sheetBody #latencyPanel:has(#latencyRun) > .test-intro + p,
+#sheetBody #latencyPanel #policyWhy {
+  text-wrap: pretty;
+  max-width: 74ch;
+  margin-block: 8px 14px;
+}
+#sheetBody #latencyPanel #policyBatch {
+  font-size: 12px;
+  color: var(--soft);
+  text-wrap: pretty;
+}
+@media (max-width: 680px) {
+  #latencyPanel:has(#latencyRun) .trial-heading > strong {
+    font-size: 13px;
+  }
+  #latencyPanel:has(#latencyRun) .trial-heading > span {
+    font-size: 11.5px;
+  }
+  #latencyPanel:has(#latencyRun) .test-intro {
+    column-gap: 6px;
+  }
+}
+
+@media (forced-colors: active) {
+  #sweepPlot .sweep-track,
+  #sweepPlot .sweep-columns > span:nth-child(3)::before,
+  #sweepPlot .sweep-columns > span:nth-child(4)::before {
+    forced-color-adjust: none;
+    background: Canvas;
+  }
+  #sweepPlot .sweep-track::after {
+    background: GrayText;
+  }
+  #sweepPlot button[data-horizon] .sweep-track span,
+  #sweepPlot .sweep-columns > span:nth-child(3)::before {
+    background: CanvasText;
+  }
+  #sweepPlot[data-paired] .sweep-track i,
+  #sweepPlot .sweep-columns > span:nth-child(4)::before {
+    background: Canvas;
+    border: 2px solid CanvasText;
+    box-shadow: 0 0 0 1px Canvas;
+  }
+}

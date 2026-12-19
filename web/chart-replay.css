@@ -1,0 +1,152 @@
+#replayStrip {
+  container-type: inline-size;
+  flex: none;
+  background: var(--chrome);
+  border-bottom: 1px solid var(--border);
+  color: var(--soft);
+  font-size: 12px;
+}
+
+.replay-controls {
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  padding: 3px 9px;
+  gap: 0 9px;
+}
+
+.replay-steps {
+  display: flex;
+}
+
+#replayStrip button {
+  height: 32px;
+  min-width: 32px;
+  border-radius: 0;
+}
+
+#replayStrip button:hover:not([aria-disabled="true"]) {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+#replayStrip [aria-disabled="true"] {
+  color: var(--muted);
+  opacity: 0.5;
+  cursor: default;
+}
+
+#replayStrip svg {
+  width: 17px;
+  height: 17px;
+}
+
+#replayPlay,
+#replayStrip #replayPlay:hover {
+  color: var(--line);
+  background: var(--selected);
+}
+
+#replayCount,
+#replayTime {
+  font: 11px var(--mono);
+  white-space: nowrap;
+  color: var(--muted);
+}
+
+#replayTime {
+  color: var(--soft);
+}
+
+#replayRange {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  height: 32px;
+  cursor: pointer;
+  touch-action: pan-y;
+}
+
+/* Keep the native keyboard and forced-color controls. The track and thumb
+   move directly with the playhead, without interpolating between bars. */
+@media (forced-colors: none) {
+  #replayRange {
+    appearance: none;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: linear-gradient(to right, var(--line) var(--played), #39414f var(--played)) center /
+      calc(100% - 10px) 3px no-repeat;
+  }
+
+  #replayRange::-webkit-slider-runnable-track {
+    background: transparent;
+    height: 10px;
+  }
+
+  #replayRange::-moz-range-track {
+    background: transparent;
+  }
+
+  #replayRange::-webkit-slider-thumb {
+    appearance: none;
+    width: 10px;
+    height: 10px;
+    border-radius: 0;
+    background: var(--ink);
+  }
+
+  #replayRange::-moz-range-thumb {
+    width: 10px;
+    height: 10px;
+    border: 0;
+    border-radius: 0;
+    background: var(--ink);
+  }
+}
+
+#replaySpeed {
+  width: 42px;
+  color: var(--ink);
+}
+
+#replayExit {
+  padding-inline: 8px;
+  border-left: 1px solid var(--border);
+}
+
+@media (pointer: coarse) {
+  #replayStrip button {
+    min-width: 40px;
+    height: 40px;
+  }
+}
+
+@container (max-width: 540px) {
+  .replay-controls {
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    padding: 0 5px;
+    column-gap: 3px;
+  }
+
+  #replayStrip button {
+    min-width: 38px;
+    height: 38px;
+  }
+
+  #replayCount {
+    text-align: center;
+    font-size: 10px;
+  }
+
+  #replayRange {
+    grid-row: 2;
+    grid-column: 1 / 3;
+  }
+
+  #replayTime {
+    grid-row: 2;
+    grid-column: 3 / 5;
+    justify-self: center;
+  }
+}

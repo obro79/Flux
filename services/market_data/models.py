@@ -1,30 +1,60 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator, model_validator
+
+Identifier = Annotated[str, StringConstraints(pattern=r"^[^:\s\x00]+$")]
+Amount = Annotated[float, Field(gt=0, allow_inf_nan=False)]
+Side = Literal["BUY", "SELL"]
+
+
+def market_key(exchange: str, product_id: str) -> bytes:
+    """Stable Kafka partition key for all publishers."""
+    return f"{exchange}:{product_id}".encode()
 
 
 class Trade(BaseModel):
-    exchange: str
-    trade_id: str
-    product_id: str
-    price: float
-    size: float
-    side: str
-    time: datetime
+    exchange: Identifier
+    trade_id: Annotated[str, StringConstraints(pattern=r"^\S+$")]
+    product_id: Identifier
+    price: Amount
+    size: Amount
+    side: Side
+    time: AwareDatetime
+
+    @field_validator("price", "size", mode="before")
+    @classmethod
+    def reject_boolean(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("Expected a number")
+        return value
+
+    @property
+    def taker_side(self) -> Side:
+        """Keep the original venue side on the wire. Coinbase reports the maker."""
+        if self.exchange == "coinbase":
+            return "SELL" if self.side == "BUY" else "BUY"
+        return self.side
 
 
 class Event(BaseModel):
-    type: str = "update"
-    trades: list[Trade] = Field(default_factory=list)
+    type: Literal["update", "snapshot"] = "update"
+    trades: list[Trade] = Field(min_length=1)
 
 
 class MarketTradeMessage(BaseModel):
-    channel: str = "market_trades"
-    exchange: str
-    timestamp: datetime
-    events: list[Event] = Field(default_factory=list)
+    channel: Literal["market_trades"] = "market_trades"
+    exchange: Identifier
+    timestamp: AwareDatetime
+    events: list[Event] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def check_exchange(self) -> Self:
+        if any(t.exchange != self.exchange for event in self.events for t in event.trades):
+            raise ValueError("Every trade must match the envelope exchange")
+        return self
 
     @classmethod
     def from_trades(
@@ -34,12 +64,10 @@ class MarketTradeMessage(BaseModel):
         trades: list[Trade],
         event_type: str = "update",
         timestamp: datetime | None = None,
-    ) -> "MarketTradeMessage":
-        event_timestamp = timestamp or (
-            max((trade.time for trade in trades), default=datetime.now(timezone.utc))
-        )
+    ) -> Self:
+        event = Event(type=event_type, trades=trades)
         return cls(
             exchange=exchange,
-            timestamp=event_timestamp,
-            events=[Event(type=event_type, trades=trades)],
+            timestamp=timestamp if timestamp is not None else max(trade.time for trade in event.trades),
+            events=[event],
         )

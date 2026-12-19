@@ -1,0 +1,171 @@
+#sheet:has(#routeDetails) {
+  max-width: min(96vw, 860px);
+}
+#sheet:has(#routeDetails) .sheet-head {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--hover);
+}
+#sheetBody:has(#routeDetails) {
+  padding: 0;
+}
+#routeDetails {
+  --inset: 22px;
+  --side: var(--up);
+  padding-block: 16px;
+}
+#routeDetails[data-side="buy"] {
+  --side: var(--down);
+}
+#routeDetails .route-receipt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 16px;
+  margin-inline: var(--inset);
+  overflow-wrap: anywhere;
+}
+#routeDetails .route-receipt strong {
+  font-size: 16px;
+  font-weight: 580;
+}
+#routeDetails time {
+  display: block;
+  margin-top: 4px;
+  font: 11.5px var(--mono);
+  color: var(--muted);
+}
+#routeDetails button {
+  background: var(--action);
+  padding: 0 12px;
+  min-height: 35px;
+  font-size: 13px;
+}
+#routeDetails button:hover {
+  background: var(--action-hover);
+}
+#routeDetails .route-totals {
+  margin: 17px var(--inset) 12px;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px 18px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+#routeDetails dd {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font: 500 14px var(--mono);
+}
+#routeDetails .unfilled dd {
+  color: var(--down);
+}
+#routeDetails b {
+  color: var(--ink);
+  font: 500 13px var(--mono);
+}
+#sheetBody #routeDetails p {
+  margin: 6px var(--inset) 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+#sheetBody #routeDetails p:last-child {
+  margin-block: 12px 0;
+  color: var(--muted);
+}
+#routeDetails .route-steps {
+  max-height: clamp(200px, 34dvh, 350px);
+  overflow: auto;
+  background: var(--chrome);
+  border-block: 1px solid var(--border);
+}
+#routeDetails .route-steps:focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: -2px;
+}
+#routeDetails tr > :first-child {
+  position: sticky;
+  left: 0;
+  padding-left: var(--inset);
+  background: var(--chrome);
+  font-family: var(--sans);
+  box-shadow: 1px 0 var(--border);
+}
+#routeDetails tr > :last-child {
+  padding-right: var(--inset);
+}
+#routeDetails thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--chrome);
+}
+#routeDetails thead th:first-child {
+  z-index: 2;
+}
+#routeDetails th span {
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+#routeDetails td[data-cell="price"] {
+  color: var(--side);
+}
+#routeDetails tbody tr:hover > * {
+  background: var(--hover);
+}
+#routeDetails h3 {
+  margin: 15px var(--inset) 6px;
+  font-size: 13px;
+  font-weight: 560;
+}
+#routeDetails tbody th {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+  padding-block: 6px;
+}
+#routeDetails tbody tr + tr > * {
+  border-top: 1px solid var(--rule);
+}
+#routeDetails small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: normal;
+  max-width: 14ch;
+}
+#routeSources td {
+  color: var(--soft);
+}
+#routeSources [data-cell="chosen"] {
+  color: var(--line);
+}
+#routeSnapshotCSV:focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: 2px;
+}
+#routeSnapshotCSV {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+@media (max-width: 540px) {
+  #sheet:has(#routeDetails) .sheet-head {
+    padding: 8px 12px;
+  }
+  #routeDetails {
+    --inset: 12px;
+  }
+  #routeDetails time,
+  #routeDetails td {
+    font-size: 11px;
+  }
+  #routeDetails .route-totals > div {
+    flex: 1 0 40%;
+  }
+  #routeDetails dd {
+    font-size: 12px;
+  }
+}

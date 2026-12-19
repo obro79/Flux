@@ -1,0 +1,154 @@
+#csv {
+  width: min(560px, 94vw);
+  max-height: 92dvh;
+  padding: clamp(16px, 4vw, 26px);
+  overscroll-behavior: contain;
+}
+#csv p {
+  margin: 8px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+}
+#csv #importHint {
+  margin: 4px 0 21px;
+}
+.import-slot,
+.import-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.import-slot + .import-slot {
+  margin-top: 10px;
+}
+.import-drop {
+  flex: 1;
+  min-width: 0;
+  min-height: 74px;
+  padding: 13px 16px;
+  gap: 14px;
+  background: var(--bg);
+  border: 1px dashed var(--quiet);
+  border-radius: 0;
+  color: var(--ink);
+  text-align: left;
+  white-space: normal;
+  font-size: 14px;
+  font-weight: 600;
+}
+.import-drop > * {
+  pointer-events: none;
+}
+.import-drop span {
+  flex: 1;
+  min-width: 0;
+}
+.import-drop i:first-child svg {
+  width: 22px;
+  height: 22px;
+  color: var(--accent);
+}
+.import-drop small,
+.import-drop em {
+  color: var(--dim);
+  font-size: 12px;
+  font-style: normal;
+  font-weight: 400;
+  line-height: 1.45;
+  font-family: inherit;
+}
+.import-drop small {
+  display: block;
+  margin-top: 3px;
+  overflow-wrap: anywhere;
+}
+.import-drop em {
+  margin-left: 6px;
+}
+.import-drop:hover,
+.import-drop.dragging,
+.import-drop.chosen {
+  border-color: var(--accent);
+  border-style: solid;
+}
+.import-drop.dragging,
+.import-drop.chosen {
+  background: var(--selected);
+}
+.import-drop.chosen small {
+  color: var(--link);
+}
+#csv details {
+  margin: 16px 0;
+  font-size: 13px;
+}
+#csv summary {
+  padding-block: 9px;
+  color: var(--dim);
+  cursor: pointer;
+}
+#csv summary:hover {
+  color: var(--ink);
+}
+#csv summary:focus-visible {
+  outline: 2px solid var(--accent);
+}
+#importError:not(:empty) {
+  color: var(--down);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  margin-bottom: 12px;
+}
+.import-actions button {
+  min-height: 40px;
+}
+#importRun {
+  margin-left: auto;
+  background: var(--primary);
+  color: white;
+  border-color: transparent;
+  font-weight: 650;
+  padding: 0 20px;
+}
+#importRun:hover:enabled {
+  filter: brightness(1.08);
+}
+.import-examples {
+  border-top: 1px solid var(--border);
+  margin: 20px 0 -8px;
+  padding-top: 10px;
+  font-size: 12px;
+  color: var(--dim);
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.import-examples button {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+#tryExample {
+  color: var(--link);
+}
+#restoreReport {
+  margin-left: auto;
+  color: var(--dim);
+}
+.import-examples button:hover {
+  text-decoration: underline;
+}
+@media (max-width: 540px) {
+  #exampleHint {
+    display: none;
+  }
+  .import-actions:not(.import-examples) {
+    flex-direction: column-reverse;
+  }
+  .import-actions:not(.import-examples) button {
+    width: 100%;
+  }
+  .import-drop {
+    gap: 9px;
+    padding: 12px;
+  }
+}

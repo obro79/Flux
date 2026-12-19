@@ -9,18 +9,17 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
+from uuid import uuid4
 
 from aiokafka import AIOKafkaProducer
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-from scripts.kafka_smoke import build_trade_payload
+from services.market_data.models import MarketTradeMessage, Trade, market_key
 
 ROOT = Path(__file__).resolve().parent.parent
 DATABASE_URL = "postgresql://postgres:postgres@localhost:5432/postgres"
 REDIS_URL = "redis://localhost:6379"
-PRODUCT_ID = "BTC-USD"
-EXCHANGE = "coinbase"
+EXCHANGE = "smoke"
+BOOTSTRAP = "localhost:9092"
 
 
 class SmokeError(RuntimeError):
@@ -84,6 +83,8 @@ def start_process(args: list[str]) -> subprocess.Popen:
         **os.environ,
         "DATABASE_URL": DATABASE_URL,
         "REDIS_URL": REDIS_URL,
+        "KAFKA_BOOTSTRAP_SERVERS": BOOTSTRAP,
+        "SUPPORTED_EXCHANGES": EXCHANGE,  # Preserve the smoke label in consumer metrics.
     }
     return subprocess.Popen(
         args,
@@ -106,23 +107,15 @@ def stop_process(process: subprocess.Popen) -> None:
         process.wait(timeout=5)
 
 
-async def emit_payloads(payloads: list[bytes]) -> None:
-    producer = AIOKafkaProducer(bootstrap_servers="localhost:9092")
-    await producer.start()
-    try:
-        for payload in payloads:
-            await producer.send_and_wait("market_trades", payload)
-    finally:
-        await producer.stop()
+async def emit_payload(product: str, payload: bytes) -> None:
+    async with AIOKafkaProducer(bootstrap_servers=BOOTSTRAP) as producer:
+        await producer.send_and_wait("market_trades", payload, key=market_key(EXCHANGE, product))
 
 
 def prometheus_targets_up(*jobs: str) -> bool:
     _, payload = request_json("http://127.0.0.1:9090/api/v1/targets")
     active_targets = payload["data"]["activeTargets"]
-    health_by_job = {
-        target["labels"].get("job"): target.get("health")
-        for target in active_targets
-    }
+    health_by_job = {target["labels"].get("job"): target.get("health") for target in active_targets}
     return all(health_by_job.get(job) == "up" for job in jobs)
 
 
@@ -130,24 +123,45 @@ def dlq_total() -> float:
     _, metrics = request_text("http://127.0.0.1:8002/metrics")
     total = 0.0
     for line in metrics.splitlines():
-        if line.startswith("dlq_messages_total{"):
+        if line.startswith("dlq_messages_total{") and f'exchange="{EXCHANGE}"' in line:
             total += float(line.rsplit(" ", 1)[1])
     return total
 
 
-def candles_available() -> list[dict]:
-    status, payload = request_json(
-        f"http://127.0.0.1:8000/candles/{PRODUCT_ID}/1m?exchange={EXCHANGE}&limit=3"
+def smoke_payload(product: str, minute: datetime) -> bytes:
+    trades = [
+        Trade(
+            exchange=EXCHANGE,
+            product_id=product,
+            trade_id=tid,
+            time=minute.replace(microsecond=us),
+            price=price,
+            size=size,
+            side="BUY",
+        )
+        for tid, us, price, size in (("a", 0, 100, 1), ("c", 2, 110, 2), ("b", 1, 90, 1))
+    ]
+    return MarketTradeMessage.from_trades(exchange=EXCHANGE, trades=trades).model_dump_json().encode()
+
+
+def candle_available(product: str, minute: datetime) -> bool:
+    status, payload = request_json(f"http://127.0.0.1:8000/candles/{product}/1m?exchange={EXCHANGE}&limit=2")
+    if status != 200 or not isinstance(payload, list) or len(payload) != 1:
+        return False
+    row = payload[0]
+    expected = dict(
+        exchange=EXCHANGE, product_id=product, open=100, high=110, low=90, close=110, volume=4, trades=3, vwap=102.5
     )
-    if status != 200 or not isinstance(payload, list):
-        return []
-    return [row for row in payload if row.get("exchange") == EXCHANGE]
+    return (
+        all(row.get(key) == value for key, value in expected.items())
+        and datetime.fromisoformat(row["timestamp"]) == minute
+    )
 
 
-def unsupported_resolution_is_400() -> bool:
+def unsupported_resolution_is_400(product: str) -> bool:
     try:
         request_json(
-            f"http://127.0.0.1:8000/candles/{PRODUCT_ID}/5m?exchange={EXCHANGE}",
+            f"http://127.0.0.1:8000/candles/{product}/7m?exchange={EXCHANGE}",
             timeout=5,
         )
     except HTTPError as exc:
@@ -158,34 +172,28 @@ def unsupported_resolution_is_400() -> bool:
 async def run_smoke() -> None:
     require_compose_infra()
 
-    consumer = start_process(["uv", "run", "services/consumer/main.py"])
+    consumer = start_process(["uv", "run", "python", "-m", "services.consumer.main"])
     api = start_process(["uv", "run", "uvicorn", "services.api.main:app", "--port", "8000"])
     try:
         wait_for("consumer metrics", lambda: request_text("http://127.0.0.1:8002/metrics"))
         wait_for("API metrics", lambda: request_text("http://127.0.0.1:8000/metrics"))
 
-        baseline_dlq = dlq_total()
-        now = datetime.now(timezone.utc)
-        payloads = [
-            build_trade_payload(
-                exchange=EXCHANGE,
-                product_id=PRODUCT_ID,
-                index=index,
-                age_seconds=70 + (index * 60),
-                now=now,
-            )
-            for index in range(3)
-        ]
-        await emit_payloads(payloads)
+        product = f"SMOKE-{uuid4().hex}"
+        # Use one message in the current minute. Historical minutes may already
+        # be sealed on a reused partition. Allow up to a minute plus grace.
+        minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        await emit_payload(product, smoke_payload(product, minute))
+        wait_for(
+            f"exact candle for {product} at {minute.isoformat()}",
+            lambda: candle_available(product, minute),
+            timeout=80,
+        )
 
-        candles = wait_for("persisted smoke candles", candles_available, timeout=45)
-        if len(candles) < 1:
-            raise SmokeError("Expected at least one persisted smoke candle row")
-
-        if not unsupported_resolution_is_400():
+        if not unsupported_resolution_is_400(product):
             raise SmokeError("Unsupported candle resolution did not return HTTP 400")
 
-        await emit_payloads([b'{"exchange":"unknown","broken":true'])
+        baseline_dlq = dlq_total()
+        await emit_payload(product, b'{"exchange":"smoke","events":[]}')
         wait_for(
             "DLQ metric increment",
             lambda: dlq_total() > baseline_dlq,
@@ -201,7 +209,8 @@ async def run_smoke() -> None:
 
         print(
             "local integration smoke passed: "
-            f"candles={len(candles)}, dlq_before={baseline_dlq}, dlq_after={dlq_total()}"
+            f"product={product}, minute={minute.isoformat()}, candles=1, "
+            f"dlq_before={baseline_dlq}, dlq_after={dlq_total()}"
         )
     finally:
         stop_process(api)

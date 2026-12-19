@@ -65,3 +65,51 @@ def test_normalize_kraken_message_builds_shared_schema() -> None:
     assert trade.product_id == "BTC-USD"
     assert trade.trade_id == "42"
     assert trade.side == "SELL"
+
+
+def test_kraken_maps_each_symbol_and_uses_latest_row_time() -> None:
+    row = {"trade_id": 7, "price": 3, "qty": 2, "timestamp": "2026-01-01T00:00:01Z", "side": "buy"}
+    message = normalize_kraken_message(
+        {
+            "channel": "trade",
+            "type": "update",
+            "data": [
+                dict(row, symbol="BTC/USD"),
+                dict(row, symbol="ABC/USD"),
+                dict(row, symbol="ETH/USD", price="NaN"),
+                dict(row, symbol="ETH/USD", timestamp="2026-01-01T00:00:00Z"),
+            ],
+        },
+        symbol_map={"BTC/USD": "BTC-USD", "ETH/USD": "ETH-USD"},
+    )
+    assert message is not None
+    trades = message.events[0].trades
+    assert [t.product_id for t in trades] == ["BTC-USD", "ETH-USD"]
+    assert message.timestamp == trades[0].time
+    assert trades[0].taker_side == "BUY"
+
+
+def test_coinbase_preserves_event_types_and_maker_side() -> None:
+    row = {
+        "product_id": "ETH-USD",
+        "trade_id": "10",
+        "price": "12",
+        "size": "2",
+        "time": "2026-01-01T00:00:00Z",
+        "side": "SELL",
+    }
+    payload = {
+        "channel": "market_trades",
+        "timestamp": row["time"],
+        "events": [
+            {"type": "snapshot", "trades": [row]},
+            {"type": "update", "trades": [{}, dict(row, trade_id=None), dict(row, trade_id="11")]},
+        ],
+    }
+    message = normalize_coinbase_message(payload)
+    assert message is not None
+    assert [event.type for event in message.events] == ["snapshot", "update"]
+    (trade,) = message.events[1].trades
+    assert trade.side == "SELL"
+    assert trade.taker_side == "BUY"
+    assert normalize_coinbase_message(dict(payload, channel="subscriptions")) is None

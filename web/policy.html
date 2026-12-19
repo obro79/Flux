@@ -1,0 +1,515 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0c0e" />
+    <meta
+      name="description"
+      content="Compare two simulated routing strategies on recorded order books from four exchanges across 12 USD markets."
+    />
+    <title>Flux · Routing benchmark</title>
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self'" />
+    <link rel="icon" href="/flux.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/market.css" />
+    <link rel="stylesheet" href="/report-bar.css" />
+    <link rel="stylesheet" href="/policy.css" />
+    <link rel="stylesheet" href="/policy-inspector.css" />
+    <link rel="stylesheet" href="/policy-risk.css" />
+    <link rel="stylesheet" href="/policy-omissions.css" />
+    <link rel="modulepreload" href="/policy-recordings.mjs" />
+    <script type="module" src="/policy.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/" aria-label="Flux home"
+        ><img src="/flux.svg" alt="" width="31" height="28" /><span>Flux</span></a
+      >
+      <nav aria-label="Workspace">
+        <a href="/" title="Markets"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M7 3v4m0 9v5M4 7h6v9H4zM17 2v8m0 8v4m-3-12h6v8h-6z" /></svg></i
+          ><span>Markets</span></a
+        >
+        <a href="/lab.html#replay"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 5v5h5M3 10a9 9 0 1 1 .6 6M10 8l6 4-6 4z" /></svg></i
+          >Replay</a
+        >
+        <a href="/lab.html#audit"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M8 4H3v16h5m8-16h5v16h-5M12 2v20" /></svg></i
+          >Compare</a
+        >
+        <a href="/pipeline.html"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 3h6v6H3zM15 15h6v6h-6zM6 9v6a3 3 0 0 0 3 3h6M9 6h6a3 3 0 0 1 3 3v6" /></svg></i
+          >Pipeline</a
+        >
+        <a href="/policy.html" aria-current="page"
+          ><i
+            ><svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 18a10 10 0 1 1 18 0H3zM12 14l5-6m-9 3 1 1" /></svg></i
+          >Benchmarks</a
+        >
+      </nav>
+    </header>
+    <main id="benchmark">
+      <div class="report-bar">
+        <h1>Benchmarks<span class="sr"> · Routing</span></h1>
+        <div class="report-links" role="navigation" aria-label="Benchmark reports">
+          <a href="/policy.html" aria-current="page">Routing</a>
+          <a href="/study.html">BTC execution</a>
+          <a href="/lab.html#results">System tests</a>
+        </div>
+        <div class="report-tools">
+          <a
+            id="policyDownload" hidden
+            aria-label="Download routing simulations as a compressed CSV"
+            title="Download all simulations as CSV (.gz)"
+            download
+            ><i data-icon="download"></i><span>CSV</span></a
+          >
+          <a id="studyLive" class="report-live" href="/?view=router">Live router<i data-icon="external"></i></a>
+        </div>
+      </div>
+      <div class="report-context">
+        <section class="report-summary" aria-label="All recorded scenarios">
+          <h2 id="tradeoff">Routing benchmark</h2>
+          <p id="recording">Loading recorded orders…</p>
+          <p id="loadError" role="alert" hidden>
+            <a href="" id="reloadReport">Try again</a>
+            <a id="otherReport">Open the other recording</a>
+          </p>
+        </section>
+        <section class="report-summary" id="riskSummary" aria-label="Historical risk test" hidden>
+          <h2 id="riskClaim">Risk weight and execution cost</h2>
+          <p id="riskSample">Historical simulation · Complete pairs only</p>
+        </section>
+        <div id="recordings" role="group" aria-label="Recording start time in UTC" hidden>
+          <span id="runDate"></span>
+          <a id="firstRun"></a>
+          <a id="secondRun"></a>
+        </div>
+      </div>
+      <div class="views" role="group" aria-label="Benchmark view" hidden>
+        <button data-panel="markets" aria-controls="markets" aria-pressed="true">Markets</button>
+        <button data-panel="matrix" aria-controls="scenarios" aria-pressed="false">Heatmap</button>
+        <button data-panel="risk" aria-controls="risk" aria-pressed="false">Risk test</button>
+        <button data-panel="all" aria-controls="overview" aria-pressed="false">Overview</button>
+        <button id="guideButton" aria-label="Method" aria-controls="method" aria-expanded="false">
+          <i data-icon="help"></i><span>Method</span>
+        </button>
+      </div>
+      <div id="method" hidden>
+        <section class="method" aria-label="Methodology">
+          <details>
+            <summary>When does Flux give up a split?</summary>
+            <p>
+              The quote-only router takes the lowest cost across visible levels after fees. The latency-aware
+              router tests that exact allocation against the same single exchange over the last 25 seconds,
+              using the selected delay. It uses the downside at the 20th percentile of changes in relative
+              cost.
+            </p>
+            <p>
+              If the quoted saving is no larger than that downside, Flux sends the simulated order to one
+              exchange. It keeps the quoted route if no exchange could fill the order alone, or if fewer than
+              16 windows have complete data or coverage falls below 60%.
+            </p>
+            <p><a href="/study.html#decision">Replay a separate BTC example at seven delays</a></p>
+          </details>
+          <details>
+            <summary>What do these prices include?</summary>
+            <p id="fees"></p>
+            <p>
+              Entry and $1M refer to prior 30-day USD volume on each venue. Fees use standard spot tiers. The
+              test sizes orders using the median of the four midpoints, then holds quantity fixed. Simulations
+              assume displayed liquidity and ignore queue position, order rejection and the market’s response
+              to a trade.
+            </p>
+            <p><a href="/?view=router#fees">Check the volume tiers in Router</a></p>
+          </details>
+          <details>
+            <summary>How were the results measured?</summary>
+            <p id="sample"></p>
+            <p>
+              Both strategies committed before the later books arrived. Only complete pairs count toward the
+              averages. Switches include all decisions to use a single venue instead of splitting. Incomplete
+              fills have no dollar score. The total weights each paired order equally, including unchanged
+              routes.
+            </p>
+            <p>
+              The same books power all 16 scenarios, and consecutive observations overlap. These short samples
+              describe the recorded period. They do not establish future performance or actual trading
+              profits.
+            </p>
+            <p>SHA-256 of the uncompressed CSV <code id="digest"></code></p>
+          </details>
+        </section>
+      </div>
+      <section id="markets" aria-label="Market comparison" hidden>
+        <p id="routeContext" hidden></p>
+        <div class="policy-layout">
+          <section class="results" aria-labelledby="tableHeading">
+            <div class="filters">
+              <div class="choice">
+                <span>Delay</span>
+                <div class="study-choices" role="group" aria-label="Arrival delay">
+                  <button data-delay="250">250 ms</button><button data-delay="1000">1 s</button>
+                </div>
+              </div>
+              <div class="choice">
+                <span>Size</span>
+                <div class="study-choices" role="group" aria-label="Order size">
+                  <button data-usd="10000">$10k</button><button data-usd="50000">$50k</button>
+                </div>
+              </div>
+              <div class="choice">
+                <span>Side</span>
+                <div class="study-choices" role="group" aria-label="Side">
+                  <button data-side="buy">Buy</button><button data-side="sell">Sell</button>
+                </div>
+              </div>
+              <div class="choice">
+                <span>Fee tier</span>
+                <div class="study-choices" role="group" aria-label="Fee tier">
+                  <button data-profile="entry">Entry</button><button data-profile="active">$1M</button>
+                </div>
+              </div>
+            </div>
+            <div class="result-head">
+              <h2 id="tableHeading">Mean savings per order</h2>
+              <label id="compactSort">
+                <span>Sort</span>
+                <i data-icon="down"></i>
+                <select id="marketSort" aria-label="Sort markets">
+                  <option value="">Market order</option>
+                </select>
+              </label>
+              <p>After fees vs. the original single venue at arrival. Change = latency aware − quote only.</p>
+            </div>
+            <div class="table-wrap">
+              <table aria-label="Simulated savings by market, USD">
+                <thead>
+                  <tr>
+                    <th scope="col"><button data-sort="market">Market</button></th>
+                    <th scope="col" class="paired"><button data-sort="paired">Paired</button></th>
+                    <th scope="col"><button data-sort="quoted">Quote only</button></th>
+                    <th scope="col"><button data-sort="aware">Latency aware</button></th>
+                    <th scope="col" class="change-head">
+                      <span id="barScale" aria-hidden="true"></span><button data-sort="change">Change</button>
+                    </th>
+                    <th scope="col" class="switch-count"><button data-sort="switches">Switches</button></th>
+                  </tr>
+                </thead>
+                <tbody id="policyRows"></tbody>
+                <tfoot id="policyTotal"></tfoot>
+              </table>
+            </div>
+            <p id="coverage" aria-live="polite"></p>
+          </section>
+          <aside id="inspect" tabindex="-1" aria-label="Market detail">
+            <div class="inspect-title">
+              <label class="picker">
+                <span id="marketName"></span><i data-icon="down"></i>
+                <select id="marketSelect" aria-label="Inspect market"></select>
+              </label>
+              <div class="scope-modes" role="group" aria-label="Decisions to inspect">
+                <button id="showSwitches" aria-pressed="true">Switches <span></span></button>
+                <button id="showOrders" aria-pressed="false">Orders <span></span></button>
+              </div>
+              <button id="backToTable" aria-label="Back to markets"><i data-icon="close"></i></button>
+            </div>
+            <p id="inspectScope"></p>
+            <div id="orderStatus" tabindex="-1" role="status" hidden>
+              <p></p>
+              <button id="retryOrders" hidden>Try again</button>
+            </div>
+            <div id="evidence">
+              <div class="plot-caption">
+                <h2 id="plotTitle">Cumulative change</h2>
+                <div class="modes" role="group" aria-label="Chart measure">
+                  <button data-series="net" aria-pressed="true">Total</button>
+                  <button data-series="each" aria-pressed="false">Per switch</button>
+                </div>
+                <div class="modes" id="orderModes" role="group" aria-label="Order strategy" hidden>
+                  <button data-series="quoted" aria-pressed="false">Quote only</button>
+                  <button data-series="aware" aria-pressed="true">Latency aware</button>
+                </div>
+              </div>
+              <div class="plot-value"><strong id="plotValue"></strong><span id="plotContext"></span></div>
+              <div id="moves">
+                <span id="chartTip" hidden></span>
+                <svg id="bars" aria-hidden="true"></svg>
+                <input type="range" min="0" id="cursor" aria-label="Inspect a switch" />
+              </div>
+            </div>
+            <div id="tally"></div>
+            <section id="receipt">
+              <div class="inspect-title">
+                <h2 id="recordTitle">Routing decision</h2>
+                <button id="shareDecision" aria-label="Copy link to this decision" title="Copy link to this decision">
+                  <i data-icon="link"></i>
+                </button>
+                <span id="shareResult" role="status"></span>
+                <div class="step">
+                  <button id="previous" aria-label="Previous switch"><i data-icon="left"></i></button>
+                  <output id="position"></output>
+                  <button id="next" aria-label="Next switch"><i data-icon="right"></i></button>
+                </div>
+              </div>
+              <input type="text" id="manualLink" readonly hidden aria-label="Copy this decision link" />
+              <div id="record" aria-live="polite"></div>
+            </section>
+            <details id="historyDetails">
+              <summary>Sample details</summary>
+              <dl id="sampleStats"></dl>
+            </details>
+          </aside>
+        </div>
+      </section>
+      <section id="scenarios" hidden>
+        <div class="section-title">
+          <div>
+            <h2>Change per order <span>in cents</span></h2>
+            <p>Choose a cell to inspect the routing decisions.</p>
+          </div>
+          <div class="legend">
+            <span class="gain">Better fill</span><span class="loss">Worse fill</span><span>Unchanged</span>
+          </div>
+        </div>
+        <div id="matrixFilters">
+          <div class="choice">
+            <span>Delay</span>
+            <div class="study-choices" role="group" aria-label="Heatmap delay">
+              <button data-period="250">250 ms</button><button data-period="1000">1 s</button>
+            </div>
+          </div>
+          <div class="choice">
+            <span>Fee tier</span>
+            <div class="study-choices" role="group" aria-label="Heatmap fees">
+              <button data-tier="entry">Entry</button><button data-tier="active">$1M</button>
+            </div>
+          </div>
+        </div>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Change by market and scenario">
+          <table id="matrix" aria-label="Change in cents per simulated order"></table>
+        </div>
+        <p class="matrix-note">
+          Each cell compares latency-aware routing with quote only after fees. Values in cents. Use arrow keys
+          to move and Enter to inspect.
+        </p>
+      </section>
+      <section id="risk" hidden aria-label="Risk weight test">
+        <div class="risk-filters">
+          <select id="riskMarket" class="desk-select" aria-label="Market for the risk test">
+            <option value="">All markets</option>
+          </select>
+          <div class="study-choices" role="group" aria-label="Test delay">
+            <button data-horizon="0" aria-pressed="true">Both delays</button>
+            <button data-horizon="250" aria-pressed="false">250 ms</button>
+            <button data-horizon="1000" aria-pressed="false">1 s</button>
+          </div>
+          <button id="riskCSV" disabled aria-label="Download all weights as CSV">
+            <i data-icon="download"></i><span>Export curve</span>
+          </button>
+        </div>
+        <div id="riskStatus" tabindex="-1" role="status">
+          <p>Checking the order recording…</p>
+          <button id="riskRetry" hidden>Try again</button>
+        </div>
+        <div class="risk-layout" id="riskContent" hidden>
+          <figure data-picture aria-labelledby="riskTitle" aria-describedby="riskCaption">
+            <div class="risk-head">
+              <div>
+                <h2 id="riskTitle">Change in mean savings</h2>
+                <div id="riskChange"><strong>—</strong> per order vs. quote only</div>
+              </div>
+              <div class="risk-setting">
+                <label for="riskWeight">Risk weight</label>
+                <output id="riskFactor" for="riskWeight">1.00×</output>
+              </div>
+            </div>
+            <div class="risk-visual">
+              <svg id="riskSvg" viewBox="0 0 720 368" aria-hidden="true"></svg>
+              <div class="risk-track">
+                <input type="range" min="0" max="200" step="5" value="100" id="riskWeight" aria-describedby="riskCaption" />
+              </div>
+              <div class="risk-ticks">
+                <button data-weight="0">0×</button><button data-weight="50">0.5×</button>
+                <button data-weight="100" title="Restore the recorded rule">1×</button>
+                <button data-weight="150">1.5×</button><button data-weight="200">2×</button>
+              </div>
+            </div>
+            <figcaption id="riskCaption">
+              <strong>0×</strong> keeps every quote. <strong>1×</strong> reproduces the recorded rule.
+              Higher weights require a larger quoted saving to justify splitting.
+            </figcaption>
+          </figure>
+          <aside class="risk-result" aria-label="Selected risk weight">
+            <h2>At arrival</h2>
+            <table aria-label="Selected weight compared with quote only">
+              <thead><tr><th scope="col">Measure</th><th scope="col">Quote only</th><th scope="col" id="riskCompared">1× risk</th></tr></thead>
+              <tbody id="riskRows"></tbody>
+            </table>
+            <div class="risk-breakdown">
+              <h3 id="switchTitle">Switches to one venue</h3>
+              <table id="riskOutcomes" aria-labelledby="switchTitle" aria-describedby="effectNote">
+                <thead>
+                  <tr>
+                    <th scope="col">Outcome</th>
+                    <th scope="col">Count</th>
+                    <th scope="col">Per pair</th>
+                  </tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+              <p id="effectNote"></p>
+            </div>
+            <h3>Change per order by period</h3>
+            <div class="risk-periods" role="group" aria-label="Recording period">
+              <button data-period-test="all" aria-pressed="true">Full run<b></b></button>
+              <button data-period-test="early" aria-pressed="false">First half<b></b></button>
+              <button data-period-test="late" aria-pressed="false">Second half<b></b></button>
+            </div>
+            <p id="periodNote">Each market is split in time before incomplete pairs are removed.</p>
+          </aside>
+          <section class="risk-examples" aria-labelledby="examplesTitle">
+            <h3 id="examplesTitle">Largest changes</h3>
+            <p id="examplesNote"></p>
+            <div>
+              <a id="effectAvoided" hidden></a>
+              <a id="effectMissed" hidden></a>
+            </div>
+          </section>
+        </div>
+        <details id="removal" hidden>
+          <summary><strong id="removalTitle"></strong><span id="removalSummary"></span></summary>
+          <div class="removal-layout">
+            <div>
+              <button id="allRiskMarkets" hidden><i data-icon="left"></i>All markets</button>
+              <h3 id="remainingTitle"></h3>
+              <p id="removalBase"></p>
+              <p id="removalGuide"></p>
+              <p>Related orders move together. This check shows how much the sample matters. It cannot
+                predict the next result.</p>
+            </div>
+            <table aria-labelledby="removalTitle" aria-describedby="removalGuide">
+              <thead>
+                <tr>
+                  <th scope="col" id="removedGroup">Without</th>
+                  <th scope="col">Pairs left</th>
+                  <th class="removal-scale" aria-hidden="true"><span>0</span></th>
+                  <th scope="col">Change / pair</th>
+                </tr>
+              </thead>
+              <tbody id="removalRows"></tbody>
+            </table>
+          </div>
+        </details>
+        <details class="risk-method">
+          <summary>How the risk test works</summary>
+          <p>For each recorded split with enough history, Flux multiplies the original downside estimate by
+            the selected weight. If quoted savings are at or below that amount, the model uses the single
+            exchange chosen at quote time. Its savings against itself are zero. At 0× the model always keeps the quote.</p>
+          <p>The comparison uses the same complete pairs at every weight. It reuses short, overlapping
+            samples across sizes and fee tiers. The two halves show how the result varied during the recording.
+            Neither is an independent validation set. This test leaves the live simulator unchanged.</p>
+          <p>One switch can matter more than many small ones. The two links show the biggest loss avoided
+            and gain missed in this slice. Their amounts apply to individual simulated orders.
+            The orders open with the original 1× decision, even if you changed the weight here.</p>
+        </details>
+      </section>
+      <section id="overview" hidden>
+        <h2 id="outcome"></h2>
+        <p id="finding"></p>
+        <div class="compare-summary">
+          <div>
+            <h3>Orders worse than a single venue</h3>
+            <div id="lossPlot"></div>
+          </div>
+          <div>
+            <h3>Mean savings in the worst 5%</h3>
+            <div id="tailPlot"></div>
+          </div>
+        </div>
+        <h3>Two recordings <span>Same routing rule</span></h3>
+        <p id="compareStatus" role="status">Loading the other recording…</p>
+        <div id="compareTable" class="table-wrap" tabindex="0" role="region" aria-label="Compare recordings" hidden>
+          <table id="runComparison">
+            <thead>
+              <tr>
+                <th scope="col">Start (UTC)</th>
+                <th scope="col">Paired</th>
+                <th scope="col">Losses · Quote</th>
+                <th scope="col">Losses · Aware</th>
+                <th scope="col">Change / order</th>
+                <th scope="col">Avoided</th>
+                <th scope="col">Missed</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+        <p id="comparisonNote" hidden>Flux repeated the 12-market test on later books with the 1× rule fixed in advance.
+          The two runs cover different orders on the same day. Each change compares the two strategies
+          within that run.</p>
+        <h3 class="delay-title">Savings by delay <span>USD per paired order</span></h3>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Savings by delay">
+          <table>
+            <thead>
+              <tr>
+                <th>Delay</th>
+                <th>Paired</th>
+                <th>Quote only</th>
+                <th>Latency aware</th>
+                <th>Change / order</th>
+                <th>Switches</th>
+                <th>Worst 5% · Quote</th>
+                <th>Worst 5% · Aware</th>
+              </tr>
+            </thead>
+            <tbody id="overallRows"></tbody>
+          </table>
+        </div>
+        <p id="fillRate"></p>
+        <p>
+          The worst 5% are ranked separately for each strategy. Sixteen scenarios reuse each snapshot.
+          Coverage varies by delay, so the two rows can include different orders.
+        </p>
+        <div class="sensitivity-title">
+          <h3>Same orders at both delays</h3>
+          <select id="delayAsset" class="desk-select" aria-label="Market for the matched delay comparison">
+            <option value="">All markets</option>
+          </select>
+        </div>
+        <p id="delaySample" role="status"></p>
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Paired delay sensitivity">
+          <table id="commonDelays">
+            <thead>
+              <tr>
+                <th scope="col">Delay</th>
+                <th scope="col">Quote only</th>
+                <th scope="col">Latency aware</th>
+                <th scope="col">Change / order</th>
+                <th scope="col">Switches</th>
+                <th scope="col">Losses · Quote</th>
+                <th scope="col">Losses · Aware</th>
+              </tr>
+            </thead>
+            <tbody id="delayRows"></tbody>
+          </table>
+        </div>
+        <p>
+          Each row uses the same markets, decision times, sizes, sides and fee tiers.
+          A loss means the strategy did worse than the single venue locked in at quote time.
+        </p>
+      </section>
+    </main>
+  </body>
+</html>

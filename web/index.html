@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#0b0c0e" />
+    <meta
+      name="description"
+      content="Compare twelve USD pairs across four spot exchanges. Capture live trades, replay the tape and reconcile candles in your browser."
+    />
+    <title>Flux · Live markets</title>
+    <meta property="og:title" content="Flux · Live markets and trade replay" />
+    <meta
+      property="og:description"
+      content="Compare four exchanges on one price chart. Replay a move candle by candle or simulate a split order against live books."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://flux-markets.vercel.app/preview.png" />
+    <meta
+      property="og:image:alt"
+      content="Flux with the BTC/USD price chart, exchange spreads below it and the order book and trade tape alongside."
+    />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self'" />
+    <link rel="icon" href="/flux.svg" type="image/svg+xml" />
+    <link rel="preload" href="/fonts/geist.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="/market.css" />
+    <link rel="stylesheet" href="/book.css" />
+    <link rel="stylesheet" href="/market-picker.css" />
+    <link rel="stylesheet" href="/impact.css" />
+    <link rel="stylesheet" href="/router.css" />
+    <link rel="stylesheet" href="/router-details.css" />
+    <link rel="stylesheet" href="/router-fees.css" />
+    <link rel="stylesheet" href="/router-latency.css" />
+    <link rel="stylesheet" href="/study-replay.css" />
+    <link rel="stylesheet" href="/chart-controls.css" />
+    <link rel="stylesheet" href="/chart-indicator-panel.css" />
+    <link rel="stylesheet" href="/chart-replay.css" />
+    <link rel="stylesheet" href="/chart-range.css" />
+    <script type="module" src="/app.mjs"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/" aria-label="Flux home"
+        ><img src="/flux.svg" alt="" width="31" height="28" /><span>Flux</span></a
+      >
+      <nav aria-label="Workspace">
+        <a aria-current="page" href="/" title="Markets"><i data-icon="market"></i><span>Markets</span></a>
+        <a href="/lab.html#replay"><i data-icon="rewind"></i>Replay</a>
+        <a href="/lab.html#audit"><i data-icon="compare"></i>Compare</a>
+        <a href="/pipeline.html"><i data-icon="flow"></i>Pipeline</a>
+        <a href="/policy.html"><i data-icon="speed"></i>Benchmarks</a>
+      </nav>
+
+      <button class="rail-about" id="railAbout" title="About Flux"><i data-icon="help"></i>About</button>
+    </header>
+    <div class="overview">
+      <button class="asset" id="pair" aria-haspopup="dialog" aria-keyshortcuts="/" title="Choose market (/)">
+        <span id="coin"></span
+        ><span class="pair-label"
+          ><span id="symbol">BTC<span>/USD</span></span
+          ><i data-icon="down"></i><span id="origin">Coinbase</span></span>
+        <kbd aria-hidden="true">/</kbd>
+      </button>
+
+      <div class="price-block">
+        <span class="price-description">Last price <span>· 24h change</span></span>
+        <div class="last">
+          <h1 id="price">—</h1>
+          <span id="change">—</span>
+        </div>
+      </div>
+      <dl class="stats">
+        <div class="day-range">
+          <dt>24h range</dt>
+          <dd>
+            <span id="low" title="24h low">—</span><span id="rangeTrack" aria-hidden="true"><i></i></span
+            ><span id="high" title="24h high">—</span>
+          </dd>
+        </div>
+        <div>
+          <dt>24h volume</dt>
+          <dd id="volume">—</dd>
+        </div>
+      </dl>
+      <div class="utilities">
+        <button id="health" aria-haspopup="dialog">
+          <span class="dot"></span><span id="connection">Connecting</span><i data-icon="down"></i>
+        </button>
+        <button id="sharing" class="icon" title="Copy link to this market" aria-label="Copy market link">
+          <i data-icon="link"></i>
+        </button>
+        <a
+          href="https://github.com/obro79/Flux"
+          class="icon"
+          aria-label="Flux on GitHub"
+          title="Flux on GitHub"
+          rel="noreferrer"
+          target="_blank"
+          ><i data-icon="github"></i
+        ></a>
+      </div>
+    </div>
+    <main class="desk" data-panel="tape">
+      <section class="primary" aria-label="Selected market">
+        <div id="stage">
+          <div class="expanded-market">
+            <strong id="expandedSymbol"></strong><span id="expandedVenue"></span>
+            <span id="expandedPrice"></span>
+          </div>
+          <div class="chart-tabs">
+            <button data-view="price" aria-pressed="true" aria-label="Price chart">Price <span>chart</span></button>
+            <button data-view="depth" aria-pressed="false" aria-label="Depth chart">Depth <span>chart</span></button>
+            <button data-view="impact" aria-pressed="false" aria-label="Market impact"><span>Market </span><span class="impact-name">impact</span></button>
+            <button data-view="router" aria-pressed="false" aria-label="Smart order router">Router</button>
+            <div class="end">
+              <span id="routeState" title="Fresh depth feeds used in this calculation" hidden></span>
+              <span id="impactState" hidden></span>
+              <button id="follow" class="following" aria-label="Return to latest price">
+                <span class="dot"></span><span id="mode">Loading</span>
+              </button>
+              <span class="candle-timer" title="Time until this candle closes">
+                <i data-icon="clock"></i><time id="candleClock" hidden></time>
+              </span>
+              <button
+                id="expand"
+                class="icon"
+                title="Expand chart"
+                aria-label="Expand chart"
+                aria-pressed="false"
+              >
+                <i data-icon="expand"></i>
+              </button>
+            </div>
+          </div>
+          <div class="toolbar">
+            <div id="intervals" class="seg" role="group" aria-label="Candle interval">
+              <button data-minutes="1">1m</button><button data-minutes="5">5m</button
+              ><button data-minutes="15">15m</button><button data-minutes="60">1h</button>
+              <button data-minutes="1440" title="Daily candles">1D</button>
+            </div>
+            <div id="style" class="chart-kind">
+              <button id="kindToggle" title="Chart type" aria-label="Chart type" aria-expanded="false" aria-controls="kindMenu">
+                <i id="kindIcon" data-icon="market"></i><i data-icon="down"></i>
+              </button>
+              <div class="chart-menu" id="kindMenu" role="group" aria-label="Chart type" hidden>
+                <button data-kind="candle"><i data-icon="market"></i>Candles</button>
+                <button data-kind="bar"><i data-icon="ohlc"></i>OHLC bars</button>
+                <button data-kind="line"><i data-icon="line"></i>Line</button>
+                <button data-kind="area"><i data-icon="area"></i>Area</button>
+                <button data-kind="heikin"><i data-icon="heikin"></i>Heikin-Ashi</button>
+                <p>Heikin-Ashi smooths prices. Studies use original candles.</p>
+              </div>
+            </div>
+            <button id="studies" aria-label="Indicators" title="Indicators" aria-expanded="false" aria-controls="studyPanel">
+              <i data-icon="indicators"></i><span>Indicators</span>
+            </button>
+            <div id="studyPanel" hidden></div>
+            <button id="spreadToggle" aria-label="Compare exchange closes" title="Compare exchange closes in basis points" aria-pressed="false">
+              <i data-icon="spread"></i><span>Spread</span>
+            </button>
+            <button id="barReplay" aria-label="Bar replay" title="Replay chart candles">
+              <i data-icon="replayBars"></i><span>Bar replay</span>
+            </button>
+            <button id="drawToggle" aria-label="Drawing tools" title="Drawing tools"
+              aria-expanded="false" aria-controls="drawingTools">
+              <i data-icon="pen"></i>
+            </button>
+            <div class="tools-end">
+              <button id="camera" title="Save chart image" aria-label="Save chart image">
+                <i data-icon="camera"></i>
+              </button>
+              <button id="chartOptions" aria-label="Chart settings and downloads" title="Chart settings and downloads" aria-expanded="false" aria-controls="chartMenu">
+                <i data-icon="options"></i>
+              </button>
+              <div class="chart-menu" id="chartMenu" role="group" aria-label="Chart settings" hidden>
+                <strong>Price scale</strong>
+                <div class="chart-scales" role="group" aria-label="Price scale">
+                  <button data-scale="price">USD</button>
+                  <button data-scale="percent">Percent</button>
+                  <button data-scale="log">Log</button>
+                </div>
+                <p id="scaleNote">Prices in US dollars.</p>
+                <button data-display="grid">Grid lines</button>
+                <button data-display="extremes">Visible high and low</button>
+                <div class="chart-zoom menu-divider" role="group" aria-label="Chart zoom">
+                  <button id="chartOut" aria-label="Zoom out"><i data-icon="minus"></i></button>
+                  <button id="chartReset">Reset zoom</button>
+                  <button id="chartIn" aria-label="Zoom in"><i data-icon="plus"></i></button>
+                </div>
+                <button id="chartStats" aria-haspopup="dialog"><i data-icon="stats"></i>Range stats</button>
+                <button id="chartImage"><i data-icon="camera"></i>Save image <small>PNG</small></button>
+                <button id="chartCSV"><i data-icon="download"></i>Visible candles <small>CSV</small></button>
+                <button id="chartGuide"><i data-icon="help"></i>Chart controls</button>
+              </div>
+            </div>
+          </div>
+          <div id="replayStrip" hidden></div>
+          <div class="plot-body">
+            <div id="drawingTools" role="toolbar" aria-label="Drawing tools" aria-orientation="vertical">
+              <button data-tool="cursor" title="Crosshair" aria-label="Crosshair"><i data-icon="cursor"></i></button>
+              <button data-tool="trend" title="Trend line" aria-label="Trend line"><i data-icon="trend"></i></button>
+              <button data-tool="level" title="Horizontal line" aria-label="Horizontal line"><i data-icon="level"></i></button>
+              <button data-tool="rect" title="Price zone" aria-label="Price zone"><i data-icon="rect"></i></button>
+              <button data-tool="fib" title="Fibonacci retracement" aria-label="Fibonacci retracement"><i data-icon="fib"></i></button>
+              <button data-tool="measure" title="Measure price and time" aria-label="Measure price and time"><i data-icon="measure"></i></button>
+              <button data-tool="magnet" title="Snap to candle prices" aria-label="Snap to candle prices"><i data-icon="magnet"></i></button>
+              <button data-tool="undo" title="Undo drawing" aria-label="Undo drawing"><i data-icon="undo"></i></button>
+              <button data-tool="redo" title="Redo drawing" aria-label="Redo drawing"><i data-icon="redo"></i></button>
+              <button data-tool="remove" title="Delete selected drawing" aria-label="Delete selected drawing"><i data-icon="close"></i></button>
+              <button data-tool="clear" title="Clear drawings" aria-label="Clear drawings"><i data-icon="clear"></i></button>
+            </div>
+            <div class="viewport">
+              <canvas id="depthChart" hidden tabindex="0" aria-label="Order book depth"></canvas>
+              <section id="impact" aria-label="Market impact simulation" hidden>
+                <div class="impact-tools">
+                  <label class="impact-size">
+                    <span class="size-title">Size</span>
+                    <input id="impactSize" type="text" inputmode="decimal" autocomplete="off" maxlength="20"
+                      aria-describedby="impactMessage" spellcheck="false" />
+                    <span id="impactUnit"></span>
+                  </label>
+                  <div id="impactPresets" role="group" aria-label="Preset sizes"></div>
+                  <button id="impactFreeze" aria-pressed="false" disabled><i data-icon="pause"></i>Freeze</button>
+                  <button id="impactCSV" title="Download simulated fills as CSV" aria-label="Download simulated fills as CSV" disabled><i data-icon="download"></i><span>CSV</span></button>
+                </div>
+                <template id="impactSummary">
+                  <h2><span data-field="side"></span><span class="fill-status"><span data-field="status"></span><span data-field="levels"></span></span></h2>
+                  <div class="impact-average"><strong data-field="vwap"></strong> VWAP</div>
+                  <dl>
+                    <div><dt data-field="quote"></dt><dd data-field="best"></dd></div>
+                    <div><dt>Impact</dt><dd data-field="bps"></dd></div>
+                    <div><dt>Filled</dt><dd><span data-field="filled"></span><span data-field="unit"></span></dd></div>
+                  </dl>
+                </template>
+                <div class="impact-sides">
+                  <div id="impactSell"></div>
+                  <div id="impactBuy"></div>
+                </div>
+                <div class="impact-caption">
+                  <span>Impact vs. best quote</span>
+                  <span class="impact-hint">Select a size on the chart</span>
+                  <button id="impactInspect" aria-haspopup="dialog" disabled>Inspect fills<i data-icon="down"></i></button>
+                </div>
+                <div class="impact-graph">
+                  <canvas id="impactPlot"></canvas>
+                  <p id="impactMessage" role="status"></p>
+                </div>
+                <div class="impact-foot">
+                  <span>Simulation · 25 levels<span> per side</span> max · Fees excluded</span>
+                  <time id="impactTime" title="Last visible book change in UTC"></time>
+                </div>
+              </section>
+              <section id="router" aria-label="Smart order routing simulation" hidden>
+                <div class="route-toolbar">
+                  <div class="impact-tools route-controls">
+                    <div class="route-direction" role="group" aria-label="Simulated order side">
+                      <button data-route-side="buy" aria-pressed="true">Buy</button>
+                      <button data-route-side="sell" aria-pressed="false">Sell</button>
+                    </div>
+                    <label class="impact-size">
+                      <span class="size-title">Size</span>
+                      <input id="routeSize" type="text" inputmode="decimal" autocomplete="off" maxlength="20"
+                        aria-describedby="routeMessage" spellcheck="false" />
+                      <span id="routeUnit"></span>
+                    </label>
+                    <button id="routeFees" aria-haspopup="dialog">Fees<i data-icon="down"></i></button>
+                    <button id="routeFreeze" aria-pressed="false" aria-label="Freeze" title="Freeze all venue books" disabled><i data-icon="pause"></i><span>Freeze</span></button>
+                    <button id="routeCSV" title="Export route and venue comparison" aria-label="Export route as CSV" disabled>
+                      <i data-icon="download"></i><span>CSV</span>
+                    </button>
+                  </div>
+                  <div class="policy-line">
+                    <div role="group" aria-label="Route selection">
+                      <button data-policy="price">Quote only</button>
+                      <button data-policy="aware">Latency aware</button>
+                    </div>
+                    <button id="policyDelay" aria-haspopup="dialog" title="Change simulated delays">250 ms</button>
+                    <a id="routeBenchmark" href="/policy.html" aria-label="Benchmark routing across 12 assets"><span>Benchmark</span><span>Results</span><i data-icon="external"></i></a>
+                  </div>
+                </div>
+                <section class="route-summary" aria-label="Selected route">
+                  <div class="route-plan">
+                    <button id="policyState" aria-haspopup="dialog" aria-describedby="routeReason">
+                      <span id="routeMarks" aria-hidden="true"></span>
+                      <span id="routeChoice">Checking books</span>
+                      <i data-icon="right"></i>
+                    </button>
+                    <div class="route-fill">
+                      <span id="routeFilled">—</span>
+                      <span id="routePrice"><strong id="routeAverage">—</strong> avg.</span>
+                    </div>
+                    <p id="routeReason"></p>
+                  </div>
+                  <div class="route-edge">
+                    <h2>Net savings <span id="routeBps"></span></h2>
+                    <strong id="routeSavings">—</strong>
+                    <div class="route-vs">
+                      <span id="routeBaseline"></span>
+                      <span id="routeSingle"></span>
+                    </div>
+                  </div>
+                </section>
+                <table id="routeTable" aria-label="Single venue estimates and routed allocations">
+                  <thead>
+                    <tr>
+                      <th scope="col">Exchange</th>
+                      <th scope="col" class="route-quantity" title="Base quantity filled if this exchange handled the entire order">Alone</th>
+                      <th scope="col" id="routePriceTitle">Avg. price</th>
+                      <th scope="col" title="Price impact from the venue's best quote, excluding fees"><span>Impact </span>bps</th>
+                      <th scope="col" id="routeAllocation" title="Chosen quantity as a share of the requested order">Allocated</th>
+                    </tr>
+                  </thead>
+                  <tbody id="routeRows"></tbody>
+                </table>
+                <div class="route-caption">
+                  <h2>Quoted savings<span> by size</span></h2>
+                  <button id="routeLimit" disabled title="Compare the largest size a single venue can fill on this snapshot"><span></span><small></small></button>
+                  <button id="routeInspect" aria-haspopup="dialog" disabled>Inspect<span> route</span><i data-icon="down"></i></button>
+                </div>
+                <div class="route-plot">
+                  <canvas id="routePlot" tabindex="0" role="slider" aria-valuemin="0" aria-label="Simulated order size" aria-describedby="curveGuide"></canvas>
+                  <div id="curveProbe" hidden aria-hidden="true"><strong></strong><span></span></div>
+                  <span id="curveGuide" class="sr">Best quoted savings against one venue before latency risk. Move or drag to preview and release to select. Arrow keys move 1%, Page Up or Down moves 10%. Home and End select the smallest and largest comparable sizes.</span>
+                  <p id="routeMessage" role="status"></p>
+                </div>
+                <div class="route-foot">
+                  <div class="route-meta">
+                    <span>Simulation · <span id="feeNote">Entry fees</span></span>
+                    <time id="routeTime" title="Comparison time in UTC"></time>
+                  </div>
+                  <span id="routeGross"></span>
+                  <a href="/study.html" id="routeStudy" title="Recorded BTC/USD simulations at two delays">BTC study</a>
+                  <button id="routeLatency" aria-haspopup="dialog"><i data-icon="speed"></i>Test latency</button>
+                </div>
+              </section>
+              <div id="readout" aria-hidden="true"></div>
+              <button id="candleToggle" aria-label="Candle actions" title="Candle actions (Enter)"
+                aria-controls="candleMenu" aria-expanded="false" hidden><i data-icon="more"></i></button>
+              <div id="candleMenu" class="chart-menu" role="group" aria-label="Candle actions" hidden>
+                <time id="candleTime"></time>
+                <div class="candle-summary">
+                  <span>Close</span><strong id="candlePrice"></strong><span id="candleChange"></span>
+                </div>
+                <dl id="candleDetails"></dl>
+                <dl id="candlePeers" hidden></dl>
+                <button id="candleReplay" class="menu-divider"><i data-icon="replayBars"></i><span>Replay from here</span></button>
+                <button id="candleAnchor"><i data-icon="anchor"></i>Anchor VWAP here</button>
+                <button id="candleLevel"><i data-icon="level"></i>Mark closing price</button>
+              </div>
+              <canvas
+                id="chart"
+                role="img"
+                tabindex="0"
+                aria-label="Market history"
+                aria-describedby="guide"
+              ></canvas>
+              <div id="placeholder" role="status">Loading market history…</div>
+              <div id="chartNav">
+                <button id="minus" title="Zoom out" aria-label="Zoom out"><i data-icon="minus"></i></button
+                ><button id="plus" aria-label="Zoom in" title="Zoom in"><i data-icon="plus"></i></button
+                ><button id="reset" title="Reset view" aria-label="Reset view">
+                  <i data-icon="reset"></i>
+                </button>
+              </div>
+            </div>
+          </div>
+          <div class="chart-foot">
+            <div id="spans" aria-label="Chart time range">
+              <button data-span="1">1H</button><button data-span="4">4H</button
+              ><button data-span="12">12H</button><button data-span="24">1D</button
+              ><button data-span="72">3D</button><button data-span="168">1W</button>
+              <button data-span="336" hidden>2W</button><button data-span="720" hidden>30D</button>
+              <button data-span="2160" hidden>90D</button><button data-span="4320" hidden>180D</button>
+              <button data-span="5760" hidden>240D</button>
+            </div>
+            <button id="rangeStats" aria-haspopup="dialog" title="Range stats and drawdown" aria-label="Range stats">
+              <i data-icon="stats"></i><span>Range stats</span>
+            </button>
+            <span id="range">UTC</span>
+            <span id="chartNotice" role="status"></span>
+            <button id="retryHistory" hidden aria-label="Retry price history" aria-describedby="chartNotice">Retry</button>
+            <button id="quickCapture" disabled><i data-icon="rewind"></i>Replay trades</button>
+            <button id="help" class="subtle" aria-label="Chart controls" aria-haspopup="dialog">
+              <i data-icon="help"></i>Chart controls
+            </button>
+          </div>
+        </div>
+      </section>
+      <div class="mobile-views" role="group" aria-label="Market detail">
+        <button data-panel="tape" aria-controls="tape" aria-pressed="true">Trades</button>
+        <button data-panel="book" aria-controls="book" aria-pressed="false">Order book</button>
+        <button data-panel="venues" aria-controls="venues" aria-pressed="false">Exchanges</button>
+        <button data-panel="watch" aria-controls="watch" aria-pressed="false">Watchlist</button>
+      </div>
+      <section class="book" id="book" aria-label="Order book"></section>
+      <section id="venues" class="venues" aria-labelledby="exTitle">
+        <div class="section-head">
+          <h2 id="exTitle">Exchanges</h2>
+          <button id="venueStats" class="text-link">Feed health</button>
+          <span class="detail" id="gapTitle">Across 4 venues</span>
+        </div>
+        <table aria-label="Exchange comparison, prices in USD">
+          <thead>
+            <tr>
+              <th scope="col">Exchange</th>
+              <th scope="col">Last price</th>
+              <th scope="col">Best bid</th>
+              <th scope="col">Best ask</th>
+              <th scope="col">Spread</th>
+              <th scope="col" id="volumeTitle">24h vol.</th>
+              <th scope="col">Last trade</th>
+            </tr>
+          </thead>
+          <tbody id="venueRows"></tbody>
+        </table>
+      </section>
+      <section id="watch" class="watch" aria-labelledby="watchTitle">
+        <div class="section-head">
+          <h2 id="watchTitle">Watchlist</h2>
+          <span class="detail" id="watchOrigin">Coinbase · 24h</span>
+          <div class="watch-pages" role="group" aria-label="Watchlist pages">
+            <button id="prevPage" aria-label="Previous assets"><i data-icon="down"></i></button>
+            <span id="pageLabel" aria-live="polite"></span>
+            <button id="nextPage" aria-label="Next assets"><i data-icon="down"></i></button>
+          </div>
+        </div>
+        <div id="assets"></div>
+      </section>
+      <section id="tape" class="tape" aria-labelledby="tapeTitle">
+        <div class="section-head">
+          <h2 id="tapeTitle">Trade history</h2>
+          <button
+            class="icon"
+            id="pause"
+            aria-pressed="false"
+            title="Freeze trade tape"
+            aria-label="Freeze trade tape"
+          >
+            <i data-icon="pause"></i>
+          </button>
+          <label class="venue-filter"
+            ><select aria-label="Filter trade tape" id="filter">
+              <option value="all">All venues</option>
+              <option value="coinbase">Coinbase</option>
+              <option value="kraken">Kraken</option>
+              <option value="bitstamp">Bitstamp</option>
+              <option value="bitfinex">Bitfinex</option></select
+            ><i data-icon="down"></i
+          ></label>
+        </div>
+        <div class="tape-cols column-label">
+          <span>Ex.</span><span>Price (USD)</span><span id="tradeUnit">Size (BTC)</span
+          ><span>Time <small>UTC</small></span>
+        </div>
+        <div class="scroll-tape">
+          <div id="prints" tabindex="0" role="region" aria-label="Most recent trades"></div>
+        </div>
+        <div class="exports">
+          <button id="capture" disabled><i data-icon="rewind"></i>Replay trades</button>
+          <button
+            class="icon"
+            id="save"
+            disabled
+            title="Download trades CSV"
+            aria-label="Download trades CSV"
+          >
+            <i data-icon="download"></i>
+          </button>
+        </div>
+      </section>
+    </main>
+    <footer class="shell">
+      <button id="telemetry" class="subtle" aria-haspopup="dialog">
+        <i data-icon="activity"></i><span id="total">0 trades</span> <span class="break">/</span>
+        <span id="rate">— trades/s</span>
+      </button>
+      <a class="pipeline-link" href="/pipeline.html"><i data-icon="flow"></i>Kafka pipeline</a>
+      <span class="footer-info">Public spot data · <button id="about">About Flux</button></span>
+      <time id="now"></time>
+    </footer>
+    <dialog id="sheet" aria-labelledby="sheetTitle">
+      <div class="sheet-head">
+        <h2 id="sheetTitle" tabindex="-1" autofocus></h2>
+        <button class="icon" id="close" aria-label="Close"><i data-icon="close"></i></button>
+      </div>
+      <div id="sheetBody"></div>
+    </dialog>
+    <div id="message" role="status" hidden></div>
+    <p class="sr" id="guide">
+      Left and right inspect prices. Enter or Shift+F10 opens actions on the selected candle. Plus and minus zoom.
+      Drag to pan. Home and End jump to the first and last candles. Escape resets the chart.
+      Select a drawing tool, then use arrows to move and Enter to place each point.
+    </p>
+    <noscript>Turn on JavaScript to connect to public exchange feeds.</noscript>
+  </body>
+</html>
