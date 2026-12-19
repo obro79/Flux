@@ -1,0 +1,382 @@
+/* The space available is the chart column, including when the book is open. */
+#stage .toolbar {
+  container: chart-tools / inline-size;
+  height: 42px;
+  gap: 3px;
+  padding-inline: 8px;
+}
+#stage .toolbar > button,
+#stage .tools-end > button,
+#kindToggle {
+  min-height: 32px;
+  padding-inline: 8px;
+  font-size: 13px;
+}
+.chart-kind {
+  padding: 0 5px;
+  margin: 0 2px;
+  border-inline: 1px solid var(--border);
+  height: 22px;
+  display: flex;
+  align-items: center;
+}
+#kindToggle {
+  gap: 3px;
+  color: var(--ink);
+}
+#kindToggle i:last-child svg {
+  width: 11px;
+  height: 11px;
+  color: var(--muted);
+}
+.toolbar :is(#studies, #chartOptions, #kindToggle, #drawToggle)[aria-expanded="true"] {
+  color: var(--line);
+  background: var(--selected);
+}
+:is(#studies, #chartOptions)[data-active] {
+  color: #92b6ff;
+}
+.toolbar .tools-end {
+  gap: 2px;
+}
+.chart-menu {
+  position: fixed;
+  z-index: 12;
+  width: min(242px, calc(100vw - 16px));
+  padding-block: 5px;
+  background: #15181d;
+  border: 1px solid #333842;
+  box-shadow: 0 12px 25px #0007;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+#kindMenu {
+  width: min(212px, calc(100vw - 16px));
+}
+.chart-menu strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--ink);
+  padding: 7px 13px 9px;
+}
+.chart-menu p {
+  padding: 9px 13px 6px;
+  color: var(--muted);
+  margin: 0;
+  border-top: 1px solid var(--border);
+  font: 12px/1.4 var(--sans);
+}
+.chart-menu #scaleNote {
+  padding: 8px 12px 10px;
+  border: none;
+  border-bottom: 1px solid var(--border);
+}
+.chart-menu > button {
+  width: 100%;
+  height: 37px;
+  justify-content: flex-start;
+  padding: 0 13px;
+  font-size: 13px;
+  font-weight: 460;
+  color: var(--soft);
+  gap: 10px;
+}
+.chart-menu > button:hover {
+  background: #21252c;
+  color: var(--ink);
+}
+.chart-menu button small {
+  margin-left: auto;
+  color: var(--muted);
+  font: 11px var(--mono);
+}
+.chart-menu > button[aria-pressed="true"]::after {
+  content: "";
+  margin: -2px 2px 0 auto;
+  width: 10px;
+  height: 6px;
+  border: solid currentColor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+.toolbar button[data-display][aria-pressed="true"] {
+  background: transparent;
+  color: var(--soft);
+}
+.toolbar button[data-display][aria-pressed="true"]::after {
+  color: var(--line);
+}
+.chart-menu .menu-divider {
+  border-top: 1px solid var(--border);
+}
+.chart-zoom {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+}
+.toolbar .chart-zoom button {
+  min-width: 38px;
+  height: 32px;
+  background: #21242a;
+}
+.toolbar .chart-zoom button:hover,
+.toolbar .chart-scales button:hover {
+  background: #2b3039;
+}
+#chartReset {
+  flex: 1;
+}
+.viewport #readout {
+  right: 38px;
+}
+#candleToggle {
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  right: 1px;
+  height: 32px;
+  width: 34px;
+  color: var(--muted);
+}
+#candleToggle:is(:hover, [aria-expanded="true"]) {
+  background: var(--hover);
+  color: var(--ink);
+}
+#candleToggle svg {
+  width: 15px;
+}
+.depth-mode :is(#candleToggle, #candleMenu) {
+  display: none;
+}
+#candleMenu {
+  width: min(250px, calc(100vw - 16px));
+  padding-top: 12px;
+}
+#candleMenu:has(#candlePeers:not([hidden])) {
+  width: min(294px, calc(100vw - 16px));
+}
+#candlePeers {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: auto 1fr auto;
+  gap: 6px 14px;
+  padding: 10px 13px 12px;
+  margin: 0;
+  border-top: 1px solid var(--border);
+  font-size: 12px;
+  color: var(--soft);
+}
+#candlePeers dd {
+  margin: 0;
+  text-align: right;
+  font: 11.5px var(--mono);
+  overflow-wrap: anywhere;
+}
+#candlePeers :nth-child(-n + 3) {
+  font: 11px var(--sans);
+  color: var(--muted);
+}
+#candleTime {
+  margin: 0 13px;
+  font: 11px var(--mono);
+  color: var(--muted);
+}
+.candle-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 6px 13px 10px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.candle-summary #candlePrice {
+  color: var(--ink);
+  font: 550 15px var(--mono);
+  padding: 0;
+}
+#candleChange {
+  margin-left: auto;
+  font: 11.5px var(--mono);
+}
+#candleDetails {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+  margin: 0 13px 12px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#candleDetails dd {
+  margin: 0;
+  text-align: right;
+  color: var(--soft);
+  font: 12px var(--mono);
+}
+.chart-scales {
+  display: flex;
+  padding-inline: 12px;
+  gap: 1px;
+}
+.chart-scales button {
+  flex: 1;
+  background: #21242a;
+}
+.toolbar .chart-scales button[aria-pressed="true"] {
+  color: #a9c6ff;
+  background: #192f55;
+}
+#drawingTools {
+  width: 42px;
+  padding-block: 4px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  flex: none;
+  overflow: auto;
+  overscroll-behavior-y: contain;
+  border-right: 1px solid var(--border);
+  scrollbar-width: thin;
+  container: drawing / size;
+}
+#drawingTools button {
+  width: 34px;
+  height: clamp(28px, 8.9cqh, 38px);
+  flex: none;
+  color: var(--soft);
+}
+#drawingTools button:is([data-tool="undo"], [data-tool="magnet"]) {
+  border-top: 1px solid var(--border);
+}
+#drawingTools:not([data-selected]) button[data-tool="remove"],
+#drawingTools[data-selected] button[data-tool="clear"] {
+  display: none;
+}
+#drawingTools svg {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.6;
+}
+#drawingTools [data-tool="remove"] {
+  color: var(--down);
+}
+#drawingTools:has([data-tool="cursor"][aria-pressed="false"]) ~ .viewport #chartNav:not(:focus-within),
+.viewport:has(#candleToggle[aria-expanded="true"]) #chartNav:not(:focus-within) {
+  opacity: 0;
+  pointer-events: none;
+}
+.desk:has(#stage[data-pane]:not(.depth-mode)) {
+  --chart-min: 504px;
+}
+.desk:has(#stage[data-replay]:not(.depth-mode)) {
+  --chart-min: 480px;
+}
+.desk:has(#stage[data-pane][data-replay]:not(.depth-mode)) {
+  --chart-min: 564px;
+}
+#stage.expanded[data-pane]:not(.depth-mode) .plot-body {
+  min-height: 355px;
+}
+#stage[data-replay] #follow {
+  color: #afc9ff;
+}
+#stage[data-replay] #follow .dot {
+  display: none;
+}
+#stage.depth-mode #replayStrip {
+  display: none;
+}
+#readout .synthetic {
+  color: #9ab9ff;
+}
+@container chart-tools (max-width: 651px) {
+  #stage .toolbar > button span {
+    display: none;
+  }
+  #stage .toolbar > button,
+  #stage .tools-end > button,
+  #kindToggle {
+    padding-inline: 5px;
+    min-width: 32px;
+  }
+}
+@container chart-tools (max-width: 451px) {
+  #camera {
+    display: none;
+  }
+  #intervals button {
+    padding-inline: 4px;
+    min-width: 29px;
+  }
+  .chart-kind {
+    padding-inline: 2px;
+    margin-inline: 0;
+  }
+}
+@container chart-tools (max-width: 357px) {
+  #spreadToggle {
+    display: none;
+  }
+}
+@container chart-tools (max-width: 382px) {
+  #stage .toolbar > button,
+  #stage .tools-end > button,
+  #kindToggle {
+    min-width: 28px;
+    padding-inline: 3px;
+  }
+  #intervals button {
+    min-width: 27px;
+    padding-inline: 3px;
+  }
+}
+@media (max-width: 655px) {
+  #stage .toolbar {
+    height: 44px;
+    padding-inline: 5px;
+    gap: 1px;
+  }
+  #drawingTools {
+    width: 40px;
+  }
+  #drawingTools button {
+    width: 36px;
+    height: 38px;
+  }
+  #drawingTools svg {
+    width: 17px;
+  }
+}
+@media (pointer: coarse) {
+  .chart-menu > button {
+    height: 44px;
+  }
+  .toolbar .chart-zoom button,
+  .toolbar .chart-scales button {
+    height: 38px;
+  }
+  #candleToggle {
+    height: 36px;
+    width: 38px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .chart-menu:not([hidden]) {
+    animation: chart-open 120ms ease-out;
+  }
+  @keyframes chart-open {
+    from {
+      opacity: 0;
+      transform: translateY(-3px);
+    }
+  }
+}
+@media (forced-colors: active) {
+  .toolbar :is(#kindToggle, #studies, #chartOptions, #drawToggle)[aria-expanded="true"],
+  .toolbar .chart-scales button[aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+}

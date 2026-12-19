@@ -1,0 +1,23 @@
+<dialog id="deadlineDialog" aria-labelledby="deadlineTitle" aria-describedby="deadlineReason deadlineRule">
+  <div class="tools">
+    <h2 id="deadlineTitle">Candle deadline</h2>
+    <button class="icon" id="closeDeadline" aria-label="Close deadline details" autofocus><i data-icon="close"></i></button>
+  </div>
+  <div id="deadlineOrigin"></div>
+  <div id="deadlineContext"></div>
+  <div id="deadlineReason"></div>
+  <p id="deadlineRule">The latest receipt across all markets sets the watermark. At the deadline, Flux closes the candle before processing the trade.</p>
+  <dl class="clock-details">
+    <div><dt>Trade received</dt><dd id="receiptTime"></dd></div>
+    <div><dt>Minute end</dt><dd id="minuteEndTime"></dd></div>
+    <div><dt>Deadline <span id="graceTime"></span></dt><dd id="deadlineTime"></dd></div>
+    <div><dt>Watermark</dt><dd id="watermarkTime"></dd></div>
+  </dl>
+  <p id="watermarkSource"></p>
+  <p id="deadlineIdentity" hidden></p>
+  <div class="deadline-preview">
+    <p id="deadlineAdvice"></p>
+    <button id="previewGrace" class="primary" aria-controls="graceResult" aria-expanded="false"></button>
+  </div>
+  <div id="graceResult" role="status" aria-live="polite" hidden></div>
+</dialog>

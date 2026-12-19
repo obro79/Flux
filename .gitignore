@@ -4,3 +4,13 @@
 __pycache__
 .mypy_cache/
 CLAUDE.md
+/flux-replay.html
+/captured.html
+/trades.csv
+/candles.csv
+/rejected.csv
+
+/native/target/
+
+node_modules/
+.vercel/

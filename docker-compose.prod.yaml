@@ -1,86 +1,156 @@
+x-worker: &worker
+  build: .
+  restart: unless-stopped
+  stop_grace_period: 20s
+  healthcheck:
+    test: ["CMD", "curl", "-fsS", "--max-time", "3", "-o", "/dev/null", "http://127.0.0.1:8002/metrics"]
+    interval: 10s
+    timeout: 5s
+    start_period: 30s
+    retries: 5
+
+x-worker-env: &worker-env
+  KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+  SUPPORTED_EXCHANGES: ${SUPPORTED_EXCHANGES:-coinbase,kraken,bitstamp,bitfinex}
+
+x-snapshot-worker: &snapshot-worker
+  <<: *worker
+  environment:
+    <<: *worker-env
+    REDIS_URL: ${REDIS_URL:?}
+  depends_on:
+    kafka:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+
 services:
   api:
     build: .
     restart: unless-stopped
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
+      DATABASE_URL: ${DATABASE_URL:?}
+      REDIS_URL: ${REDIS_URL:?}
+      FORWARDED_ALLOW_IPS: &caddy_ip 172.30.254.6
       RATE_LIMIT_PER_MINUTE: ${RATE_LIMIT_PER_MINUTE:-120}
-      SUPPORTED_PRODUCTS: ${SUPPORTED_PRODUCTS:-BTC-USD,ETH-USD,SOL-USD}
-      SUPPORTED_EXCHANGES: ${SUPPORTED_EXCHANGES:-coinbase,kraken,demo}
+      SUPPORTED_PRODUCTS: ${SUPPORTED_PRODUCTS:-BTC-USD,ETH-USD,SOL-USD,XRP-USD,DOGE-USD,ADA-USD,LINK-USD,AVAX-USD,LTC-USD,SUI-USD,XLM-USD,DOT-USD}
+      SUPPORTED_EXCHANGES: ${SUPPORTED_EXCHANGES:-coinbase,kraken,bitstamp,bitfinex}
+    networks: [edge, default]
     command: uvicorn services.api.main:app --host 0.0.0.0 --port 8000
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "--max-time", "3", "http://127.0.0.1:8000/ready"]
+      interval: 10s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
     depends_on:
-      - postgres
-      - redis
+      consumer:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
 
   ingestion:
+    stop_grace_period: 20s
     build: .
     restart: unless-stopped
     environment:
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
-    command: python services/ingestion/main.py
+    command: python -m services.ingestion.main
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
 
+  # Keep the existing name for the schema-owning candle worker.
   consumer:
-    build: .
-    restart: unless-stopped
+    <<: *worker
     environment:
-      DATABASE_URL: ${DATABASE_URL}
-      REDIS_URL: ${REDIS_URL}
-      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
-    command: python services/consumer/main.py
+      <<: *worker-env
+      DATABASE_URL: ${DATABASE_URL:?}
+    command: python -m services.consumer.main --role candles
     depends_on:
-      - kafka
-      - postgres
-      - redis
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+
+  quotes:
+    <<: *snapshot-worker
+    command: python -m services.consumer.main --role quotes
+
+  indicators:
+    <<: *snapshot-worker
+    command: python -m services.consumer.main --role indicators
 
   demo-fallback:
     build: .
-    restart: unless-stopped
+    restart: on-failure
     environment:
-      DEMO_FALLBACK_ENABLED: ${DEMO_FALLBACK_ENABLED:-true}
+      DEMO_FALLBACK_ENABLED: ${DEMO_FALLBACK_ENABLED:-false}
       DEMO_PRODUCT_IDS: ${DEMO_PRODUCT_IDS:-BTC-USD,ETH-USD,SOL-USD}
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
-    command: python scripts/demo_fallback_publisher.py
+    command: python -m scripts.demo_fallback_publisher
     depends_on:
-      - kafka
+      kafka:
+        condition: service_healthy
 
   caddy:
     image: caddy:2
     restart: unless-stopped
+    networks:
+      edge:
+        ipv4_address: *caddy_ip
     ports:
       - "80:80"
       - "443:443"
     environment:
-      API_DOMAIN: ${API_DOMAIN}
-      ACME_EMAIL: ${ACME_EMAIL}
+      API_DOMAIN: ${API_DOMAIN:?}
+      ACME_EMAIL: ${ACME_EMAIL:?}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
-      - api
+      api:
+        condition: service_healthy
 
   postgres:
     image: postgres:16
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-postgres}
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./docker/postgres/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
 
   redis:
     image: redis/redis-stack-server:latest
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
     volumes:
       - redis-data:/data
 
   kafka:
     image: apache/kafka:latest
+    healthcheck:
+      test: ["CMD", "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:29092", "--list"]
+      interval: 30s
+      start_period: 60s
+      start_interval: 5s
+      timeout: 15s
+      retries: 5
     restart: unless-stopped
     environment:
       KAFKA_NODE_ID: 0
@@ -111,12 +181,18 @@ services:
     image: grafana/grafana:latest
     restart: unless-stopped
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?}
     volumes:
       - grafana-data:/var/lib/grafana
       - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
     depends_on:
       - prometheus
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.30.254.0/29
 
 volumes:
   caddy-data:

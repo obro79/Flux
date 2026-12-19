@@ -1,0 +1,330 @@
+.result-intro,
+#quoteRuntime {
+  padding-inline: var(--pad, 0);
+  --fresh: #828d9e;
+  --reuse: #759fff;
+}
+.result-intro {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  padding-block: 24px 16px;
+  gap: 12px 24px;
+}
+.result-intro h1 {
+  margin: 0;
+  font-size: 23px;
+  letter-spacing: -0.025em;
+}
+.result-intro p,
+#runtimeDetail p,
+#quoteRuntime details p {
+  margin: 6px 0 0;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.55;
+}
+#quoteRuntime {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(265px, 1fr);
+  border-block: 1px solid var(--border);
+  column-gap: clamp(24px, 4vw, 68px);
+  padding-block: 12px 0;
+}
+.runtime-columns,
+#workloads button {
+  display: grid;
+  width: 100%;
+  grid-template-columns: clamp(100px, 9vw, 136px) minmax(0, 1fr) repeat(2, minmax(76px, 14%));
+  gap: 10px;
+  padding: 0 14px;
+  align-items: center;
+  text-align: right;
+}
+.runtime-columns {
+  font-size: 12px;
+  color: var(--dim);
+  min-height: 36px;
+}
+.runtime-columns span:nth-child(-n+2),
+#workloads button > span:first-child {
+  text-align: left;
+}
+.fresh-key::before,
+.reuse-key::before {
+  content: "";
+  display: inline-block;
+  height: 7px;
+  width: 7px;
+  background: var(--fresh);
+  margin-right: 5px;
+}
+.reuse-key::before {
+  background: var(--reuse);
+}
+#workloads button {
+  background: transparent;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  height: 48px;
+  font-size: 14px;
+  font-weight: 460;
+  color: var(--ink);
+}
+#workloads button > span:nth-last-child(-n+2) {
+  font-family: var(--mono);
+  font-size: 13px;
+}
+#workloads button:hover {
+  background: var(--hover, #191d24);
+}
+#workloads [aria-pressed="true"] {
+  box-shadow: inset 2px 0 var(--reuse);
+  background: var(--selected, #121f35);
+}
+#workloads button:focus-visible,
+#quoteRuntime summary:focus-visible {
+  outline: 2px solid var(--reuse);
+  outline-offset: -2px;
+}
+.runtime-bars {
+  display: grid;
+  gap: 4px;
+}
+.runtime-bars i {
+  display: block;
+  height: 6px;
+  background: var(--fresh);
+}
+.runtime-bars i + i {
+  background: var(--reuse);
+}
+#runtimeDetail {
+  align-self: center;
+  max-width: 42ch;
+}
+#results #runtimeName {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 510;
+  color: var(--dim);
+}
+#runtimeDetail > div {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-block: 8px 2px;
+}
+#runtimeSaving {
+  font: 560 clamp(26px, 2.6vw, 40px)/1.2 var(--mono);
+  color: var(--ink);
+  letter-spacing: -0.045em;
+}
+#savingLabel {
+  color: #c8cdd6;
+}
+#runtimeDetail #runtimeRange {
+  font: 13px var(--mono);
+  color: var(--ink);
+  margin: 0 0 12px;
+}
+#quoteRuntime details {
+  grid-column: 1 / -1;
+}
+#runtimeMethod {
+  margin-top: 10px;
+}
+#quoteRuntime summary {
+  cursor: pointer;
+  color: var(--link, var(--reuse));
+  padding-block: 14px;
+  font-size: 13px;
+}
+#quoteRuntime details p {
+  margin: 0 0 10px;
+  max-width: 85ch;
+}
+#runtimeMethod code {
+  display: block;
+  margin-bottom: 18px;
+}
+#quoteSample {
+  border-top: 1px solid var(--border);
+}
+#sampleShare {
+  float: right;
+  color: var(--ink);
+  font: 13px/1.4 var(--mono);
+}
+.quote-sample-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(265px, 1fr);
+  gap: 12px clamp(24px, 4vw, 68px);
+  padding-bottom: 20px;
+  align-items: start;
+}
+#sampleChecked {
+  font-size: 18px;
+  letter-spacing: -0.02em;
+  margin: 8px 0;
+}
+#reuseByMarket {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-size: 13px;
+}
+#reuseByMarket :is(th,td) {
+  padding: 8px 14px;
+  border-bottom: 1px solid var(--border);
+}
+#reuseByMarket th {
+  font-weight: 500;
+  text-align: inherit;
+}
+#reuseByMarket tr > :first-child {
+  text-align: left;
+  position: relative;
+}
+#reuseByMarket td {
+  font-family: var(--mono);
+}
+#reuseByMarket thead {
+  font-size: 12px;
+  color: var(--dim);
+}
+#reuseByMarket tfoot {
+  background: var(--selected, #121f35);
+}
+.reuse-strip,
+.reuse-scale {
+  display: none;
+}
+@media (min-width: 380px) {
+  #reuseByMarket tr > :first-child {
+    width: 44%;
+  }
+  .reuse-strip,
+  .reuse-scale {
+    display: flex;
+    position: absolute;
+    inset-inline: 76px 14px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+  .reuse-scale {
+    justify-content: space-between;
+    font: 11px var(--mono);
+  }
+  .reuse-strip {
+    height: 6px;
+    background: var(--border);
+  }
+  .reuse-strip i {
+    background: var(--fresh);
+  }
+  .reuse-strip i + i {
+    background: var(--reuse);
+  }
+  #reuseTerms span {
+    white-space: nowrap;
+    color: var(--ink);
+  }
+}
+@media (380px <= width < 590px) {
+  #reuseByMarket tr > :first-child {
+    width: 35%;
+  }
+  .reuse-strip,
+  .reuse-scale {
+    inset-inline: 54px 6px;
+  }
+}
+@media (max-width: 379px) {
+  #reuseTerms span::before {
+    display: none;
+  }
+}
+@media (max-width: 840px) {
+  #quoteRuntime,
+  .quote-sample-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .sample-notes {
+    display: contents;
+  }
+  #reuseByMarket {
+    grid-row: 2;
+  }
+  #runtimeDetail {
+    max-width: none;
+    margin-top: 12px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  #runtimeMethod {
+    margin-top: 0;
+  }
+  .result-intro {
+    padding-block: 16px;
+  }
+}
+@media (max-width: 515px) {
+  #reuseByMarket,
+  #sampleShare {
+    font-size: 12px;
+  }
+  #reuseByMarket :is(th,td) {
+    padding-inline: 3px;
+  }
+  #sampleShare {
+    display: block;
+    margin-top: 4px;
+    float: none;
+  }
+  #reuseByMarket thead {
+    font-size: 11px;
+  }
+  #workloads button,
+  .runtime-columns {
+    padding-inline: 7px;
+    grid-template-columns: 86px minmax(0, 1fr) repeat(2, 48px);
+    gap: 6px;
+  }
+  .runtime-columns,
+  #workloads button > span:nth-last-child(-n+2) {
+    font-size: 11px;
+  }
+  #workloads button {
+    font-size: 12px;
+    height: 43px;
+  }
+  .result-intro p {
+    font-size: 12px;
+  }
+  .result-intro h1 {
+    font-size: 20px;
+  }
+}
+@media (forced-colors: active) {
+  #reuseTerms span::before,
+  .reuse-strip,
+  .reuse-scale {
+    display: none;
+  }
+  #reuseByMarket tr > :first-child {
+    width: auto;
+  }
+  #workloads [aria-pressed="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -3px;
+  }
+  .runtime-bars i {
+    background: CanvasText;
+  }
+  .runtime-bars i + i {
+    background: Highlight;
+  }
+}

@@ -1,0 +1,34 @@
+{
+  "platform": "macOS-26.7.3-arm64-arm-64bit",
+  "python": "3.12.12",
+  "events": 100000,
+  "runs": 5,
+  "seed": 42,
+  "sma": [
+    {
+      "window": 5,
+      "rescan_median_ns": 83.84458,
+      "adaptive_median_ns": 88.30792,
+      "rescan_over_adaptive": 0.9494570815392323
+    },
+    {
+      "window": 50,
+      "rescan_median_ns": 172.0675,
+      "adaptive_median_ns": 178.28292,
+      "rescan_over_adaptive": 0.9651373221843125
+    },
+    {
+      "window": 500,
+      "rescan_median_ns": 1121.475,
+      "adaptive_median_ns": 210.60459,
+      "rescan_over_adaptive": 5.3250263918749345
+    },
+    {
+      "window": 2000,
+      "rescan_median_ns": 4140.19625,
+      "adaptive_median_ns": 209.70084,
+      "rescan_over_adaptive": 19.743346044775024
+    }
+  ],
+  "indicator_set_median_ns": 2656.08166
+}

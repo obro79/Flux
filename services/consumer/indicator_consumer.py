@@ -1,22 +1,32 @@
-import logging
-import os
+import asyncio
+from collections import defaultdict
 from typing import Protocol
 
-from base_consumer import BaseConsumer
-from metrics import redis_writes_total
-from models import Trade
-from utils import retry_policy
+from tenacity import RetryCallState
 
-logger = logging.getLogger(__name__)
+from services.consumer.indicators import MOMENTS_BACKEND, IndicatorSet
+from services.consumer.metrics import indicator_moments
+from services.consumer.snapshot_consumer import Snapshot, SnapshotConsumer
+from services.market_data.models import Trade
+from services.utils import retry_policy
 
 
 class Indicator(Protocol):
     def add(self, price: float) -> float | None: ...
 
 
-class IndicatorEngineConsumer(BaseConsumer):
-    def __init__(self):
-        super().__init__(group_id="indicator_engine", redis_url=os.getenv("REDIS_URL", "redis://localhost:6379"))
+def _check_before_backoff(state: RetryCallState) -> None:
+    # Tenacity passes the bound consumer as the first argument of each attempt.
+    consumer = state.args[0]
+    consumer._check_assignment()
+
+
+class IndicatorEngineConsumer(SnapshotConsumer):
+    def __init__(self, *, use_catalog: bool = False, group_id: str = "indicator_engine") -> None:
+        super().__init__(group_id=group_id, keyspace="indicator")
+        self.catalogs = defaultdict(IndicatorSet) if use_catalog else None
+        if use_catalog:
+            indicator_moments.info({"backend": MOMENTS_BACKEND})
         self.indicator_templates: dict[str, type] = {}
         self.indicator_kwargs: dict[str, dict] = {}
         self.product_indicators: dict[str, dict[str, Indicator]] = {}
@@ -28,49 +38,33 @@ class IndicatorEngineConsumer(BaseConsumer):
     def get_indicators(self, product_id: str) -> dict[str, Indicator]:
         if product_id not in self.product_indicators:
             self.product_indicators[product_id] = {
-                name: cls(**self.indicator_kwargs[name])
-                for name, cls in self.indicator_templates.items()
+                name: cls(**self.indicator_kwargs[name]) for name, cls in self.indicator_templates.items()
             }
         return self.product_indicators[product_id]
 
-    @retry_policy
-    async def publish_to_redis(self, product_id: str, indicators: dict):
-        writes = 0
-        async with self.redis.pipeline() as pipe:
-            for name, value in indicators.items():
-                if value is not None:
-                    pipe.set(f"indicator:{product_id}:{name}", value)
-                    writes += 1
-            await pipe.execute()
-        return writes
+    def snapshot(self, trade: Trade) -> Snapshot:
+        # Advance every window in Kafka order. Only the latest snapshot is observable in Redis.
+        market = (trade.exchange, trade.product_id)
+        results = self.catalogs[market].add(trade.price) if self.catalogs is not None else {}
+        if self.indicator_templates:
+            for name, indicator in self.get_indicators(f"{trade.exchange}:{trade.product_id}").items():
+                results[name] = indicator.add(trade.price)
+        return results
 
-    async def process_trade(self, trade: Trade) -> None:
-        product_key = f"{trade.exchange}:{trade.product_id}"
-        indicators = self.get_indicators(product_key)
-        results = {
-            name: ind.add(trade.price)
-            for name, ind in indicators.items()
-        }
-        writes = await self.publish_to_redis(product_key, results)
-        if writes:
-            redis_writes_total.labels(
-                consumer_group=self.group_id,
-                exchange=trade.exchange,
-                keyspace="indicator",
-            ).inc(writes)
-        logger.info(
-            "Indicators updated",
-            extra={
-                "exchange": trade.exchange,
-                "product_id": trade.product_id,
-                "price": trade.price,
-                "indicators": results,
-            },
-        )
+    # Skip backoff after revocation. The shared writer also checks ownership
+    # on every attempt in case the assignment changed during the wait.
+    publish_to_redis = retry_policy(SnapshotConsumer.publish_to_redis).retry_with(before_sleep=_check_before_backoff)
+
+    def on_revoke(self) -> None:
+        super().on_revoke()
+        self.product_indicators.clear()
+        if self.catalogs is not None:
+            self.catalogs.clear()
+
+
+async def main() -> None:
+    await IndicatorEngineConsumer(use_catalog=True).run()
 
 
 if __name__ == "__main__":
-    import asyncio
-
-    engine = IndicatorEngineConsumer()
-    asyncio.run(engine.run())
+    asyncio.run(main())

@@ -1,0 +1,3 @@
+kind,exchange,product_id,received_at_utc,side,book_side,requested_base,status,filled_base,remaining_base,notional_usd,best_usd,vwap_usd,impact_bps,level,price_usd,available_base,taken_base,cumulative_base,subtotal_usd
+simulated,bitstamp,ETH-USD,2026-12-18T15:44:27.858Z,buy,asks,10,complete,10,0,14727.9,1472.79,1472.79,0,1,1472.79,28.861528,10,10,14727.9
+simulated,bitstamp,ETH-USD,2026-12-18T15:44:27.858Z,sell,bids,10,complete,10,0,14727.8,1472.78,1472.78,0,1,1472.78,71.176869,10,10,14727.8

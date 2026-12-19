@@ -1,17 +1,13 @@
 import asyncio
 import math
 import os
-import sys
 import time
 from datetime import datetime, timezone
-from pathlib import Path
 
 from aiokafka import AIOKafkaProducer
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 from services.config import csv_env, kafka_bootstrap_servers
-from services.market_data.models import MarketTradeMessage, Trade
+from services.market_data.models import MarketTradeMessage, Trade, market_key
 
 BASE_PRICES = {
     "BTC-USD": 100000.0,
@@ -63,6 +59,7 @@ async def main() -> None:
                 await producer.send_and_wait(
                     "market_trades",
                     build_demo_trade(product_id, sequence),
+                    key=market_key("demo", product_id),
                 )
             sequence += 1
             await asyncio.sleep(float(os.getenv("DEMO_FALLBACK_INTERVAL_SECONDS", "5")))

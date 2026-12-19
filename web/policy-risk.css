@@ -1,0 +1,534 @@
+/* Compare 41 risk weights with the same orders on two registered axes. */
+#risk {
+  font-variant-numeric: tabular-nums;
+}
+#risk button,
+#risk select {
+  font-variant-numeric: inherit;
+}
+.risk-filters,
+.risk-head,
+#riskChange {
+  display: flex;
+  align-items: center;
+}
+.risk-filters {
+  padding: 14px var(--gutter);
+  border-bottom: 1px solid var(--border);
+  gap: 18px;
+}
+#riskMarket {
+  width: 142px;
+  height: 34px;
+  padding: 0 24px 0 9px;
+  border: 1px solid var(--border);
+  background-color: var(--bg);
+  font-size: 13px;
+}
+#riskCSV {
+  gap: 7px;
+  margin-left: auto;
+  height: 34px;
+  color: var(--soft);
+  font-size: 13px;
+}
+#riskCSV:hover {
+  color: var(--ink);
+}
+#riskCSV svg {
+  width: 16px;
+  height: 16px;
+}
+#riskStatus {
+  padding: 32px var(--gutter);
+  min-height: 290px;
+}
+#riskRetry {
+  color: var(--line);
+  margin-top: 12px;
+  height: 36px;
+}
+.risk-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(382px, 33.5vw, 584px);
+  border-bottom: 1px solid var(--border);
+}
+#risk figure {
+  min-width: 0;
+  margin: 0;
+  padding: 24px var(--gutter);
+}
+.risk-head {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+#risk #riskTitle {
+  color: var(--soft);
+  font-size: 15px;
+  font-weight: 490;
+}
+#riskChange {
+  gap: 11px;
+  align-items: baseline;
+  flex-wrap: wrap;
+  row-gap: 1px;
+  font-size: 13px;
+  color: var(--label);
+  margin-top: 6px;
+}
+#riskChange strong {
+  font-size: 30px;
+  font-weight: 560;
+  line-height: 1.2;
+  letter-spacing: -0.025em;
+}
+.risk-setting {
+  display: grid;
+  gap: 6px;
+  text-align: right;
+  color: var(--soft);
+  font-size: 13px;
+  white-space: nowrap;
+}
+#riskFactor {
+  line-height: 1.3;
+  font-size: 26px;
+  color: #86afff;
+  letter-spacing: -0.025em;
+  font-weight: 570;
+}
+.risk-visual {
+  margin-top: 14px;
+  --scale-left: 9px;
+  --scale-right: 88px;
+}
+#riskSvg {
+  display: block;
+  width: 100%;
+  height: clamp(300px, 39vh, 464px);
+  cursor: crosshair;
+  overflow: visible;
+}
+#riskSvg text {
+  fill: var(--label);
+  font: 11.5px var(--sans);
+  font-variant-numeric: tabular-nums;
+}
+#riskSvg .chart-heading {
+  fill: var(--soft);
+  font-size: 13px;
+  font-weight: 500;
+}
+#riskSvg .selected-avoided,
+#riskSvg .selected-missed {
+  font-weight: 570;
+}
+#riskSvg .selected-missed,
+#riskSvg .end-missed text {
+  fill: #c7cfdd;
+}
+#riskSvg [data-recorded] {
+  cursor: pointer;
+}
+#riskSvg [data-recorded] path {
+  stroke: #7e93b4;
+}
+#riskSvg [data-recorded] text {
+  fill: #c7d5ed;
+  paint-order: stroke;
+  stroke: var(--bg);
+  stroke-width: 4px;
+}
+#riskSvg path,
+#riskSvg polyline {
+  fill: none;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#riskSvg .guide {
+  stroke: #242930;
+  stroke-dasharray: 2 4;
+}
+#riskSvg .zero {
+  stroke: #454b56;
+}
+#riskSvg .rule {
+  stroke: #596273;
+  stroke-dasharray: 4 4;
+}
+#riskSvg .cost-line {
+  stroke: #75a4ff;
+  stroke-width: 2.6;
+}
+#riskSvg .missed {
+  stroke: #b5bdcc;
+  stroke-width: 1.7;
+}
+#riskSvg .avoided {
+  stroke: #76a6ff;
+  stroke-width: 2.5;
+}
+#riskSvg .end-avoided path {
+  stroke: #76a6ff;
+}
+#riskSvg .end-missed path {
+  stroke: #b5bdcc;
+}
+#riskSvg .selected-avoided,
+#riskSvg .end-avoided text {
+  fill: #8bb4ff;
+}
+.risk-probe {
+  pointer-events: none;
+}
+.risk-probe path {
+  stroke: #6f9dff;
+  stroke-width: 1;
+}
+.risk-probe circle {
+  fill: white;
+  stroke: #215beb;
+  stroke-width: 2.5;
+}
+.risk-probe circle:last-child {
+  stroke: #6b7280;
+  stroke-width: 2;
+}
+.risk-track,
+.risk-ticks {
+  padding: 0 var(--scale-right) 0 var(--scale-left);
+}
+.risk-track {
+  display: flex;
+  height: 28px;
+  align-items: center;
+}
+#riskWeight {
+  width: calc(100% + 18px);
+  flex: none;
+  margin: 0 -9px;
+  height: 35px;
+  cursor: ew-resize;
+  padding: 0;
+  appearance: none;
+  background: transparent;
+  border: 0;
+  accent-color: var(--line);
+}
+#riskWeight::-webkit-slider-runnable-track {
+  height: 3px;
+  background: #414854;
+}
+#riskWeight::-moz-range-track {
+  height: 3px;
+  background: #414854;
+}
+#riskWeight::-webkit-slider-thumb {
+  appearance: none;
+  margin-top: -7.5px;
+  width: 18px;
+  height: 18px;
+  background: var(--action);
+  border: 2px solid #dce8ff;
+  border-radius: 50%;
+}
+#riskWeight::-moz-range-thumb {
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  background: var(--action);
+  border: 2px solid #dce8ff;
+  border-radius: 50%;
+}
+.risk-ticks {
+  display: flex;
+  justify-content: space-between;
+}
+.risk-ticks button {
+  min-width: 34px;
+  margin: 0 -17px;
+  font-size: 12px;
+  height: 31px;
+  color: var(--label);
+}
+.risk-ticks button[aria-pressed="true"] {
+  color: #8cb4ff;
+  font-weight: 640;
+}
+.risk-ticks button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+#riskCaption {
+  margin-top: 12px;
+  max-width: 74ch;
+  color: var(--label);
+  line-height: 1.55;
+  font-size: 13px;
+}
+#riskCaption strong {
+  color: var(--ink);
+  font-weight: 550;
+}
+.risk-result {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  min-width: 0;
+  padding: 24px var(--gutter);
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+}
+#risk .risk-result :is(h2, h3) {
+  font-size: 16px;
+  margin-bottom: 14px;
+}
+#risk .risk-result th {
+  padding-inline: 0;
+  font-size: 13px;
+  font-weight: 460;
+}
+#risk .risk-result td {
+  padding-inline: 0;
+  height: 38px;
+  color: var(--soft);
+}
+#risk .risk-result td:last-child {
+  font-weight: 550;
+  color: var(--ink);
+}
+.risk-breakdown {
+  border-block: 1px solid var(--border);
+  margin-block: 17px 20px;
+  padding-block: 18px;
+}
+#risk #riskOutcomes td.gain {
+  color: var(--positive);
+}
+#risk #riskOutcomes td.loss {
+  color: var(--negative);
+}
+#risk #effectNote,
+#risk #examplesNote {
+  font-size: 12px;
+  margin-top: 8px;
+}
+.risk-examples {
+  border-top: 1px solid var(--border);
+  padding: 16px var(--gutter);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+#risk #examplesNote {
+  margin: 0;
+}
+.risk-examples > div {
+  margin-top: 6px;
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 26px;
+}
+.risk-examples a {
+  display: grid;
+  grid-template-columns: 1fr auto 14px;
+  grid-template-rows: 23px 22px;
+  gap: 3px 6px;
+  color: var(--soft);
+  font-size: 13px;
+  font-weight: 460;
+  padding-block: 5px;
+}
+.risk-examples a:is(:hover, :focus-visible) {
+  background: var(--hover);
+  color: var(--ink);
+}
+.risk-examples strong {
+  font-weight: 550;
+  font-size: 15px;
+}
+.risk-examples i {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+}
+.risk-examples svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+.effect-detail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  grid-column: 1 / span 2;
+  color: var(--label);
+  font-size: 12px;
+}
+@media (max-width: 600px) {
+  .risk-examples > div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .risk-examples a + a {
+    border-top: 1px solid var(--rule);
+  }
+}
+.risk-periods {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 2px;
+}
+.risk-periods button {
+  display: grid;
+  padding-block: 12px;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--soft);
+  background: #181c22;
+}
+.risk-periods button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.risk-periods button[aria-pressed="true"] {
+  color: var(--ink);
+  background: #162137;
+  box-shadow: inset 0 -2px var(--line);
+}
+.risk-periods b {
+  font-size: 15px;
+  font-weight: 550;
+}
+#risk #periodNote {
+  margin-top: 14px;
+  font-size: 12px;
+}
+.risk-method {
+  padding: 0 var(--gutter) 14px;
+}
+.risk-method summary {
+  min-height: 52px;
+  font-size: 14px;
+  color: var(--soft);
+}
+#risk .risk-method p {
+  max-width: 87ch;
+  margin-bottom: 12px;
+}
+@media (max-width: 930px) {
+  .risk-layout {
+    display: block;
+  }
+  #riskSvg {
+    height: clamp(277px, 36vh, 350px);
+  }
+  .risk-result {
+    background: none;
+    border: 0;
+    border-top: 1px solid var(--border);
+  }
+  #risk figure {
+    padding-block: 18px;
+  }
+}
+@media (max-width: 600px) {
+  #riskClaim {
+    min-height: 2.76em;
+  }
+  #riskSvg .chart-heading {
+    font-size: 12px;
+  }
+  .risk-filters {
+    padding-block: 10px;
+    gap: 8px;
+  }
+  #riskCSV {
+    min-width: 28px;
+  }
+  #riskCSV span {
+    display: none;
+  }
+  .risk-filters .study-choices {
+    flex: 1;
+  }
+  .risk-filters .study-choices button {
+    font-size: 12px;
+    padding-inline: 5px;
+    flex: auto;
+    white-space: nowrap;
+  }
+  #riskMarket {
+    width: 110px;
+    padding-inline: 4px 22px;
+    font-size: 12px;
+  }
+  #riskChange {
+    font-size: 12px;
+  }
+  #riskChange strong {
+    font-size: 25px;
+    flex-basis: 100%;
+  }
+  #riskFactor {
+    font-size: 22px;
+  }
+  #riskCaption {
+    font-size: 12px;
+  }
+}
+@media (max-width: 375px) {
+  #riskMarket {
+    width: 94px;
+  }
+  .risk-filters {
+    gap: 4px;
+  }
+  .risk-filters .study-choices button {
+    font-size: 11.5px;
+    padding-inline: 3px;
+  }
+  #risk .risk-result :is(th, td),
+  .risk-periods b {
+    font-size: 12px;
+  }
+  #risk .risk-result th {
+    font-size: 11.5px;
+  }
+}
+@media (forced-colors: active) {
+  #riskMarket {
+    padding-inline-end: 0;
+  }
+  #risk #riskSvg :is(text, tspan) {
+    fill: CanvasText;
+  }
+  #riskSvg [data-recorded] text {
+    fill: CanvasText;
+    stroke: Canvas;
+  }
+  #riskSvg polygon {
+    fill: none;
+  }
+  #riskSvg :is(.guide, .zero, .rule, [data-recorded] path) {
+    stroke: GrayText;
+  }
+  #riskSvg :is(.cost-line, .avoided, .end-avoided path) {
+    stroke: LinkText;
+  }
+  #riskSvg :is(.missed, .end-missed path) {
+    stroke: CanvasText;
+    stroke-dasharray: 5 3;
+  }
+  #riskSvg .risk-probe :is(path, circle) {
+    fill: Canvas;
+    stroke: CanvasText;
+  }
+  #riskWeight::-webkit-slider-runnable-track {
+    border-top: 1px solid ButtonText;
+  }
+  #riskWeight::-moz-range-track {
+    border-top: 1px solid ButtonText;
+  }
+}

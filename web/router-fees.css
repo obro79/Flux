@@ -1,0 +1,503 @@
+/* The rate stays on the right as the venue moves above the fields on phones. */
+#sheet:has(#feeEditor) {
+  --inset: 20px;
+  width: 612px;
+  max-width: 96vw;
+  max-height: 94dvh;
+  background: var(--chrome);
+  overflow: hidden;
+}
+#sheet[open]:has(#feeEditor),
+#sheetBody:has(#feeEditor),
+#feeEditor {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+}
+#sheet:has(#feeEditor) .sheet-head {
+  flex: none;
+  background: var(--chrome);
+  padding: 11px calc(var(--inset) - 7px) 11px var(--inset);
+}
+#sheetBody:has(#feeEditor) {
+  padding: 0;
+}
+.fee-scroll {
+  padding: 15px var(--inset) 8px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 12px;
+}
+#sheetBody #feeEditor p {
+  font-size: 13px;
+  line-height: 1.45;
+  margin: 0 0 14px;
+}
+.fee-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: var(--rule);
+  padding: 2px;
+  gap: 2px;
+}
+.fee-presets button {
+  height: 34px;
+  color: var(--soft);
+  font-size: 13px;
+}
+.fee-presets button:hover {
+  background: var(--border);
+}
+.fee-presets button[aria-pressed="true"] {
+  background: #213562;
+  color: #afcaff;
+}
+.fee-head,
+.fee-row {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 20px minmax(0, 1fr) 164px 120px;
+  gap: 12px;
+}
+.fee-head {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 20px 0 7px;
+}
+.fee-head span:first-child {
+  grid-column: span 2;
+}
+.fee-head span:last-child {
+  text-align: right;
+}
+.fee-row {
+  border-top: 1px solid var(--border);
+  padding: 10px 0;
+  font-size: 13.5px;
+}
+.fee-enabled {
+  margin-left: -8px;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  cursor: pointer;
+}
+#feeEditor[data-replay-rates] .fee-row a {
+  grid-column-start: 1;
+  grid-column-end: 3;
+}
+.fee-enabled input {
+  appearance: none;
+  margin: 0;
+  width: 17px;
+  height: 17px;
+  border: 1px solid #656c77;
+  border-radius: 0;
+  cursor: pointer;
+}
+.fee-enabled input:checked {
+  background-color: var(--action);
+  border-color: var(--action);
+}
+.fee-enabled input:checked::after,
+.tier-options [aria-checked="true"] i::after {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 9px;
+  border: solid white;
+  border-width: 0 2px 2px 0;
+  margin: 1px 4px;
+  transform: rotate(45deg);
+}
+#sheetBody .fee-row a {
+  gap: 8px;
+  color: var(--ink);
+  justify-self: start;
+  min-height: 30px;
+}
+.fee-row a i:last-child svg {
+  color: var(--muted);
+  width: 13px;
+  height: 13px;
+}
+#sheetBody .fee-row a:hover,
+#sheetBody .fee-row a:hover i svg {
+  color: var(--line);
+}
+.fee-row button,
+.rate-entry {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  min-width: 0;
+  border: 1px solid #343840;
+  background: #171a20;
+  padding: 0 10px;
+}
+.fee-row button {
+  font-weight: 465;
+  justify-content: space-between;
+  color: var(--ink);
+}
+.fee-row button i {
+  color: var(--soft);
+}
+.fee-row button[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.rate-entry {
+  color: var(--muted);
+  font-size: 12px;
+  cursor: text;
+  scroll-margin-bottom: 24px;
+}
+.rate-entry input {
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  text-align: right;
+  padding: 0;
+  color: var(--ink);
+  border: 0;
+  outline: 0;
+  background: transparent;
+  font: 14px var(--mono);
+}
+#feeEditor :is(button, a, summary, .fee-enabled input):focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: 2px;
+}
+.fee-row button:enabled:hover,
+.rate-entry:has(input:enabled):hover {
+  border-color: #656c77;
+}
+#feeEditor .rate-entry:focus-within,
+#feeEditor .fee-row button[aria-expanded="true"] {
+  border-color: var(--line);
+}
+#feeEditor .rate-entry:has([aria-invalid="true"]) {
+  border-color: var(--down);
+}
+.rate-note {
+  color: var(--muted);
+  font-size: 12px;
+  grid-column: 1 / -1;
+  justify-self: end;
+}
+.fee-row:has([aria-invalid="true"]) .rate-note {
+  color: #ff788b;
+}
+.fee-row:has(input[type="checkbox"]:not(:checked)) :is(a, button, .rate-entry) {
+  opacity: 0.52;
+}
+#sheetBody #feeEditor #feeGuidance {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 6px 0;
+}
+#feeEditor summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  cursor: pointer;
+  color: var(--soft);
+  min-height: 34px;
+  font-size: 12.5px;
+  list-style: none;
+}
+#feeEditor summary::-webkit-details-marker {
+  display: none;
+}
+#feeEditor summary::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-top: 1.5px solid;
+  border-right: 1.5px solid;
+  transform: rotate(45deg);
+}
+#feeEditor details[open] summary::before {
+  transform: rotate(135deg);
+}
+#feeEditor summary:hover {
+  color: var(--ink);
+}
+#sheetBody #feeEditor details p {
+  margin: 6px 0;
+  font-size: 12px;
+}
+.fee-submit {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  justify-content: space-between;
+  border-top: 1px solid var(--border);
+  color: var(--soft);
+  font-size: 13px;
+  flex: none;
+  padding: 14px var(--inset) max(16px, env(safe-area-inset-bottom));
+}
+#applyFees {
+  height: 40px;
+  flex-shrink: 0;
+  background: var(--action);
+  color: white;
+  padding: 0 20px;
+  font-size: 14px;
+}
+#applyFees:hover:enabled {
+  background: var(--action-hover);
+}
+#sheetBody #feeEditor .fee-warning,
+#feeSelection[data-error] {
+  color: #ff788b;
+}
+
+/* Native top-layer dialog. The first and last lines stay in view for long schedules. */
+#tierPicker {
+  width: 296px;
+  max-height: min(362px, var(--space, 70dvh));
+  margin: 0;
+  left: var(--x, 0);
+  top: var(--y, 0);
+  background: #191c22;
+  border: 1px solid #373d48;
+  box-shadow: 0 8px 26px #0006;
+  overflow: hidden;
+  font-size: 13px;
+}
+#tierPicker[open],
+.tier-options {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+#tierPicker::backdrop {
+  background: transparent;
+}
+.tier-title {
+  display: none;
+}
+.tier-columns,
+.tier-options button {
+  padding: 0 14px;
+  line-height: 1.3;
+  min-height: 34px;
+  flex-shrink: 0;
+}
+.tier-columns {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: var(--soft);
+  font-size: 12px;
+  border-bottom: 1px solid #30343b;
+}
+.tier-list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+.tier-options {
+  position: relative;
+}
+.tier-options::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  top: 0;
+  right: 3px;
+  width: 3px;
+  height: var(--thumb, 0);
+  transform: translateY(var(--offset, 0));
+  background: #707888;
+}
+.tier-options button {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+.tier-options button i {
+  width: 15px;
+}
+.tier-options button span:last-child {
+  color: var(--soft);
+  margin-left: auto;
+}
+.tier-options > button {
+  border-top: 1px solid #30343b;
+  min-height: 40px;
+}
+.tier-options button[aria-checked="true"] {
+  background: var(--selected);
+  color: #9bbdff;
+}
+#tierPicker[data-pointer] [aria-checked="true"]:focus {
+  outline: none;
+}
+.tier-options [aria-checked="true"] i::after {
+  border-color: var(--line);
+  margin: 0 0 3px;
+}
+@media (hover: hover) {
+  .tier-options button:hover {
+    background: #292e36;
+  }
+}
+@media (min-width: 611px) and (pointer: fine) {
+  /* Leave complete rows above the fixed custom-rate action. */
+  #tierPicker {
+    max-height: calc(76px + round(down, min(272px, var(--space, 70dvh) - 76px), 34px));
+  }
+}
+@media (max-width: 610px) {
+  #sheet:has(#feeEditor) {
+    --inset: 14px;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(100dvh - env(safe-area-inset-top));
+  }
+  #sheet:has(#feeEditor) .sheet-head {
+    padding-block: 8px;
+  }
+  .fee-scroll {
+    padding-top: 12px;
+  }
+  #sheetBody #feeEditor p {
+    margin-bottom: 12px;
+  }
+  .fee-head {
+    display: none;
+  }
+  .fee-presets {
+    margin-bottom: 8px;
+  }
+  .fee-presets button {
+    font-size: 12.5px;
+    height: 36px;
+  }
+  .fee-row {
+    grid-template-columns: 24px minmax(0, 1fr) minmax(115px, 36%);
+    gap: 4px 9px;
+    padding: 5px 0 10px;
+  }
+  .fee-row a {
+    grid-column: 2 / -1;
+  }
+  #feeEditor[data-replay-rates] .fee-row a {
+    grid-column-end: -1;
+  }
+  .fee-row button {
+    grid-column: 1 / 3;
+  }
+  .rate-entry input {
+    font-size: 16px;
+  }
+  .fee-submit {
+    padding-block: 10px max(10px, env(safe-area-inset-bottom));
+  }
+}
+@media (pointer: coarse) {
+  .rate-entry input {
+    font-size: 16px;
+  }
+}
+@media (max-height: 400px) {
+  #sheet:has(#feeEditor) .sheet-head,
+  #feeEditor .fee-submit {
+    padding-block: 4px;
+  }
+}
+#sheet[data-short]:has(#feeEditor) .sheet-head,
+#sheet[data-short] #feeEditor .fee-submit {
+  padding-block: 4px;
+}
+#sheet[data-short] .fee-scroll {
+  scroll-padding-block: 2px;
+}
+@media (max-height: 650px) and (max-width: 610px) {
+  .fee-row {
+    row-gap: 2px;
+    padding: 4px 0 6px;
+  }
+  .fee-hint {
+    display: none;
+  }
+  #sheetBody #feeEditor #feeGuidance {
+    margin-top: 14px;
+  }
+}
+@media (max-width: 610px), (pointer: coarse) {
+  .fee-row button,
+  .rate-entry {
+    height: 40px;
+  }
+  #tierPicker {
+    width: min(100%, 520px);
+    max-width: 100%;
+    max-height: min(86dvh, 612px);
+    --ends: calc(136px + env(safe-area-inset-bottom));
+    max-height: calc(var(--ends) + round(down, min(86dvh, 620px) - var(--ends), 44px));
+    min-height: min(100dvh, calc(44px + var(--ends)));
+    inset: auto 0 0;
+    margin-inline: auto;
+    padding-bottom: env(safe-area-inset-bottom);
+    font-size: 15px;
+  }
+  #tierPicker::backdrop {
+    background: #04060abb;
+  }
+  .tier-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 50px;
+    padding: 0 9px 0 14px;
+    font-size: 16px;
+    font-weight: 560;
+  }
+  .tier-title button {
+    margin-left: auto;
+    width: 40px;
+    height: 40px;
+  }
+  .tier-options button {
+    min-height: 44px;
+  }
+  .tier-options > button {
+    min-height: 50px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #tierPicker[open] {
+    animation: open-tiers 140ms cubic-bezier(0.2, 0.7, 0.25, 1);
+  }
+  @keyframes open-tiers {
+    from {
+      opacity: 0;
+      transform: translateY(4px);
+    }
+  }
+}
+@media (forced-colors: active) {
+  #applyFees {
+    border: 2px solid ButtonText;
+  }
+  .tier-options button[aria-checked="true"] {
+    text-decoration: underline;
+  }
+  .tier-options::after {
+    background: ButtonText;
+  }
+  .fee-enabled input {
+    appearance: auto;
+  }
+  .fee-enabled input:checked::after {
+    display: none;
+  }
+}

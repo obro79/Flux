@@ -1,0 +1,485 @@
+{
+  "observedAt": "2026-12-18T23:44:44.620Z",
+  "rows": [
+    {
+      "asset": "BTC",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637466080,
+      "gaps": 0
+    },
+    {
+      "asset": "BTC",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637465949,
+      "gaps": 0
+    },
+    {
+      "asset": "BTC",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637466442,
+      "gaps": 0
+    },
+    {
+      "asset": "BTC",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637466258,
+      "gaps": 0
+    },
+    {
+      "asset": "ETH",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637467995,
+      "gaps": 0
+    },
+    {
+      "asset": "ETH",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637468002,
+      "gaps": 0
+    },
+    {
+      "asset": "ETH",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637468024,
+      "gaps": 0
+    },
+    {
+      "asset": "ETH",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637468070,
+      "gaps": 0
+    },
+    {
+      "asset": "SOL",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637469520,
+      "gaps": 0
+    },
+    {
+      "asset": "SOL",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637469574,
+      "gaps": 0
+    },
+    {
+      "asset": "SOL",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637469713,
+      "gaps": 0
+    },
+    {
+      "asset": "SOL",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637469935,
+      "gaps": 0
+    },
+    {
+      "asset": "XRP",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637471503,
+      "gaps": 0
+    },
+    {
+      "asset": "XRP",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637471506,
+      "gaps": 0
+    },
+    {
+      "asset": "XRP",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637471504,
+      "gaps": 0
+    },
+    {
+      "asset": "XRP",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637471795,
+      "gaps": 0
+    },
+    {
+      "asset": "DOGE",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637473407,
+      "gaps": 0
+    },
+    {
+      "asset": "DOGE",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637473318,
+      "gaps": 0
+    },
+    {
+      "asset": "DOGE",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637473319,
+      "gaps": 0
+    },
+    {
+      "asset": "DOGE",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637473326,
+      "gaps": 0
+    },
+    {
+      "asset": "ADA",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637474856,
+      "gaps": 0
+    },
+    {
+      "asset": "ADA",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637474915,
+      "gaps": 0
+    },
+    {
+      "asset": "ADA",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637474933,
+      "gaps": 0
+    },
+    {
+      "asset": "ADA",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637474943,
+      "gaps": 0
+    },
+    {
+      "asset": "LINK",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637476575,
+      "gaps": 0
+    },
+    {
+      "asset": "LINK",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637476305,
+      "gaps": 0
+    },
+    {
+      "asset": "LINK",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637476502,
+      "gaps": 0
+    },
+    {
+      "asset": "LINK",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637476507,
+      "gaps": 0
+    },
+    {
+      "asset": "AVAX",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637478075,
+      "gaps": 0
+    },
+    {
+      "asset": "AVAX",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637477929,
+      "gaps": 0
+    },
+    {
+      "asset": "AVAX",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637478111,
+      "gaps": 0
+    },
+    {
+      "asset": "AVAX",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637478141,
+      "gaps": 0
+    },
+    {
+      "asset": "LTC",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637479713,
+      "gaps": 0
+    },
+    {
+      "asset": "LTC",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637479714,
+      "gaps": 0
+    },
+    {
+      "asset": "LTC",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637479714,
+      "gaps": 0
+    },
+    {
+      "asset": "LTC",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637480006,
+      "gaps": 0
+    },
+    {
+      "asset": "SUI",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637481508,
+      "gaps": 0
+    },
+    {
+      "asset": "SUI",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637481514,
+      "gaps": 0
+    },
+    {
+      "asset": "SUI",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637481531,
+      "gaps": 0
+    },
+    {
+      "asset": "SUI",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637481543,
+      "gaps": 0
+    },
+    {
+      "asset": "XLM",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637483034,
+      "gaps": 0
+    },
+    {
+      "asset": "XLM",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637483040,
+      "gaps": 0
+    },
+    {
+      "asset": "XLM",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637483071,
+      "gaps": 0
+    },
+    {
+      "asset": "XLM",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637483084,
+      "gaps": 0
+    },
+    {
+      "asset": "DOT",
+      "venue": "coinbase",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637484607,
+      "gaps": 0
+    },
+    {
+      "asset": "DOT",
+      "venue": "kraken",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637484611,
+      "gaps": 0
+    },
+    {
+      "asset": "DOT",
+      "venue": "bitstamp",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637484612,
+      "gaps": 0
+    },
+    {
+      "asset": "DOT",
+      "venue": "bitfinex",
+      "status": 200,
+      "count": 240,
+      "from": 1776902400000,
+      "through": 1797552000000,
+      "asOf": 1797637484620,
+      "gaps": 0
+    }
+  ]
+}

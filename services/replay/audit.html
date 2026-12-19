@@ -1,0 +1,53 @@
+<section id="audit" hidden aria-label="Compare candles">
+  <div class="intro">
+    <h1>Compare candles</h1>
+    <span id="auditSource"></span>
+    <button id="checkDemo">Try the two-file example <i data-icon="arrow"></i></button>
+    <button id="saveAudit" aria-label="Export comparison report"><i data-icon="download"></i><span>Export report</span></button>
+  </div>
+  <div class="audit-controls">
+    <div class="inputs"><label>Replay grace <input id="actualGrace" type="number" min="0" max="86400" step="1" value="5" /> s</label>
+    <span class="versus">vs</span>
+    <label id="referenceWindow">Reference grace <input id="refGrace" type="number" min="0" max="86400" step="1" value="10" /> s</label>
+    <span id="fileTarget" hidden></span>
+    <input type="file" accept=".csv,text/csv" id="attachFile" hidden />
+    <button id="attach"><i data-icon="file"></i>Use candle CSV</button>
+    <button id="detach" hidden>Use grace window</button>
+    </div>
+    <div class="inputs"><label class="tol" title="Numeric tolerance in basis points. Trade counts always match exactly.">Tolerance <input id="tolerance" type="number" min="0" max="10000" step="any" value="0" /> bps</label>
+    <label class="exact-mode"><input type="checkbox" id="exact" aria-describedby="exactHelp" />Exact</label>
+    <button class="primary" id="applyAudit">Compare</button></div>
+  </div>
+  <div role="alert" id="auditError"></div>
+  <div class="audit-overview">
+    <div class="audit-heading">
+      <h2 id="auditHeadline" aria-live="polite"></h2>
+      <span id="scope"></span>
+
+    </div>
+    <div id="minuteStrip" aria-label="Candle outcomes in time order"></div>
+    <div id="statusFilter" class="outcomes" aria-label="Filter comparison"></div>
+  </div>
+  <div id="qualityLine"></div>
+  <p id="qualityWarning" role="status" hidden></p>
+  <div id="review">
+    <div class="audit-list">
+      <div class="audit-list-header">
+        <b id="listTitle">Differences</b>
+        <div class="pager">
+          <button class="icon" aria-label="Previous page" id="previousPage"><i data-icon="prev"></i></button>
+          <span id="pageCount"></span>
+          <button class="icon" aria-label="Next page" id="nextPage"><i data-icon="next"></i></button>
+        </div>
+      </div>
+      <div id="auditRows"></div>
+    </div>
+    <section id="inspector" aria-label="Selected minute" tabindex="-1"></section>
+  </div>
+  <div class="audit-help">
+    <span id="exactHelp">Exact compares parsed numbers without rounding allowances. Otherwise, Flux accepts differences up to 1e−12 absolute, 1e−10 relative, or the chosen bps tolerance. Trade counts must always match.</span>
+    <span>All markets · UTC minutes · The last minute may be partial. Missing means only the reference has that candle.</span>
+    <button id="saveRejected"><i data-icon="download"></i>Rejected rows</button>
+    <button id="saveAll"><i data-icon="download"></i>All candles</button>
+  </div>
+</section>

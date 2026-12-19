@@ -1,0 +1,232 @@
+{
+  "startedAt": "2026-12-18T18:20:31.049Z",
+  "seconds": 180,
+  "warmup": 25,
+  "assets": {
+    "BTC": {
+      "warmingAt": "2026-12-18T18:20:31.927Z",
+      "decisions": 177,
+      "observations": 2832,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:20:56.933Z",
+      "recordedAt": "2026-12-18T18:23:56.714Z",
+      "elapsedMs": 179782
+    },
+    "ETH": {
+      "warmingAt": "2026-12-18T18:20:34.246Z",
+      "decisions": 177,
+      "observations": 2832,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:20:59.248Z",
+      "recordedAt": "2026-12-18T18:23:58.910Z",
+      "elapsedMs": 179662
+    },
+    "SOL": {
+      "warmingAt": "2026-12-18T18:20:36.756Z",
+      "decisions": 177,
+      "observations": 2832,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:21:01.758Z",
+      "recordedAt": "2026-12-18T18:24:01.582Z",
+      "elapsedMs": 179824
+    },
+    "XRP": {
+      "warmingAt": "2026-12-18T18:23:56.869Z",
+      "decisions": 176,
+      "observations": 2816,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:24:21.872Z",
+      "recordedAt": "2026-12-18T18:27:20.898Z",
+      "elapsedMs": 179025
+    },
+    "DOGE": {
+      "warmingAt": "2026-12-18T18:23:59.385Z",
+      "decisions": 176,
+      "observations": 2816,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:24:24.393Z",
+      "recordedAt": "2026-12-18T18:27:23.607Z",
+      "elapsedMs": 179214
+    },
+    "ADA": {
+      "warmingAt": "2026-12-18T18:24:01.870Z",
+      "decisions": 176,
+      "observations": 2816,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:24:26.873Z",
+      "recordedAt": "2026-12-18T18:27:26.004Z",
+      "elapsedMs": 179131
+    },
+    "LINK": {
+      "warmingAt": "2026-12-18T18:27:21.027Z",
+      "decisions": 177,
+      "observations": 2832,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:27:46.030Z",
+      "recordedAt": "2026-12-18T18:30:45.991Z",
+      "elapsedMs": 179961
+    },
+    "AVAX": {
+      "warmingAt": "2026-12-18T18:27:23.727Z",
+      "decisions": 176,
+      "observations": 2816,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:27:48.730Z",
+      "recordedAt": "2026-12-18T18:30:47.762Z",
+      "elapsedMs": 179032
+    },
+    "LTC": {
+      "warmingAt": "2026-12-18T18:27:26.228Z",
+      "decisions": 177,
+      "observations": 2832,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:27:51.231Z",
+      "recordedAt": "2026-12-18T18:30:50.970Z",
+      "elapsedMs": 179738
+    },
+    "SUI": {
+      "warmingAt": "2026-12-18T18:30:46.140Z",
+      "decisions": 177,
+      "observations": 2832,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:31:11.143Z",
+      "recordedAt": "2026-12-18T18:34:10.731Z",
+      "elapsedMs": 179588
+    },
+    "XLM": {
+      "warmingAt": "2026-12-18T18:30:48.630Z",
+      "decisions": 177,
+      "observations": 2832,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:31:13.633Z",
+      "recordedAt": "2026-12-18T18:34:13.548Z",
+      "elapsedMs": 179915
+    },
+    "DOT": {
+      "warmingAt": "2026-12-18T18:30:51.107Z",
+      "decisions": 177,
+      "observations": 2832,
+      "skips": 0,
+      "interrupted": 0,
+      "missingByVenue": {
+        "coinbase": 0,
+        "kraken": 0,
+        "bitstamp": 0,
+        "bitfinex": 0
+      },
+      "final": true,
+      "startedAt": "2026-12-18T18:31:16.110Z",
+      "recordedAt": "2026-12-18T18:34:15.829Z",
+      "elapsedMs": 179718
+    }
+  },
+  "final": true,
+  "recordedAt": "2026-12-18T18:34:15.853Z",
+  "elapsedMs": 824804,
+  "moduleSha256": {
+    "web/catalog.mjs": "f8ec6346dd2ec49125ef7fbfd36923a8eeee882abdc6e550ae16aec2cec00520",
+    "web/depth-pool.mjs": "b5cb60ba3a80ea2cb002354a56dbd72f7db454c0e460a49abddcbc053fac9ea6",
+    "web/depth.mjs": "31fbb31c1a71bf57f8f3798c835fad30d71d20c23ea94599b00852a49c291abd",
+    "web/impact.mjs": "6b535a35a7dd899b5218f24a3335231883f1abd23affb22f0591cd0f5b92a65b",
+    "web/router.mjs": "4479ec90f99b77951bd64b72a14fb54946a46b0f2d69136f87c5c052795f6ea1",
+    "web/router-motion.mjs": "371f72ad0c4a2f0fac2c2ef208f0aa6f1bcdc09eabc593f21550868b82764b14",
+    "web/router-timing.mjs": "d67f661d989a632b3a447dfd78c754d9f9d53cd6fbf277eea16a32e601fb4269",
+    "web/router-risk.mjs": "075e00173bc3df1e1a8fc1e295fd7160fa1c0efb580707a2933addb9f05ffc1f",
+    "web/router-policy.mjs": "060f42eb99573f742efa014f225db9dfb01deaa2b945f10b9a386e890c347410",
+    "web/router-fees.mjs": "4cb2298efab8631684cc6fd4e5aeb6ef4928e92a4864756ed75fa9a7f8805c5c",
+    "web/router-execution.mjs": "72537c3b2684337a95dc1b2d0e3c2ac5e47cf38cfa1abcbd32ca18e1f25734ea",
+    "web/router-experiment.mjs": "d1c66b3ee73c8ac02950d822c83617ddcefcdf48aac371ad83354285592f0f35",
+    "web/router-settings.mjs": "c7659a75c365045873f613bf3d8b81d25ce4f77f6956aa8c2a992bd5017c461b",
+    "web/policy-experiment.mjs": "4dfe8e7f66933e456fbcd4c16fcafe4fb54bc03186bfab153c3fbfe0a53c37fb",
+    "tests/browser/policy-study.cjs": "d0f3717cc32988c896bc1760e146b67c84b2495d2d9a1e741a89b7ea99af4b43"
+  },
+  "csvSha256": "3c22cf67ac2da3c06a9861dab455d7c27ec7675af17d44de48d3e1e47f0dd6d2"
+}
