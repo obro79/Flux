@@ -1,0 +1,574 @@
+.chart-tabs button[data-view] {
+  gap: 0.26em;
+}
+:is(#impactState, #routeState) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 500;
+}
+:is(#impactState, #routeState)::before {
+  content: "";
+  background: currentColor;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+:is(#impactState, #routeState)[data-state="open"] {
+  color: var(--up);
+}
+:is(#impactState, #routeState)[data-state="held"] {
+  color: var(--line);
+}
+.chart-tabs {
+  container: chartnav / inline-size;
+}
+@container chartnav (max-width: 575px) {
+  .chart-tabs [data-view] span:not(.impact-name) {
+    display: none;
+  }
+  .impact-name {
+    text-transform: capitalize;
+  }
+}
+
+/* Reserve the full order strip, two quotes and a readable plot. Short
+   screens should scroll the page without a second scroller over the graph. */
+@media (max-width: 929px) {
+  .desk:has(#impact:not([hidden])) {
+    --chart-min: 456px;
+  }
+}
+@media (max-width: 410px) {
+  .desk:has(#impact:not([hidden])) {
+    --chart-min: 488px;
+  }
+}
+#impact {
+  container: impact / size;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  color: var(--muted);
+  font-size: 12px;
+  overflow: auto;
+}
+.impact-tools,
+.impact-size,
+#impactPresets,
+.impact-caption,
+.impact-foot {
+  display: flex;
+  align-items: center;
+}
+.impact-tools {
+  padding: 10px var(--pad);
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+}
+.impact-size {
+  width: 196px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 9px;
+  gap: 8px;
+  background: var(--chrome);
+  border: 1px solid #41444d;
+  cursor: text;
+}
+:is(#impactSize, #routeSize) {
+  flex: 1;
+  width: 0;
+  height: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  outline: none;
+  text-align: right;
+  font: 14px var(--mono);
+  color: var(--ink);
+}
+.impact-size:hover {
+  border-color: var(--muted);
+}
+.impact-size:focus-within {
+  border-color: var(--line);
+}
+.impact-size:has([aria-invalid="true"]) {
+  border-color: var(--down);
+}
+.impact-tools button {
+  height: 34px;
+  gap: 4px;
+  color: var(--soft);
+}
+@media (pointer: coarse), (max-width: 555px) {
+  .impact-tools :is(button, .impact-size) {
+    height: 42px;
+  }
+  :is(#impactSize, #routeSize) {
+    font-size: 16px;
+  }
+}
+.impact-tools button:not(:disabled):hover {
+  background: var(--hover);
+  color: white;
+}
+#impactPresets {
+  gap: 1px;
+}
+#impactPresets button {
+  padding-inline: 9px;
+  min-width: 36px;
+  height: 29px;
+  font: 12px var(--mono);
+}
+#impactPresets button[aria-pressed="true"],
+#impactFreeze[aria-pressed="true"] {
+  background: var(--selected);
+  color: var(--line);
+}
+#impactFreeze {
+  margin-left: auto;
+  min-width: 80px;
+}
+#impactCSV {
+  padding: 0 7px;
+  margin-right: -7px;
+}
+.impact-sides {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+}
+.impact-sides > div {
+  padding: 14px var(--pad);
+}
+#impactBuy {
+  border-left: 1px solid var(--border);
+  --side: var(--down);
+}
+#impactSell {
+  --side: var(--up);
+}
+.impact-sides h2,
+.impact-sides dl div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px;
+  margin: 0;
+  font: inherit;
+}
+.impact-sides [data-field="side"] {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 550;
+}
+.impact-sides [data-field="side"]::before {
+  content: "";
+  width: 14px;
+  height: 3px;
+  background: var(--side);
+}
+.impact-sides [data-status="partial"] [data-field="status"] {
+  color: var(--ink);
+  font-weight: 550;
+}
+.impact-average {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 5px 0 10px;
+}
+.impact-average strong {
+  font: 500 23px/1.25 var(--mono);
+  letter-spacing: -0.035em;
+  color: var(--ink);
+}
+.impact-sides dl {
+  display: grid;
+  gap: 5px;
+}
+.impact-sides dd {
+  font: 12px var(--mono);
+  color: var(--soft);
+}
+.impact-sides [data-field="bps"] {
+  color: var(--side);
+}
+.impact-caption,
+.impact-foot {
+  justify-content: space-between;
+  gap: 4px;
+  padding-inline: var(--pad);
+}
+.impact-caption {
+  padding-top: 5px;
+}
+.impact-caption span:first-child {
+  font-size: 13px;
+  color: var(--ink);
+  font-weight: 530;
+}
+.impact-graph {
+  position: relative;
+  flex: 1;
+  min-height: 110px;
+}
+#impactPlot {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom;
+}
+#impactPlot[aria-disabled="true"] {
+  cursor: default;
+}
+#impactMessage:not(:empty) {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: 0 var(--pad);
+  color: var(--soft);
+}
+.impact-foot {
+  border-top: 1px solid var(--border);
+  padding-block: 8px;
+  font-size: 12px;
+}
+#impactTime {
+  font: 11.5px var(--mono);
+  white-space: nowrap;
+}
+#impactInspect {
+  min-height: 32px;
+  color: var(--line);
+  gap: 3px;
+  margin-left: auto;
+}
+#impactInspect svg {
+  transform: rotate(-90deg);
+  width: 14px;
+  height: 14px;
+}
+.impact-hint {
+  padding-left: 7px;
+  margin-right: auto;
+}
+.fill-status [data-field="status"]:not(:empty)::after {
+  content: " · ";
+}
+@container impact (max-width: 595px) {
+  .impact-hint {
+    display: none;
+  }
+  .fill-status [data-field="status"]:not(:empty)::after,
+  .fill-status [data-field="status"]:not(:empty) + span {
+    display: none;
+  }
+
+  .impact-tools {
+    gap: 6px;
+  }
+  #impactPresets button {
+    padding-inline: 6px;
+    min-width: 32px;
+  }
+  .impact-size {
+    flex: 1;
+    max-width: 208px;
+  }
+  .impact-sides > div {
+    padding: 10px 12px;
+  }
+}
+@container impact (max-width: 500px) {
+  #impactPresets,
+  .impact-foot span span {
+    display: none;
+  }
+  :is(#impactSize, #routeSize) {
+    font-size: 16px;
+  }
+  .impact-tools {
+    padding-block: 7px;
+  }
+  .impact-caption {
+    padding-top: 2px;
+  }
+  .impact-sides h2 {
+    font-size: 11px;
+  }
+  .impact-sides [data-field="side"] {
+    font-size: 12px;
+    gap: 5px;
+  }
+  .impact-sides [data-field="side"]::before {
+    width: 10px;
+  }
+  .impact-average strong {
+    font-size: 19px;
+  }
+  .impact-sides dl,
+  .impact-sides dd,
+  .impact-average {
+    font-size: 11px;
+    gap: 3px;
+  }
+  /* Move the VWAP label below a long price before breaking any digits.
+     Shared rows keep the two sides aligned when only one label wraps. */
+  .impact-sides > div {
+    display: grid;
+    grid-row: span 3;
+    grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .impact-average {
+    margin: 6px 0 8px;
+    flex-wrap: wrap;
+    gap: 0 6px;
+    line-height: 1.1;
+  }
+  .impact-average strong {
+    overflow-wrap: anywhere;
+  }
+  .impact-sides dd {
+    text-align: right;
+  }
+}
+@container impact (max-width: 410px) {
+  .impact-sides > div {
+    padding-inline: var(--pad);
+  }
+  .impact-caption,
+  .impact-foot,
+  #impactTime {
+    font-size: 11px;
+  }
+  .impact-caption span:first-child {
+    font-size: 12px;
+  }
+  .impact-average strong {
+    font-size: 17px;
+  }
+  .impact-size {
+    gap: 4px;
+    padding-inline: 6px;
+  }
+  .impact-sides [data-field="unit"] {
+    display: none;
+  }
+  .impact-sides h2 {
+    align-items: center;
+  }
+  .impact-sides h2 span:last-child {
+    text-align: right;
+  }
+}
+@container impact (max-width: 355px) {
+  .impact-sides > div {
+    padding-inline: 7px;
+  }
+  .impact-average strong {
+    font-size: 16px;
+  }
+  .impact-sides h2,
+  .impact-sides dt {
+    line-height: 1.15;
+    letter-spacing: -0.02em;
+  }
+  .impact-sides dt {
+    margin-bottom: 0;
+  }
+  .impact-sides dl div {
+    gap: 2px;
+    flex-wrap: wrap;
+  }
+  .impact-sides dd {
+    margin-left: auto;
+    letter-spacing: -0.035em;
+  }
+  .impact-foot {
+    letter-spacing: -0.015em;
+  }
+  .size-title {
+    position: absolute;
+    clip-path: inset(100%);
+  }
+  #impactCSV span {
+    display: none;
+  }
+  #impactCSV {
+    min-width: 34px;
+    margin-right: -4px;
+  }
+}
+@container impact (max-height: 460px) {
+  .impact-sides > div {
+    padding-block: 9px;
+  }
+  .impact-average {
+    margin: 4px 0 6px;
+  }
+  .impact-sides dl {
+    gap: 3px;
+  }
+  .impact-caption {
+    padding-top: 0;
+  }
+  .impact-foot {
+    padding-block: 6px;
+  }
+}
+
+#sheet:has(#fillDetails) {
+  max-width: min(96vw, 612px);
+}
+#sheetBody:has(#fillDetails) {
+  padding: 0;
+}
+#fillDetails {
+  --side: var(--up);
+  --shade: #20bb8a1c;
+  --inset: 22px;
+}
+#fillDetails[data-side="buy"] {
+  --side: var(--down);
+  --shade: #f3546c1c;
+}
+.fill-market,
+.fill-controls {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-inline: var(--inset);
+}
+.fill-market {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  padding-top: 15px;
+  gap: 4px;
+}
+.fill-market strong {
+  font-weight: 550;
+}
+.fill-market time {
+  font: 11.5px var(--mono);
+  color: var(--soft);
+}
+.fill-controls {
+  margin-top: 7px;
+  border-bottom: 1px solid var(--border);
+}
+.fill-controls button {
+  position: relative;
+  height: 38px;
+  font-size: 13px;
+  color: var(--soft);
+}
+.fill-controls button[aria-pressed="true"] {
+  color: var(--ink);
+  box-shadow: inset 0 -2px var(--side);
+}
+#snapshotCSV {
+  margin-left: auto;
+}
+#snapshotCSV svg {
+  width: 16px;
+  height: 16px;
+}
+#fillSummary,
+#fillTotal {
+  padding: 12px var(--inset);
+  font-size: 13px;
+  color: var(--ink);
+}
+.fill-table {
+  max-height: min(36dvh, 330px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--chrome);
+  border-block: 1px solid var(--border);
+}
+.fill-table:focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: -2px;
+}
+#impactLevels th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--chrome);
+}
+#impactLevels tr > :first-child {
+  padding-left: var(--inset);
+}
+#impactLevels tr > :last-child {
+  padding-right: var(--inset);
+}
+#impactLevels td {
+  height: 28px;
+}
+#impactLevels [data-cell="price"] {
+  color: var(--side);
+}
+#impactLevels [data-cell="cumulative"] {
+  background: linear-gradient(to left, var(--shade) var(--progress), transparent var(--progress));
+}
+#fillTotal {
+  font: 13px/1.5 var(--mono);
+}
+#sheetBody #fillDetails p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0 var(--inset) 10px;
+}
+#sheetBody #fillDetails p:last-child {
+  color: var(--muted);
+  margin-bottom: 18px;
+}
+@media (max-width: 620px) {
+  #fillDetails {
+    --inset: 12px;
+  }
+  #sheet:has(#fillDetails) .sheet-head {
+    padding: 8px var(--pad);
+  }
+  #impactLevels td {
+    font-size: 11px;
+  }
+  #fillTotal {
+    font-size: 12px;
+  }
+}
+@media (max-width: 505px) {
+  .fill-controls button {
+    font-size: 12px;
+  }
+  #impactLevels tr > :nth-child(3) {
+    display: none;
+  }
+}
+@media (max-width: 375px) {
+  #impactLevels tr > :last-child {
+    display: none;
+  }
+  #impactLevels tr > :nth-child(2) {
+    padding-right: var(--inset);
+  }
+  .fill-controls {
+    gap: 10px;
+  }
+}

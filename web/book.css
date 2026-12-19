@@ -1,0 +1,298 @@
+.book {
+  display: grid;
+  /* Let controls wrap without changing the width of the price ladder. */
+  grid-template-rows: minmax(42px, auto) 30px minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
+  min-width: 0;
+  min-height: 0;
+  color: var(--ink);
+  background: var(--plane);
+  overflow: hidden;
+}
+
+.book .book-head {
+  padding-inline: 14px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.book .book-head h2 {
+  margin: 0 auto 0 0;
+  white-space: nowrap;
+  font-size: 14px;
+  line-height: 1;
+  font-weight: 560;
+}
+
+.book-sides {
+  display: flex;
+}
+.book-sides label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 25px;
+}
+.book-sides input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  border: 0;
+  border-radius: 0;
+  cursor: pointer;
+}
+.book-sides input:hover {
+  background: var(--hover);
+}
+.book-sides input:checked {
+  background: var(--selected);
+  border-bottom: 2px solid var(--line);
+}
+.book-sides svg {
+  position: relative;
+  pointer-events: none;
+}
+.book-sides input:not(:checked, :hover, :focus-visible) + svg {
+  opacity: 0.8;
+}
+
+.book .book-group {
+  position: relative;
+  display: flex;
+  align-items: center;
+  color: var(--muted);
+}
+
+.book .book-group svg {
+  position: absolute;
+  right: 7px;
+  pointer-events: none;
+}
+
+.book .book-group select {
+  appearance: none;
+  padding: 0 22px 0 8px;
+  height: 25px;
+  border: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 11px var(--mono);
+  cursor: pointer;
+}
+
+.book .book-group select:hover {
+  border-color: var(--muted);
+}
+.book .book-group select:focus-visible {
+  outline: 2px solid var(--line);
+}
+
+.book .book-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) 34px minmax(0, 1fr);
+  position: relative;
+  font: 450 clamp(11px, 4.25cqi, 12px)/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  min-height: 0;
+}
+
+.book-body:has(.book-asks[hidden]) {
+  grid-template-rows: 0 34px minmax(0, 1fr);
+}
+.book-body:has(.book-bids[hidden]) {
+  grid-template-rows: minmax(0, 1fr) 34px 0;
+}
+
+.book :is(.book-columns, .book-level, .book-spread) {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr 1fr;
+  align-items: center;
+  padding-inline: 14px;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.book :is(.book-columns, .book-level, .book-spread) > :first-child {
+  text-align: left;
+}
+
+.book .book-columns {
+  font-size: clamp(10px, 4cqi, 11px);
+  color: var(--muted);
+}
+
+.book :is(.book-asks, .book-bids) {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  min-height: 0;
+  --side: var(--up);
+}
+
+.book .book-asks {
+  flex-direction: column-reverse;
+  --side: var(--down);
+}
+
+.book .book-bids {
+  grid-row: 3;
+}
+
+.book .book-level {
+  color: var(--soft);
+  flex: 0 0 var(--book-height);
+  background: linear-gradient(color-mix(in srgb, var(--side) 15%, transparent) 0 0) right center /
+    var(--depth) calc(100% - 1px) no-repeat;
+}
+
+.book .book-level:hover {
+  background-color: color-mix(in srgb, var(--side) 8%, transparent);
+}
+.book .book-level > :first-child {
+  color: var(--side);
+}
+
+.book .book-spread {
+  grid-row: 2;
+  border-block: 1px solid var(--border);
+  color: var(--ink);
+  background: var(--bg);
+}
+
+.book .book-spread > :first-child {
+  font: 500 12px var(--sans);
+  color: var(--muted);
+}
+
+.book .book-spread > :last-child {
+  color: var(--muted);
+}
+
+.book .book-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font: 12px var(--sans);
+}
+
+.book .book-balance {
+  position: relative;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 14px 8px;
+  border-top: 1px solid var(--border);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.book .book-bid-share {
+  color: var(--up);
+}
+.book .book-ask-share {
+  color: var(--down);
+  text-align: right;
+}
+.book .book-balance span span {
+  font: 500 11px var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.book .book-balance button {
+  color: var(--soft);
+  gap: 4px;
+  height: 29px;
+}
+.book .book-ratio {
+  grid-column: 1 / -1;
+  height: 3px;
+  background: linear-gradient(to right, var(--up) var(--bid-share), var(--down) var(--bid-share));
+}
+.book .book-balance p {
+  position: absolute;
+  inset: auto 0 100%;
+  margin: 0;
+  padding: 10px 14px;
+  color: var(--ink);
+  background: var(--hover);
+  border-block: 1px solid var(--border);
+  white-space: normal;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+@container (max-width: 314px) {
+  .book :is(.book-columns, .book-level, .book-spread) {
+    padding-inline: 7px;
+    letter-spacing: -0.015em;
+  }
+}
+
+@container (max-width: 299px) {
+  .book .book-head {
+    gap: 4px;
+    padding-inline: 10px;
+  }
+  .book-sides label {
+    width: 24px;
+  }
+  .book .book-group select {
+    padding-inline: 4px 16px;
+  }
+  .book .book-group svg {
+    right: 3px;
+  }
+}
+
+@container (max-width: 267px) {
+  .book .book-head h2 {
+    font-size: 13px;
+  }
+  .book .book-group select {
+    font-size: 10px;
+  }
+  .book .book-balance {
+    padding-inline: 10px;
+  }
+}
+
+@container (max-width: 555px) {
+  .book .book-balance {
+    column-gap: 4px;
+  }
+  .book :is(.book-bid-share, .book-ask-share) {
+    white-space: normal;
+    line-height: 1.2;
+  }
+}
+
+@media (pointer: coarse) {
+  .book-sides label,
+  .book .book-group select {
+    height: 32px;
+  }
+  .book .book-balance button {
+    height: 34px;
+  }
+  @container (min-width: 320px) {
+    .book-sides label {
+      width: 32px;
+    }
+  }
+}
+
+.book [hidden] {
+  display: none;
+}

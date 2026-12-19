@@ -1,47 +1,33 @@
-import asyncio
-import sys
-from contextlib import suppress
-from pathlib import Path
+import argparse
+from functools import partial
 
-# Add project root for "services.*" imports, this dir for local imports, and services/ for utils
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
-
-from indicator_consumer import IndicatorEngineConsumer
-from indicators import RunningEMA, RunningRSI, RunningSMA
 from prometheus_client import start_http_server
-from raw_consumer import RawConsumer
-from ticker_consumer import TickerConsumer
+
+from services.consumer.indicator_consumer import IndicatorEngineConsumer
+from services.consumer.raw_consumer import RawConsumer
+from services.consumer.ticker_consumer import TickerConsumer
+from services.lifecycle import run_service, run_workers
 
 
-async def main():
-    engine = IndicatorEngineConsumer()
-    engine.add_indicator("sma_5", RunningSMA, window_size=5)
-    engine.add_indicator("rsi_14", RunningRSI, window_size=14)
-    engine.add_indicator("ema_12", RunningEMA, window_size=12)
-
-    ticker = TickerConsumer()
-    raw = RawConsumer()
-    start_http_server(8002)  # Start Prometheus metrics server for consumer
-    tasks = [
-        asyncio.create_task(engine.run(), name="indicator-engine"),
-        asyncio.create_task(ticker.run(), name="ticker-consumer"),
-        asyncio.create_task(raw.run(), name="raw-consumer"),
-    ]
+async def main(role: str = "all", metrics_host: str = "0.0.0.0", metrics_port: int = 8002) -> None:
+    factories = {
+        "candles": TickerConsumer,
+        "quotes": RawConsumer,
+        "indicators": partial(IndicatorEngineConsumer, use_catalog=True),
+    }
+    workers = {name: factories[name]() for name in (factories if role == "all" else [role])}
+    # The candles listener gates API startup after the writer initializes the schema.
+    server, _ = start_http_server(metrics_port, addr=metrics_host)
     try:
-        await asyncio.gather(*tasks)
-    except asyncio.CancelledError:
-        for task in tasks:
-            task.cancel()
-        for task in tasks:
-            with suppress(asyncio.CancelledError):
-                await task
-        raise
+        await run_workers({name: worker.run() for name, worker in workers.items()})
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 if __name__ == "__main__":
-    try:
-        asyncio.run(main())
-    except KeyboardInterrupt:
-        pass
+    parser = argparse.ArgumentParser(description="Run one Flux consumer role or the combined local worker.")
+    parser.add_argument("--role", choices=("candles", "quotes", "indicators", "all"), default="all")
+    parser.add_argument("--metrics-host", default="0.0.0.0")
+    parser.add_argument("--metrics-port", type=int, default=8002)
+    run_service(partial(main, **vars(parser.parse_args())))

@@ -1,0 +1,551 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-18T23:50:09.973402Z",
+  "title": "Design System: Flux",
+  "extensions": {
+    "colorMeta": {
+      "bg": {
+        "displayName": "Terminal black",
+        "canonical": "#0b0c0e",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0011 264.4)",
+          "oklch(26% 0.0022 264.4)",
+          "oklch(38% 0.0033 264.4)",
+          "oklch(50% 0.0040 264.4)",
+          "oklch(61% 0.0046 264.4)",
+          "oklch(73% 0.0043 264.4)",
+          "oklch(84% 0.0028 264.4)",
+          "oklch(95% 0.0010 264.4)"
+        ]
+      },
+      "border": {
+        "displayName": "Panel edge",
+        "canonical": "#26282d",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0023 268.3)",
+          "oklch(26% 0.0046 268.3)",
+          "oklch(38% 0.0069 268.3)",
+          "oklch(50% 0.0085 268.3)",
+          "oklch(61% 0.0096 268.3)",
+          "oklch(73% 0.0092 268.3)",
+          "oklch(84% 0.0060 268.3)",
+          "oklch(95% 0.0021 268.3)"
+        ]
+      },
+      "rule": {
+        "displayName": "Record rule",
+        "canonical": "#1d1f23",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0020 264.4)",
+          "oklch(26% 0.0039 264.4)",
+          "oklch(38% 0.0059 264.4)",
+          "oklch(50% 0.0072 264.4)",
+          "oklch(61% 0.0082 264.4)",
+          "oklch(73% 0.0078 264.4)",
+          "oklch(84% 0.0051 264.4)",
+          "oklch(95% 0.0018 264.4)"
+        ]
+      },
+      "hover": {
+        "displayName": "Market hover",
+        "canonical": "#17191d",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0020 264.4)",
+          "oklch(26% 0.0041 264.4)",
+          "oklch(38% 0.0061 264.4)",
+          "oklch(50% 0.0074 264.4)",
+          "oklch(61% 0.0085 264.4)",
+          "oklch(73% 0.0080 264.4)",
+          "oklch(84% 0.0052 264.4)",
+          "oklch(95% 0.0019 264.4)"
+        ]
+      },
+      "selected": {
+        "displayName": "Current route",
+        "canonical": "#101e3a",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15% 0.0137 262.8)",
+          "oklch(26% 0.0275 262.8)",
+          "oklch(38% 0.0412 262.8)",
+          "oklch(50% 0.0504 262.8)",
+          "oklch(61% 0.0573 262.8)",
+          "oklch(73% 0.0544 262.8)",
+          "oklch(84% 0.0355 262.8)",
+          "oklch(95% 0.0126 262.8)"
+        ]
+      },
+      "ink": {
+        "displayName": "Primary ink",
+        "canonical": "#f2f4f7",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0011 258.3)",
+          "oklch(26% 0.0022 258.3)",
+          "oklch(38% 0.0033 258.3)",
+          "oklch(50% 0.0040 258.3)",
+          "oklch(61% 0.0045 258.3)",
+          "oklch(73% 0.0043 258.3)",
+          "oklch(84% 0.0028 258.3)",
+          "oklch(95% 0.0010 258.3)"
+        ]
+      },
+      "soft": {
+        "displayName": "Soft text",
+        "canonical": "#bcc1cb",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0036 264.5)",
+          "oklch(26% 0.0072 264.5)",
+          "oklch(38% 0.0109 264.5)",
+          "oklch(50% 0.0133 264.5)",
+          "oklch(61% 0.0151 264.5)",
+          "oklch(73% 0.0143 264.5)",
+          "oklch(84% 0.0094 264.5)",
+          "oklch(95% 0.0033 264.5)"
+        ]
+      },
+      "muted": {
+        "displayName": "Axis gray",
+        "canonical": "#9299a6",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0050 263.0)",
+          "oklch(26% 0.0100 263.0)",
+          "oklch(38% 0.0149 263.0)",
+          "oklch(50% 0.0183 263.0)",
+          "oklch(61% 0.0207 263.0)",
+          "oklch(73% 0.0197 263.0)",
+          "oklch(84% 0.0129 263.0)",
+          "oklch(95% 0.0046 263.0)"
+        ]
+      },
+      "line": {
+        "displayName": "Market controls",
+        "canonical": "#6496ff",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15% 0.0394 263.5)",
+          "oklch(26% 0.0788 263.5)",
+          "oklch(38% 0.1182 263.5)",
+          "oklch(50% 0.1445 263.5)",
+          "oklch(61% 0.1641 263.5)",
+          "oklch(73% 0.1559 263.5)",
+          "oklch(84% 0.1018 263.5)",
+          "oklch(95% 0.0361 263.5)"
+        ]
+      },
+      "up": {
+        "displayName": "Bid green",
+        "canonical": "#20bb8a",
+        "role": "secondary",
+        "tonalRamp": [
+          "oklch(15% 0.0339 165.2)",
+          "oklch(26% 0.0679 165.2)",
+          "oklch(38% 0.1018 165.2)",
+          "oklch(50% 0.1244 165.2)",
+          "oklch(61% 0.1414 165.2)",
+          "oklch(73% 0.1343 165.2)",
+          "oklch(84% 0.0877 165.2)",
+          "oklch(95% 0.0311 165.2)"
+        ]
+      },
+      "down": {
+        "displayName": "Ask red",
+        "canonical": "#f3546c",
+        "role": "secondary",
+        "tonalRamp": [
+          "oklch(15% 0.0466 15.3)",
+          "oklch(26% 0.0931 15.3)",
+          "oklch(38% 0.1397 15.3)",
+          "oklch(50% 0.1707 15.3)",
+          "oklch(61% 0.1940 15.3)",
+          "oklch(73% 0.1843 15.3)",
+          "oklch(84% 0.1203 15.3)",
+          "oklch(95% 0.0427 15.3)"
+        ]
+      },
+      "pressed": {
+        "displayName": "Pressed tool",
+        "canonical": "#111d34",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15% 0.0115 262.4)",
+          "oklch(26% 0.0230 262.4)",
+          "oklch(38% 0.0344 262.4)",
+          "oklch(50% 0.0421 262.4)",
+          "oklch(61% 0.0478 262.4)",
+          "oklch(73% 0.0455 262.4)",
+          "oklch(84% 0.0297 262.4)",
+          "oklch(95% 0.0105 262.4)"
+        ]
+      },
+      "capture": {
+        "displayName": "Capture blue",
+        "canonical": "#215beb",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15% 0.0541 263.7)",
+          "oklch(26% 0.1081 263.7)",
+          "oklch(38% 0.1622 263.7)",
+          "oklch(50% 0.1982 263.7)",
+          "oklch(61% 0.2252 263.7)",
+          "oklch(73% 0.2140 263.7)",
+          "oklch(84% 0.1396 263.7)",
+          "oklch(95% 0.0495 263.7)"
+        ]
+      },
+      "capture-hover": {
+        "displayName": "Capture hover",
+        "canonical": "#3065ed",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15% 0.0511 264.3)",
+          "oklch(26% 0.1022 264.3)",
+          "oklch(38% 0.1534 264.3)",
+          "oklch(50% 0.1874 264.3)",
+          "oklch(61% 0.2130 264.3)",
+          "oklch(73% 0.2024 264.3)",
+          "oklch(84% 0.1321 264.3)",
+          "oklch(95% 0.0469 264.3)"
+        ]
+      },
+      "save": {
+        "displayName": "Save surface",
+        "canonical": "#1d2025",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0025 260.7)",
+          "oklch(26% 0.0051 260.7)",
+          "oklch(38% 0.0076 260.7)",
+          "oklch(50% 0.0093 260.7)",
+          "oklch(61% 0.0105 260.7)",
+          "oklch(73% 0.0100 260.7)",
+          "oklch(84% 0.0065 260.7)",
+          "oklch(95% 0.0023 260.7)"
+        ]
+      },
+      "lab-primary": {
+        "displayName": "Lab action",
+        "canonical": "#3370ff",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15% 0.0534 263.6)",
+          "oklch(26% 0.1067 263.6)",
+          "oklch(38% 0.1601 263.6)",
+          "oklch(50% 0.1956 263.6)",
+          "oklch(61% 0.2223 263.6)",
+          "oklch(73% 0.2112 263.6)",
+          "oklch(84% 0.1378 263.6)",
+          "oklch(95% 0.0489 263.6)"
+        ]
+      },
+      "lab-link": {
+        "displayName": "Lab link",
+        "canonical": "#7fa8ff",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15% 0.0323 264.2)",
+          "oklch(26% 0.0645 264.2)",
+          "oklch(38% 0.0968 264.2)",
+          "oklch(50% 0.1183 264.2)",
+          "oklch(61% 0.1344 264.2)",
+          "oklch(73% 0.1277 264.2)",
+          "oklch(84% 0.0833 264.2)",
+          "oklch(95% 0.0296 264.2)"
+        ]
+      },
+      "white": {
+        "displayName": "White",
+        "canonical": "#ffffff",
+        "role": "neutral",
+        "tonalRamp": [
+          "oklch(15% 0.0000 162.1)",
+          "oklch(26% 0.0000 162.1)",
+          "oklch(38% 0.0000 162.1)",
+          "oklch(50% 0.0000 162.1)",
+          "oklch(61% 0.0000 162.1)",
+          "oklch(73% 0.0000 162.1)",
+          "oklch(84% 0.0000 162.1)",
+          "oklch(95% 0.0000 162.1)"
+        ]
+      },
+      "trace": {
+        "displayName": "Chart blue",
+        "canonical": "#578bff",
+        "role": "primary",
+        "tonalRamp": [
+          "oklch(15% 0.0434 263.9)",
+          "oklch(26% 0.0869 263.9)",
+          "oklch(38% 0.1303 263.9)",
+          "oklch(50% 0.1593 263.9)",
+          "oklch(61% 0.1810 263.9)",
+          "oklch(73% 0.1720 263.9)",
+          "oklch(84% 0.1122 263.9)",
+          "oklch(95% 0.0398 263.9)"
+        ]
+      },
+      "rail-selected": {
+        "displayName": "Navigation blue",
+        "role": "primary",
+        "canonical": "#121b2c",
+        "tonalRamp": [
+          "oklch(15% 0.0160 262)",
+          "oklch(26% 0.0260 262)",
+          "oklch(38% 0.0340 262)",
+          "oklch(50% 0.0400 262)",
+          "oklch(61% 0.0400 262)",
+          "oklch(73% 0.0360 262)",
+          "oklch(84% 0.0220 262)",
+          "oklch(95% 0.0096 262)"
+        ]
+      },
+      "chrome": {
+        "displayName": "Control graphite",
+        "role": "neutral",
+        "canonical": "#101216",
+        "tonalRamp": [
+          "oklch(15% 0.0040 263)",
+          "oklch(26% 0.0065 263)",
+          "oklch(38% 0.0085 263)",
+          "oklch(50% 0.0100 263)",
+          "oklch(61% 0.0100 263)",
+          "oklch(73% 0.0090 263)",
+          "oklch(84% 0.0055 263)",
+          "oklch(95% 0.0024 263)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "symbol": {
+        "displayName": "Symbol",
+        "purpose": "Selected asset pair"
+      },
+      "quote": {
+        "displayName": "Quote",
+        "purpose": "Live price and daily statistics"
+      },
+      "section": {
+        "displayName": "Section",
+        "purpose": "Chart tabs and headings"
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Workspace text"
+      },
+      "rail": {
+        "displayName": "Rail",
+        "purpose": "Desktop navigation"
+      },
+      "book": {
+        "displayName": "Book",
+        "purpose": "Order book levels"
+      },
+      "print": {
+        "displayName": "Print",
+        "purpose": "Executed trades"
+      },
+      "lab-quote": {
+        "displayName": "Lab Quote",
+        "purpose": "Hosted replay price"
+      }
+    },
+    "shadows": [
+      {
+        "name": "chart-overlays",
+        "value": "0 12px 28px #0009",
+        "purpose": "Separate floating chart controls from prices."
+      },
+      {
+        "name": "selected-row",
+        "value": "inset 2px 0 var(--accent)",
+        "purpose": "Anchor the selected replay record."
+      },
+      {
+        "name": "stage",
+        "value": "inset 0 -2px var(--accent)",
+        "purpose": "Indicate the selected pipeline stage."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "wide-quote",
+        "value": "1360px"
+      },
+      {
+        "name": "rail",
+        "value": "1100px"
+      },
+      {
+        "name": "report-stack",
+        "value": "929px"
+      },
+      {
+        "name": "market-detail",
+        "value": "700px"
+      },
+      {
+        "name": "compact",
+        "value": "500px"
+      },
+      {
+        "name": "stack-fee-row",
+        "value": "610px"
+      }
+    ],
+    "focus": {
+      "outline": "2px solid var(--line)",
+      "outlineOffset": "-2px"
+    },
+    "motion": [
+      {
+        "name": "pipeline-flow",
+        "value": "flow 0.85s linear infinite",
+        "purpose": "Move dashes along active pipeline connections. Disable the animation when reduced motion is requested."
+      },
+      {
+        "name": "chart-tools",
+        "value": "opacity 140ms ease-out, transform 160ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Reveal the chart controls on hover and focus. Skip travel for reduced motion."
+      },
+      {
+        "name": "market-detail",
+        "value": "open-market 170ms cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Show the selected market on narrow screens when motion is enabled."
+      },
+      {
+        "name": "fee-tiers",
+        "value": "open-tiers 140ms cubic-bezier(0.2, 0.7, 0.25, 1)",
+        "purpose": "Reveal the menu above the rate sheet. Disable for reduced motion."
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Desktop rail",
+      "kind": "nav",
+      "refersTo": "rail-item",
+      "description": "Stack the route icon above its label.",
+      "html": "<nav class=\"ds-nav\"><a aria-current=\"page\" href=\"#markets\"><svg aria-hidden=\"true\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M7 3v4m0 9v5M4 7h6v9H4zM17 2v8m0 8v4m-3-12h6v8h-6z\"/></svg>Markets</a><a href=\"#replay\"><svg aria-hidden=\"true\" width=\"20\" height=\"20\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M3 5v5h5M3 10a9 9 0 1 1 .6 6M10 8l6 4-6 4z\"/></svg>Replay</a></nav>",
+      "css": ".ds-nav{display:grid;justify-content:center;gap:4px;width:82px;background:var(--bg,#0b0c0e);border-right:1px solid var(--border,#26282d)}.ds-nav a{display:flex;flex-direction:column;align-items:center;justify-content:center;width:81px;height:62px;gap:7px;text-decoration:none;font:460 11.5px Geist,system-ui,sans-serif;color:var(--soft,#bcc1cb)}.ds-nav a:hover{background:var(--hover,#17191d);color:white}.ds-nav a[aria-current]{color:var(--line,#6496ff);background:var(--rail-selected,#121b2c)}.ds-nav a:focus-visible{outline:2px solid var(--line,#6496ff);outline-offset:-2px}.ds-nav a:active{cursor:pointer}"
+    },
+    {
+      "name": "Chart tabs",
+      "kind": "nav",
+      "refersTo": "chart-tabs",
+      "description": "Switch between price, visible depth, market impact and the four-venue router.",
+      "html": "<div class=\"ds-tabs\"><button aria-pressed=\"true\">Price</button><button aria-pressed=\"false\">Depth</button><button aria-pressed=\"false\">Impact</button><button aria-pressed=\"false\">Router</button></div>",
+      "css": ".ds-tabs{display:flex;height:42px;padding:0 16px;gap:20px;background:var(--bg,#0b0c0e);border-bottom:1px solid var(--border,#26282d)}.ds-tabs button{padding:0;border:0;background:none;font:545 14px Geist,system-ui,sans-serif;color:var(--muted,#9299a6)}.ds-tabs button:hover{color:white}.ds-tabs button[aria-pressed=true]{color:var(--ink,#f2f4f7);border-bottom:2px solid var(--line,#6496ff)}.ds-tabs button:focus-visible{outline:2px solid var(--line,#6496ff);outline-offset:-2px}.ds-tabs button:active{cursor:pointer}"
+    },
+    {
+      "name": "Candle interval",
+      "kind": "button",
+      "refersTo": "interval",
+      "description": "Set the candle duration.",
+      "html": "<button class=\"ds-interval\" aria-pressed=\"false\">15m</button>",
+      "css": ".ds-interval{min-width:30px;height:29px;border:0;background:var(--bg,#0b0c0e);color:var(--soft,#bcc1cb);padding:0 7px;font:500 12px Geist,system-ui,sans-serif;cursor:pointer}.ds-interval[aria-pressed=true]{background:#111d34;color:var(--line,#6496ff)}.ds-interval:hover{background:var(--hover,#17191d);color:var(--ink,#f2f4f7)}.ds-interval:focus-visible{outline:2px solid var(--line,#6496ff);outline-offset:-2px}.ds-interval:active{cursor:pointer}"
+    },
+    {
+      "name": "Range stats",
+      "kind": "button",
+      "refersTo": "range-stats",
+      "description": "Show visible raw candle statistics, the largest decline in closing price and its replay entry.",
+      "html": "<button class=\"ds-range\" aria-label=\"Range stats\" aria-haspopup=\"dialog\"><svg width=\"15\" height=\"17\" aria-hidden=\"true\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\"><path d=\"M3 20h18M5 16v-5M10 16V5M15 16V8M20 16V3\"/></svg>Range stats</button>",
+      "css": ".ds-range{background:var(--bg,#0b0c0e);color:var(--soft,#bcc1cb);border:0;padding:0 6px;min-height:32px;display:inline-flex;align-items:center;gap:5px;font:500 11.5px Geist,system-ui,sans-serif;cursor:pointer}.ds-range:hover{color:var(--ink,#f2f4f7);background:#17191d}.ds-range:focus-visible{outline:2px solid var(--line,#6496ff);outline-offset:-2px}"
+    },
+    {
+      "name": "Book grouping",
+      "kind": "input",
+      "refersTo": "book-group",
+      "description": "Set the USD increment for grouping prices.",
+      "html": "<label class=\"ds-group\"><select aria-label=\"Price grouping in USD\"><option>0.01</option><option>0.10</option></select><svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" aria-hidden=\"true\"><path d=\"M2 4l4 4 4-4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\"/></svg></label>",
+      "css": ".ds-group{display:inline-flex;position:relative;align-items:center;color:var(--muted,#9299a6)}.ds-group select{appearance:none;height:25px;padding:0 22px 0 8px;border:1px solid var(--border,#26282d);border-radius:0;background:var(--bg,#0b0c0e);color:var(--ink,#f2f4f7);font:11px var(--mono,Desk,monospace);cursor:pointer}.ds-group svg{position:absolute;right:7px;pointer-events:none}.ds-group select:hover{border-color:var(--muted,#9299a6)}.ds-group select:focus-visible{outline:1px solid var(--line,#6496ff)}.ds-group select:active{cursor:pointer}"
+    },
+    {
+      "name": "Order book levels",
+      "kind": "custom",
+      "refersTo": "book-level",
+      "description": "Show cumulative totals on one scale around the raw spread.",
+      "html": "<div class=\"ds-book\"><div class=\"ds-ask\"><span>100.01</span><span>0.50</span><span>0.50</span></div><div class=\"ds-spread\"><span>Spread</span><span>$0.01</span><span>0.010%</span></div><div class=\"ds-bid\"><span>100.00</span><span>1.00</span><span>1.00</span></div></div>",
+      "css": ".ds-book{container-type:inline-size;background:var(--bg,#0b0c0e);color:var(--ink,#f2f4f7)}.ds-book div{display:grid;grid-template-columns:1.05fr 1fr 1fr;align-items:center;height:22px;padding:0 14px;text-align:right;font:450 clamp(11px,4.25cqi,12px)/1 var(--mono,Desk,monospace)}.ds-book span:first-child{text-align:left;color:var(--side,#9299a6)}.ds-ask{--side:var(--down,#f3546c);--depth:50%}.ds-bid{--side:var(--up,#20bb8a);--depth:100%}.ds-ask,.ds-bid{background:linear-gradient(color-mix(in srgb,var(--side) 15%,transparent) 0 0) right center/var(--depth) calc(100% - 1px) no-repeat}.ds-ask:hover,.ds-bid:hover{background-color:color-mix(in srgb,var(--side) 8%,transparent)}.ds-book .ds-spread{height:34px;border-block:1px solid var(--border,#26282d)}.ds-spread span:first-child{font:500 12px Geist,sans-serif}"
+    },
+    {
+      "name": "Visible depth",
+      "kind": "custom",
+      "refersTo": "depth-chart",
+      "description": "Illustrative cumulative size steps for visible bids and asks.",
+      "html": "<svg class=\"ds-depth\" role=\"img\" aria-label=\"Example visible depth\" viewBox=\"0 0 300 106\"><text x=\"10\" y=\"16\">Visible depth only</text><path class=\"ds-bids\" d=\"M145 96V80H108V63H70V40H12V96\"/><path class=\"ds-asks\" d=\"M155 96V87H184V69H227V56H288V96\"/></svg>",
+      "css": ".ds-depth{width:100%;background:var(--bg,#0b0c0e);font:11px Desk,monospace;fill:var(--muted,#9299a6)}.ds-depth path{fill-opacity:.15;stroke-width:1.6;stroke:currentColor;fill:currentColor}.ds-bids{color:var(--up,#20bb8a)}.ds-asks{color:var(--down,#f3546c)}"
+    },
+    {
+      "name": "Route policy",
+      "kind": "custom",
+      "refersTo": "policy-select",
+      "description": "Switch the decision rule on the same quote.",
+      "html": "<div class=\"ds-policies\" role=\"group\" aria-label=\"Routing policy\"><button aria-pressed=\"false\">Quote only</button><button aria-pressed=\"true\">Latency aware</button></div>",
+      "css": ".ds-policies{display:inline-flex;background:var(--chrome,#101216)}.ds-policies button{font:500 13px Geist,system-ui,sans-serif;padding:0 9px;min-height:34px;border:0;cursor:pointer;background:transparent;color:var(--soft,#bcc1cb)}.ds-policies button[aria-pressed=true]{background:var(--selected,#101e3a);color:var(--line,#6496ff)}.ds-policies button:hover{color:var(--ink,#f2f4f7);background:var(--hover,#17191d)}.ds-policies button:focus-visible{outline:2px solid var(--line,#6496ff);outline-offset:-2px}.ds-policies button:active{background:var(--pressed,#111d34)}"
+    },
+    {
+      "name": "Taker fee tier",
+      "kind": "custom",
+      "refersTo": "fee-tier",
+      "description": "A square volume selector beside an editable basis point rate. The current tier is also marked by a check.",
+      "html": "<div class=\"ds-fees\"><button type=\"button\" aria-haspopup=\"dialog\" aria-label=\"Kraken Pro 30-day volume, $100K+\">$100K+<i></i></button><label><input aria-label=\"Kraken Pro rate\" inputmode=\"decimal\" value=\"25\"> bps</label></div>",
+      "css": ".ds-fees{display:grid;grid-template-columns:minmax(128px,164px) minmax(110px,120px);gap:12px;font:13px Geist,sans-serif}.ds-fees button,.ds-fees label{display:flex;align-items:center;justify-content:space-between;gap:6px;height:38px;box-sizing:border-box;padding:0 10px;border-radius:0;border:1px solid #343840;background:#171a20;color:var(--ink,#f2f4f7);font:inherit}.ds-fees label{font-size:12px;color:var(--muted,#9299a6)}.ds-fees input{font:14px Desk,monospace;color:var(--ink,#f2f4f7);background:transparent;text-align:right;min-width:0;width:100%;border:0;outline:0}.ds-fees i{width:6px;height:6px;border:solid #bcc1cb;border-width:0 1px 1px 0;transform:rotate(45deg)}.ds-fees button:hover,.ds-fees label:hover{border-color:#656c77}.ds-fees button:focus-visible,.ds-fees label:focus-within{border-color:var(--line,#6496ff)}"
+    },
+    {
+      "name": "Market comparison",
+      "kind": "custom",
+      "refersTo": "market-row",
+      "description": "A signed shift in mean savings, with zero at the center of a shared scale.",
+      "html": "<button class=\"ds-market\"><span>DOGE</span><i aria-hidden=\"true\"></i><span>+$0.0026</span></button>",
+      "css": ".ds-market{background:var(--bg,#0b0c0e);color:var(--ink,#f2f4f7);font:500 13px Geist,system-ui,sans-serif;font-variant-numeric:tabular-nums;display:grid;grid-template-columns:52px minmax(64px,1fr) 82px;width:100%;padding:10px 12px;border:0;border-bottom:1px solid var(--rule,#1d1f23);text-align:left;cursor:pointer}.ds-market i{display:flex;align-items:center;justify-content:start;margin-left:50%;border-left:1px solid var(--muted,#9299a6)}.ds-market i:after{content:'';width:32%;height:6px;background:var(--up,#20bb8a)}.ds-market span:last-child{text-align:right;color:var(--up,#20bb8a)}.ds-market:hover{background:var(--hover,#17191d)}.ds-market:focus-visible{outline:2px solid var(--line,#6496ff);outline-offset:-2px}.ds-market:active{background:var(--selected,#101e3a)}"
+    },
+    {
+      "name": "Replay trades",
+      "kind": "button",
+      "refersTo": "capture-button",
+      "description": "Open captured trades in replay.",
+      "html": "<button class=\"ds-capture\"><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M3 5v5h5M3 10a9 9 0 1 1 .6 6M10 8l6 4-6 4z\"/></svg>Replay trades</button>",
+      "css": ".ds-capture{border:0;display:flex;align-items:center;justify-content:center;gap:6px;height:35px;cursor:pointer;width:100%;background:#215beb;color:white;font:590 13px Geist,system-ui,sans-serif}.ds-capture:enabled:hover{background:#3065ed}.ds-capture:disabled{opacity:.38;cursor:default}.ds-capture:enabled:focus-visible{outline:2px solid var(--line,#6496ff);outline-offset:-2px}.ds-capture:enabled:active{cursor:pointer}"
+    },
+    {
+      "name": "Save CSV",
+      "kind": "button",
+      "refersTo": "save-button",
+      "description": "Export the current trade tape.",
+      "html": "<button class=\"ds-save\" aria-label=\"Download trades CSV\"><svg aria-hidden=\"true\" width=\"17\" height=\"17\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-linecap=\"round\" stroke-linejoin=\"round\" stroke-width=\"1.7\"><path d=\"M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4\"/></svg></button>",
+      "css": ".ds-save{border:0;display:flex;align-items:center;justify-content:center;gap:6px;height:35px;cursor:pointer;width:38px;background:#1d2025;color:var(--ink,#f2f4f7)}.ds-save:enabled:hover{background:#31353b}.ds-save:disabled{opacity:.38;cursor:default}.ds-save:enabled:focus-visible{outline:2px solid var(--line,#6496ff);outline-offset:-2px}.ds-save:enabled:active{cursor:pointer}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The exchange terminal",
+    "overview": "One near-black surface connects the selected market, its order book and the trade tape. Read the quote, scan the spread, then follow an order through the router without losing the pair.\n\nKeep the distinction between a live book, a frozen quote and a recording visible beside the numbers. A visitor can follow a comparison to one decision, inspect the prices and take the evidence away.",
+    "keyCharacteristics": [
+      "Square panels meet at single-pixel rules.",
+      "Prices share a baseline. Columns hold still as digits change.",
+      "Selection, direction and freshness each have a text or shape cue."
+    ],
+    "rules": [
+      {
+        "name": "The Shared Scale Rule",
+        "body": "Scale both sides of the book to the larger cumulative total. Give bars in the same comparison a common zero and scale.",
+        "section": "colors"
+      }
+    ],
+    "dos": [
+      "Do label measured, recorded and simulated data where they appear.",
+      "Do provide a keyboard path for chart and table inspection.",
+      "Do separate a change in outcome from the quoted advantage."
+    ],
+    "donts": [
+      "Don't add rounded cards, orange accents or decorative gradients.",
+      "Don't flash whole panels on every incoming quote.",
+      "Don't imply that a simulation placed an order."
+    ]
+  }
+}

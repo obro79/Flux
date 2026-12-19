@@ -8,16 +8,25 @@ groups:
           severity: critical
         annotations:
           summary: API scrape target is down
-          description: Prometheus can no longer scrape the API service on host.docker.internal:8000.
+          description: Prometheus can no longer scrape the API service on {{ $labels.instance }}.
 
       - alert: DlqNonZero
-        expr: sum by (exchange, consumer_group) (dlq_messages_total) > 0
+        expr: sum by (exchange, consumer_group) (increase(dlq_messages_total[5m])) > 0
         for: 30s
         labels:
           severity: warning
         annotations:
-          summary: Dead letter queue is non-zero
+          summary: New dead letter messages in the last five minutes
           description: Messages are landing in the DLQ for exchange={{ $labels.exchange }} and consumer_group={{ $labels.consumer_group }}.
+
+      - alert: ConsumerWorkerDown
+        expr: up{job="consumer"} == 0
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: Consumer metrics are unreachable
+          description: "Check the worker logs and its dependencies for {{ $labels.instance }}."
 
       - alert: ConsumerLagHigh
         expr: sum by (consumer_group) (consumer_lag) > 100
@@ -27,3 +36,70 @@ groups:
         annotations:
           summary: Consumer lag is high
           description: Consumer lag is above threshold for consumer_group={{ $labels.consumer_group }}.
+
+      - alert: FeedReconnectLoop
+        expr: sum by (exchange) (increase(ingestion_reconnects_total[5m])) >= 5
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Exchange feed repeatedly reconnecting
+          description: Check connectivity and subscription errors for {{ $labels.exchange }}.
+
+      - alert: CandleWritesStalled
+        expr: |
+          sum(increase(candle_trades_total{result="accepted"}[2m])) > 0
+          and sum(increase(candle_flushes_total[5m])) == 0
+        for: 3m
+        labels:
+          severity: warning
+        annotations:
+          summary: Candle builder accepting trades without acknowledged writes
+          description: Check the candle consumer logs and PostgreSQL availability.
+
+      - alert: WebSocketPollFailures
+        expr: increase(flux_ws_poll_errors_total[5m]) >= 3
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Repeated WebSocket snapshot failures
+          description: Check Redis connectivity and snapshot parsing errors on {{ $labels.instance }}.
+
+      - alert: IngestionDown
+        expr: up{job="ingestion"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: Ingestion scrape target is down
+          description: Check the ingestion process and metrics endpoint on {{ $labels.instance }}.
+
+      - alert: FeedDisconnected
+        expr: ingestion_ws_connected{job="ingestion"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Exchange feed has no open WebSocket
+          description: Check {{ $labels.exchange }} subscription errors and Kafka startup logs on {{ $labels.instance }}.
+
+      - alert: KafkaPublishStalled
+        expr: time() - (ingestion_publish_started_timestamp_seconds{job="ingestion"} > 0) > 60
+        for: 30s
+        labels:
+          severity: critical
+        annotations:
+          summary: Kafka send is still waiting for acknowledgment
+          description: Check broker health and connectivity from {{ $labels.instance }}. The {{ $labels.exchange }} adapter cannot read more trades until its send returns.
+
+      - alert: SnapshotTradeConflict
+        expr: |
+          sum by (consumer_group, exchange) (
+            increase(snapshot_trades_total{job="consumer",result="conflict"}[5m])
+          ) > 0
+        labels:
+          severity: warning
+        annotations:
+          summary: A repeated trade ID had a different payload
+          description: The {{ $labels.consumer_group }} snapshot consumer retained the first {{ $labels.exchange }} trade. Compare records for the same market, UTC minute and trade ID before replaying.

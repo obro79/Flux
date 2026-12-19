@@ -1,0 +1,66 @@
+{
+  "ok": true,
+  "topic_group_schema": "flux_smoke_f42c1f69e00a45e0a50dbf6e0832361a",
+  "before_sigkill": {
+    "position": 2,
+    "committed": 0,
+    "open_ids": [
+      "a",
+      "b"
+    ]
+  },
+  "replay": {
+    "position": 2,
+    "committed": 0,
+    "open_ids": [
+      "a",
+      "b"
+    ]
+  },
+  "final": {
+    "position": 6,
+    "committed": 5,
+    "open_ids": [
+      "next"
+    ]
+  },
+  "candle": {
+    "exchange": "demo",
+    "product_id": "BTC-USD",
+    "timestamp": "2026-12-17 19:16:00-08:00",
+    "open": 100.0,
+    "high": 120.0,
+    "low": 90.0,
+    "close": 110.0,
+    "volume": 8.0,
+    "trades": 4,
+    "vwap": 101.25
+  },
+  "before_second_sigkill": {
+    "position": 6,
+    "committed": 0,
+    "open_ids": [
+      "next"
+    ]
+  },
+  "candle_before_replay": {
+    "exchange": "demo",
+    "product_id": "BTC-USD",
+    "timestamp": "2026-12-17 19:16:00-08:00",
+    "open": 100.0,
+    "high": 120.0,
+    "low": 90.0,
+    "close": 110.0,
+    "volume": 8.0,
+    "trades": 4,
+    "vwap": 101.25
+  },
+  "replayed_offsets": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5
+  ]
+}

@@ -1,0 +1,303 @@
+#sheet[open]:has(.market-picker) {
+  --inset: clamp(12px, 3.5vw, 20px);
+  max-width: min(96vw, 544px);
+  background: var(--chrome);
+  display: flex;
+  flex-direction: column;
+}
+
+#sheet:has(.market-picker) .sheet-head {
+  padding: 6px calc(var(--inset) - 10px) 6px var(--inset);
+  border: 0;
+}
+#sheet:has(.market-picker) #close {
+  width: 44px;
+  height: 44px;
+}
+#sheetBody:has(.market-picker) {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+.market-picker {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.market-picker > :not(#market-results) {
+  flex-shrink: 0;
+}
+
+.market-picker .market-venues {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0 var(--inset) 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.market-picker .market-venues button {
+  min-height: 44px;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  color: var(--soft);
+  font-size: 13px;
+}
+
+.market-picker .market-venues svg {
+  width: 17px;
+  height: 17px;
+}
+
+.market-picker .market-venues button[aria-pressed="true"] {
+  border-bottom-color: var(--line);
+  color: var(--ink);
+}
+
+.market-picker .market-search {
+  display: flex;
+  align-items: center;
+  height: 44px;
+  margin: 0 var(--inset) 14px;
+  padding-left: 12px;
+  gap: 9px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+
+.market-picker .market-search:focus-within {
+  border-color: var(--line);
+  color: var(--line);
+}
+
+.market-picker .market-search svg {
+  flex-shrink: 0;
+  width: 18px;
+  height: 18px;
+}
+
+.market-picker .market-search input {
+  min-width: 0;
+  flex: 1;
+  height: 100%;
+  padding: 0;
+  background: none;
+  border: 0;
+  outline: none;
+  color: var(--ink);
+  caret-color: var(--line);
+}
+
+.market-picker .market-search input::placeholder {
+  color: var(--muted);
+}
+
+.market-picker .market-search input::-webkit-search-cancel-button {
+  display: none;
+}
+
+.market-picker .market-search button {
+  width: 44px;
+  height: 100%;
+  color: var(--soft);
+}
+
+.market-picker #market-results {
+  position: relative;
+  height: calc(12 * 44px);
+  min-height: 88px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.market-picker .market-empty {
+  padding: 28px 0;
+  text-align: center;
+  color: var(--soft);
+}
+
+.market-picker .market-columns,
+.market-picker .choice {
+  display: grid;
+  padding-inline: var(--inset);
+  grid-template-columns: 24px minmax(0, 1fr) auto 96px;
+  column-gap: 10px;
+  align-items: center;
+}
+
+.market-picker .market-columns {
+  color: var(--muted);
+  font-size: 12px;
+  text-align: right;
+  padding-bottom: 9px;
+  border-bottom: 1px solid var(--border);
+}
+
+.market-picker .market-columns > span:first-child {
+  grid-column: span 2;
+  text-align: left;
+}
+
+.market-picker .choice .coin svg {
+  height: 23px;
+  width: 23px;
+}
+.market-picker .choice small {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.market-picker .choice b {
+  font-weight: 550;
+}
+.market-picker .choice strong {
+  font: 500 13px var(--mono);
+  text-align: right;
+}
+.market-picker .choice {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--rule);
+  min-height: 44px;
+  color: var(--ink);
+  background: var(--bg);
+  font-variant-numeric: tabular-nums;
+}
+
+.market-picker .choice:last-of-type {
+  border-bottom: 0;
+}
+
+.market-picker .choice[aria-pressed="true"] b {
+  color: var(--line);
+}
+
+.market-picker .choice[aria-pressed="true"] small::after {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 4px;
+  margin: 0 0 3px 7px;
+  border: solid var(--line);
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+}
+
+.market-picker .market-change {
+  font: 12px var(--mono);
+  text-align: right;
+}
+
+.market-picker button:hover {
+  background: var(--hover);
+}
+.market-picker .choice[aria-pressed="true"],
+.market-picker button:focus-visible,
+.market-picker button:active {
+  background: var(--selected);
+}
+.market-picker .choice[aria-pressed="true"]:hover {
+  background: color-mix(in srgb, var(--selected) 85%, var(--line));
+}
+.market-picker .market-count {
+  font-variant-numeric: tabular-nums;
+}
+.market-picker .market-keys {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 10px var(--inset);
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 1px solid var(--border);
+}
+.market-keys kbd {
+  display: inline-block;
+  padding: 1px 5px;
+  font: inherit;
+  color: var(--soft);
+  border: 1px solid var(--border);
+}
+.market-keys kbd + kbd {
+  margin-left: 2px;
+}
+
+.market-keys kbd + kbd svg {
+  transform: rotate(180deg);
+}
+
+#sheet[data-short] .market-picker .market-columns,
+#sheet[data-short] .market-picker .market-venues,
+#sheet[data-keyboard] .market-picker .market-keys {
+  display: none;
+}
+#sheet[data-short] .market-picker #market-results {
+  min-height: 0;
+}
+@media (pointer: coarse), (max-height: 460px) {
+  .market-picker .market-keys {
+    display: none;
+  }
+  .market-picker .market-search input {
+    font-size: 16px;
+  }
+}
+
+@container (max-width: 480px) {
+  .market-picker .market-keys {
+    display: none;
+  }
+  .market-picker .choice {
+    min-height: 54px;
+  }
+  .market-picker .choice small {
+    display: block;
+    margin-left: 0;
+  }
+  .market-picker #market-results {
+    height: calc(12 * 54px);
+  }
+}
+
+@container (max-width: 430px) {
+  .market-picker .market-search input {
+    font-size: 16px;
+  }
+  .market-picker .market-venues button {
+    min-height: 58px;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .market-picker .choice,
+  .market-picker .market-columns {
+    grid-template-columns: 25px minmax(0, 1fr) auto 75px;
+    column-gap: 8px;
+  }
+}
+
+@container (max-width: 374px) {
+  .market-picker .choice,
+  .market-picker .market-columns {
+    grid-template-columns: 25px minmax(0, 1fr) auto;
+    row-gap: 0;
+  }
+  .market-picker .market-columns > span:nth-child(2)::after {
+    content: " · 24h";
+  }
+  .market-picker .market-columns > span:last-child {
+    display: none;
+  }
+  .market-picker .choice > :nth-child(-n + 2) {
+    grid-row: span 2;
+  }
+  .market-picker .choice strong {
+    align-self: end;
+  }
+  .market-picker .market-change {
+    align-self: start;
+  }
+}

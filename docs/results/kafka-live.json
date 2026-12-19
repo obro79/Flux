@@ -1,0 +1,230 @@
+{
+  "source": "https://flux-markets.vercel.app/api/pipeline",
+  "observedUtc": "2026-12-18T04:26:54.855000+00:00",
+  "scope": "Last sampled frame before a shared three-minute demo ended. Each group reads the same trades. Counts describe this run only.",
+  "sessionTimeoutSeconds": 180,
+  "providerActiveCpuMs": 44166,
+  "streamEndReceived": true,
+  "providerStatus": "stopped",
+  "sample": {
+    "sampledAt": 1797568014855,
+    "ingestionUp": true,
+    "feeds": [
+      {
+        "venue": "coinbase",
+        "connected": true,
+        "published": 1479,
+        "ackAt": 1797568014684,
+        "reconnects": 0,
+        "rejected": 0
+      },
+      {
+        "venue": "kraken",
+        "connected": true,
+        "published": 155,
+        "ackAt": 1797568014349,
+        "reconnects": 0,
+        "rejected": 0
+      },
+      {
+        "venue": "bitstamp",
+        "connected": true,
+        "published": 77,
+        "ackAt": 1797568014669,
+        "reconnects": 0,
+        "rejected": 0
+      },
+      {
+        "venue": "bitfinex",
+        "connected": true,
+        "published": 70,
+        "ackAt": 1797568012898,
+        "reconnects": 0,
+        "rejected": 0
+      }
+    ],
+    "workers": [
+      {
+        "role": "candles",
+        "up": true,
+        "consumed": 1781,
+        "lag": 0,
+        "pinned": 556,
+        "trades": 3642,
+        "duplicates": 0,
+        "conflicts": 0,
+        "late": 0,
+        "dlq": 0,
+        "writes": 23,
+        "p95Ms": 0.49
+      },
+      {
+        "role": "quotes",
+        "up": true,
+        "consumed": 1781,
+        "lag": 0,
+        "pinned": 0,
+        "trades": 3642,
+        "duplicates": 0,
+        "conflicts": 0,
+        "late": 0,
+        "dlq": 0,
+        "writes": 3552,
+        "p95Ms": 4.917
+      },
+      {
+        "role": "indicators",
+        "up": true,
+        "consumed": 1781,
+        "lag": 0,
+        "pinned": 0,
+        "trades": 3642,
+        "duplicates": 0,
+        "conflicts": 0,
+        "late": 0,
+        "dlq": 0,
+        "writes": 16531,
+        "p95Ms": 4.963
+      }
+    ],
+    "api": {
+      "up": true,
+      "redis": true,
+      "postgres": true
+    },
+    "markets": [
+      {
+        "venue": "coinbase",
+        "asset": "BTC-USD",
+        "price": 44671.63,
+        "size": 8e-08,
+        "sma5": 44671.636,
+        "rsi14": 73.20352757828343,
+        "ema12": 44671.14787712652,
+        "time": null
+      },
+      {
+        "venue": "coinbase",
+        "asset": "ETH-USD",
+        "price": 1426.4,
+        "size": 0.01143142,
+        "sma5": 1426.3700000000001,
+        "rsi14": 56.87559088408763,
+        "ema12": 1426.313149632524,
+        "time": null
+      },
+      {
+        "venue": "coinbase",
+        "asset": "SOL-USD",
+        "price": 55.59,
+        "size": 0.03561079,
+        "sma5": 55.59000000000001,
+        "rsi14": 53.84068993184278,
+        "ema12": 55.58703171515156,
+        "time": null
+      },
+      {
+        "venue": "kraken",
+        "asset": "BTC-USD",
+        "price": 44666.5,
+        "size": 0.0002,
+        "sma5": 44664.3,
+        "rsi14": 37.91751651335323,
+        "ema12": 44665.822651074224,
+        "time": null
+      },
+      {
+        "venue": "kraken",
+        "asset": "ETH-USD",
+        "price": 1426.11,
+        "size": 0.008248,
+        "sma5": 1426.428,
+        "rsi14": 24.04441067318902,
+        "ema12": 1426.9176419919545,
+        "time": null
+      },
+      {
+        "venue": "kraken",
+        "asset": "SOL-USD",
+        "price": 55.6,
+        "size": 0.03526618,
+        "sma5": 55.6,
+        "rsi14": 44.874480643280165,
+        "ema12": 55.60620409448477,
+        "time": null
+      },
+      {
+        "venue": "bitstamp",
+        "asset": "BTC-USD",
+        "price": 44670.33,
+        "size": 0.00221755,
+        "sma5": 44669.806,
+        "rsi14": 26.81765905828297,
+        "ema12": 44678.63000201493,
+        "time": null
+      },
+      {
+        "venue": "bitstamp",
+        "asset": "ETH-USD",
+        "price": 1427.44,
+        "size": 0.147475,
+        "sma5": 1427.7040000000002,
+        "rsi14": null,
+        "ema12": 1427.44,
+        "time": null
+      },
+      {
+        "venue": "bitstamp",
+        "asset": "SOL-USD",
+        "price": 55.596,
+        "size": 0.09191,
+        "sma5": 55.5948,
+        "rsi14": null,
+        "ema12": 55.596,
+        "time": null
+      },
+      {
+        "venue": "bitfinex",
+        "asset": "BTC-USD",
+        "price": 44741,
+        "size": 0.01923451,
+        "sma5": 44741,
+        "rsi14": 18.829780291751234,
+        "ema12": 44744.641930567945,
+        "time": null
+      },
+      {
+        "venue": "bitfinex",
+        "asset": "ETH-USD",
+        "price": 1428.9,
+        "size": 0.12,
+        "sma5": 1429.3600000000001,
+        "rsi14": null,
+        "ema12": 1428.9,
+        "time": null
+      },
+      {
+        "venue": "bitfinex",
+        "asset": "SOL-USD",
+        "price": 55.714,
+        "size": 0.2,
+        "sma5": 55.71575,
+        "rsi14": null,
+        "ema12": 55.714,
+        "time": null
+      }
+    ],
+    "candle": {
+      "venue": "bitfinex",
+      "asset": "BTC-USD",
+      "time": 1797567900000,
+      "open": 44784,
+      "high": 44812,
+      "low": 44784,
+      "close": 44786,
+      "volume": 0.17561359999999998,
+      "vwap": 44803.339775734916,
+      "trades": 24
+    }
+  }
+}

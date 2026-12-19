@@ -1,0 +1,7 @@
+# The repeat plan pins source hashes. Preserve those bytes on Windows too.
+*.mjs text eol=lf
+*.cjs text eol=lf
+*.csv -text whitespace=cr-at-eol
+*.gz binary
+*.png binary
+*.woff2 binary

@@ -1,0 +1,892 @@
+.desk:has(#router:not([hidden])) {
+  --chart-min: 608px;
+}
+#router {
+  container: route / size;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: auto;
+  font-size: 12px;
+  color: var(--muted);
+}
+/* One order strip on wide charts. The policy controls wrap together. */
+.route-toolbar,
+.policy-line,
+.route-direction,
+.policy-line [role="group"],
+.route-meta,
+.route-caption,
+.route-foot {
+  display: flex;
+  align-items: center;
+}
+.route-toolbar {
+  flex: none;
+  padding: 9px var(--pad);
+  gap: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.route-controls {
+  padding: 0;
+  border: 0;
+  flex: 1;
+  min-width: 0;
+  gap: 7px;
+}
+.route-controls .impact-size {
+  width: 150px;
+  flex: 1 1 150px;
+  max-width: 202px;
+}
+.route-controls .impact-size:focus-within {
+  outline: 1px solid var(--line);
+}
+.route-direction,
+.policy-line [role="group"] {
+  background: var(--chrome);
+  flex-shrink: 0;
+}
+.route-direction button {
+  min-width: 48px;
+}
+.policy-line {
+  flex-shrink: 0;
+  gap: 12px;
+}
+.policy-line button,
+#routeBenchmark {
+  min-height: 34px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+.policy-line [data-policy] {
+  padding-inline: 9px;
+}
+.route-direction button[aria-pressed="true"],
+.policy-line [aria-pressed="true"],
+#routeFreeze[aria-pressed="true"] {
+  color: var(--line);
+  background: var(--selected);
+}
+#routeFreeze {
+  margin-left: auto;
+}
+#routeFreeze,
+#routeCSV,
+#routeFees {
+  padding-inline: 5px;
+}
+#routeFees svg,
+#routeBenchmark svg {
+  width: 14px;
+  height: 14px;
+}
+#routeBenchmark {
+  gap: 4px;
+}
+#routeBenchmark span:last-of-type {
+  display: none;
+}
+#policyDelay,
+#routeBenchmark,
+#routeStudy,
+#routeLimit {
+  color: var(--soft);
+}
+#policyDelay {
+  font-variant-numeric: tabular-nums;
+}
+.policy-line button:not(:disabled):hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+#routeBenchmark:hover,
+#routeStudy:hover,
+#routeLimit:enabled:hover,
+#routeInspect:enabled:hover,
+#policyDelay:enabled:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+
+/* The plan and its comparison should stay in view as liquidity changes. */
+.route-summary {
+  display: grid;
+  flex: none;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  padding: 12px var(--pad) 14px;
+  font-variant-numeric: tabular-nums;
+}
+.route-plan,
+.route-edge {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  min-width: 0;
+}
+.route-edge {
+  justify-items: end;
+  text-align: right;
+  max-width: 42cqw;
+}
+.route-edge h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: end;
+  gap: 10px;
+  font: inherit;
+}
+#routeBps {
+  color: var(--soft);
+}
+#routeBps:empty {
+  display: none;
+}
+#routeSavings {
+  font-size: clamp(22px, 3.9cqw, 30px);
+  font-weight: 585;
+  line-height: 1.1;
+  letter-spacing: -0.035em;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+#routeSavings.up {
+  color: var(--up);
+}
+.route-vs,
+.route-fill,
+#routeMarks,
+#routePrice {
+  display: inline-flex;
+  align-items: baseline;
+}
+.route-fill,
+.route-vs {
+  gap: 4px 7px;
+  flex-wrap: wrap;
+  color: var(--soft);
+}
+.route-vs {
+  justify-content: end;
+}
+.route-fill {
+  font-size: 13px;
+}
+#routePrice {
+  gap: 4px;
+  color: var(--muted);
+}
+#routePrice::before {
+  content: "·";
+  margin-right: 2px;
+}
+#routeAverage {
+  color: var(--ink);
+  font-weight: 550;
+}
+#routeSingle:empty,
+#routeMarks:empty {
+  display: none;
+}
+#routeReason {
+  line-height: 1.35;
+  color: var(--muted);
+  text-wrap: pretty;
+}
+#policyState {
+  justify-self: start;
+  min-height: 29px;
+  max-width: 100%;
+  min-width: 0;
+  text-align: left;
+  color: var(--ink);
+  font-size: clamp(16px, 2.42cqw, 20px);
+  font-weight: 590;
+  letter-spacing: -0.025em;
+  line-height: 1.22;
+  white-space: normal;
+  gap: 7px;
+}
+#policyState:disabled {
+  opacity: 1;
+}
+#policyState > i {
+  color: var(--muted);
+}
+#policyState:disabled > i {
+  display: none;
+}
+#policyState:hover:enabled > i {
+  color: var(--line);
+}
+#routeMarks {
+  align-items: center;
+  flex-shrink: 0;
+  padding-right: 1px;
+}
+#routeMarks svg {
+  width: 20px;
+  height: 20px;
+}
+#routeMarks i + i {
+  margin-left: -4px;
+  outline: 2px solid var(--bg);
+  background: var(--bg);
+  border-radius: 50%;
+}
+/* Right-aligned bars keep the allocation scale separate from book depth. */
+#routeTable {
+  border-block: 1px solid var(--border);
+  color: var(--soft);
+}
+#routeTable thead th {
+  height: 29px;
+  color: var(--muted);
+  font-weight: 480;
+}
+#routeTable tbody th {
+  font-size: 12.5px;
+  font-weight: 520;
+  color: var(--ink);
+}
+#routeTable tbody :is(th, td) {
+  height: 37px;
+}
+#routeTable tbody th > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  vertical-align: middle;
+}
+#routeTable .venue svg,
+#feeEditor .venue svg {
+  width: 16px;
+  height: 16px;
+}
+#routeRows tr {
+  border-top: 1px solid var(--rule);
+}
+#routeRows tr:hover {
+  background: var(--hover);
+}
+#routeTable small {
+  margin-left: 6px;
+  font: 11px var(--sans);
+  color: var(--muted);
+}
+#routeTable small:empty {
+  display: none;
+}
+#routeRows td[data-field="allocation"] {
+  width: 22%;
+  color: var(--muted);
+}
+#routeRows td.routed[data-field="allocation"] {
+  color: var(--ink);
+  font-weight: 580;
+  background: linear-gradient(
+      to left,
+      var(--line) var(--share),
+      var(--border) var(--share)
+    )
+    right var(--pad) bottom 3px / calc(100% - var(--pad) - 6px) 2px no-repeat;
+}
+#routeRows [data-field="vwap"] {
+  color: var(--ink);
+}
+
+.route-caption,
+.route-foot {
+  flex: none;
+  gap: 14px;
+  padding: 0 var(--pad);
+}
+.route-caption {
+  min-height: 42px;
+}
+.route-caption h2 {
+  font-size: 13px;
+  font-weight: 560;
+  color: var(--ink);
+}
+.route-caption button,
+#routeStudy {
+  min-height: 32px;
+}
+#routeLimit {
+  margin-right: auto;
+}
+#routeLimit small {
+  color: var(--muted);
+  font: 11.5px var(--mono);
+}
+#routeLimit.beyond small {
+  color: var(--line);
+}
+#routeLimit:disabled {
+  visibility: hidden;
+}
+#routeInspect {
+  color: var(--soft);
+  gap: 0;
+}
+#routeInspect span {
+  margin-left: 0.28em;
+}
+#routeInspect svg {
+  transform: rotate(-90deg);
+  width: 14px;
+  height: 14px;
+}
+.route-plot {
+  flex: 1;
+  position: relative;
+  min-height: 91px;
+}
+#routePlot,
+#routeMessage:not(:empty) {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+#routePlot {
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom;
+}
+#routePlot[aria-disabled="true"] {
+  cursor: default;
+}
+#curveProbe {
+  position: absolute;
+  pointer-events: none;
+  white-space: nowrap;
+  border-left: 1px dashed #a9b1c1;
+  padding-left: 9px;
+  font: 11.5px/16px Desk, monospace;
+  color: var(--soft);
+}
+#curveProbe::before {
+  content: "";
+  position: absolute;
+  top: var(--height);
+  left: -1px;
+  width: 6px;
+  height: 6px;
+  background: #fff;
+  border: 1px solid #215beb;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+}
+#curveProbe.before {
+  padding: 0 9px 0 0;
+  border: 0;
+  border-right: 1px dashed #a9b1c1;
+  transform: translateX(-100%);
+}
+#curveProbe.before::before {
+  left: 100%;
+}
+#curveProbe :is(strong, span) {
+  display: block;
+  padding: 0 7px;
+  background: #171b22;
+  border-inline: 1px solid #39414e;
+}
+#curveProbe strong {
+  color: #f2f4f7;
+  font-weight: 500;
+  border-top: 1px solid #39414e;
+  padding-top: 4px;
+}
+#curveProbe span {
+  border-bottom: 1px solid #39414e;
+  padding-bottom: 4px;
+}
+@container route (max-width: 460px) {
+  #curveProbe {
+    font-size: 10.5px;
+    line-height: 14px;
+  }
+}
+#routeMessage:not(:empty) {
+  display: grid;
+  place-items: center;
+  padding-inline: var(--pad);
+  text-align: center;
+  color: var(--soft);
+  background: var(--plane);
+}
+.route-foot {
+  border-top: 1px solid var(--border);
+  font-size: 11.5px;
+  min-height: 46px;
+}
+.route-meta {
+  gap: 14px;
+}
+#routeTime {
+  order: -1;
+  font: 11.5px var(--mono);
+  white-space: nowrap;
+}
+#feeNote {
+  color: var(--soft);
+}
+#routeGross {
+  font-variant-numeric: tabular-nums;
+}
+#routeGross:empty {
+  display: none;
+}
+#routeStudy {
+  margin-left: auto;
+}
+#routeLatency {
+  min-height: 32px;
+  padding-inline: 12px;
+  color: white;
+  background: var(--action);
+  font-size: 12px;
+  font-weight: 550;
+}
+#routeLatency:hover:not(:disabled) {
+  background: var(--action-hover);
+}
+#routeLatency:focus-visible {
+  outline-color: white;
+}
+
+@container route (720px < width <= 825px) {
+  #routeFreeze span,
+  #routeCSV span {
+    display: none;
+  }
+  .route-controls .impact-size {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+  #routeFreeze,
+  #routeCSV {
+    min-width: 32px;
+  }
+  .route-toolbar {
+    gap: 10px;
+  }
+  .route-controls {
+    gap: 5px;
+  }
+  .policy-line {
+    gap: 11px;
+  }
+}
+@container route (720px < width <= 760px) {
+  .route-controls .size-title {
+    position: absolute;
+    clip-path: inset(100%);
+  }
+}
+@container route (max-width: 720px) {
+  .route-toolbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 5px;
+    padding-block: 7px;
+  }
+  .policy-line {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
+  .route-controls .impact-size {
+    max-width: none;
+  }
+  .policy-line button,
+  #routeBenchmark {
+    min-height: 30px;
+  }
+  #routeBenchmark {
+    margin-left: auto;
+  }
+  .route-summary {
+    column-gap: 12px;
+    padding-block: 7px 10px;
+  }
+  #routeSavings {
+    font-size: 25px;
+  }
+  .route-fill {
+    font-size: 12px;
+  }
+  .route-caption h2 span {
+    display: none;
+  }
+  #routeTable tbody th {
+    font-size: 12px;
+  }
+  #routeTable tbody td {
+    font-size: 11.5px;
+  }
+  #routeTable small {
+    display: block;
+    margin: 0;
+  }
+  .route-meta {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
+  }
+  #routeTime {
+    order: 0;
+    font-size: 10.5px;
+  }
+}
+@container route (max-width: 545px) {
+  .route-controls {
+    gap: 4px;
+  }
+  .route-controls :is(button, .impact-size) {
+    height: 42px;
+  }
+  .route-controls .route-direction button,
+  #routeFees {
+    min-width: 40px;
+  }
+  .policy-line button,
+  #routeBenchmark,
+  #routeLatency {
+    min-height: 38px;
+  }
+  #routeFreeze span,
+  #routeCSV span,
+  #routeTable .route-quantity,
+  #routeGross {
+    display: none;
+  }
+  #routeFreeze,
+  #routeCSV {
+    min-width: 36px;
+    padding-inline: 3px;
+  }
+  #routeFees {
+    padding-inline: 3px;
+  }
+  #routeSize {
+    font-size: 16px;
+  }
+  .route-summary {
+    padding-block: 8px 11px;
+    font-size: 11.5px;
+    column-gap: 7px;
+  }
+  .route-plan,
+  .route-edge {
+    gap: 3px;
+  }
+  #policyState {
+    gap: 4px;
+    font-size: 15px;
+  }
+  #policyState > i svg {
+    width: 14px;
+    height: 14px;
+  }
+  #routeMarks svg {
+    width: 16px;
+    height: 16px;
+  }
+  .route-fill,
+  .route-vs {
+    gap: 2px 5px;
+  }
+  .route-fill {
+    font-size: 11.5px;
+  }
+  .route-edge h2 {
+    gap: 5px;
+  }
+  #routeSingle,
+  #routeBps,
+  #routeInspect span {
+    display: none;
+  }
+  #routeLimit {
+    gap: 4px;
+  }
+  #routeLimit small {
+    font-size: 11px;
+  }
+  #routeTable th,
+  #routeTable tbody td {
+    font-size: 11px;
+    padding-inline: 4px;
+  }
+  #routeTable tr > :first-child {
+    padding-left: var(--pad);
+  }
+  #routeTable tr > :last-child {
+    padding-right: var(--pad);
+  }
+  #routeTable tbody th > span {
+    gap: 5px;
+  }
+  #routeTable small {
+    font-size: 10px;
+  }
+  .route-caption {
+    gap: 8px;
+    font-size: 11px;
+  }
+  .route-caption h2 {
+    font-size: 12px;
+  }
+  .route-foot {
+    gap: 10px;
+  }
+}
+@container route (max-width: 450px) {
+  #routeTable td[data-field="allocation"] {
+    width: auto;
+  }
+  #routeFees i,
+  #routeBenchmark i {
+    display: none;
+  }
+  #routeTable .venue svg {
+    width: 13px;
+    height: 13px;
+  }
+  #routeTable tbody th > span {
+    gap: 4px;
+  }
+  #routeSavings {
+    font-size: 22px;
+  }
+  .route-edge {
+    max-width: 31cqw;
+  }
+  #routeMarks:has(i:nth-child(3)) {
+    display: none;
+  }
+  .route-vs {
+    font-size: 11px;
+  }
+  #routePrice::before {
+    display: none;
+  }
+  .route-fill {
+    display: grid;
+    gap: 1px;
+  }
+  #routeLimit small {
+    font-family: var(--sans);
+  }
+  #routeLimit {
+    overflow: hidden;
+    min-width: 0;
+  }
+  .route-caption button {
+    flex-shrink: 0;
+  }
+  #routeLimit {
+    flex-shrink: 1;
+  }
+  .route-controls .impact-size {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  .policy-line {
+    gap: 8px;
+  }
+  .policy-line button,
+  #routeBenchmark {
+    font-size: 11.5px;
+  }
+  .policy-line [data-policy] {
+    padding-inline: 7px;
+  }
+}
+@container route (max-width: 404px) {
+  .route-controls .size-title {
+    position: absolute;
+    clip-path: inset(100%);
+  }
+}
+@container route (max-width: 365px) {
+  #routeBenchmark span:first-of-type {
+    display: none;
+  }
+  #routeBenchmark span:last-of-type {
+    display: inline;
+  }
+  #routeTable tbody td {
+    font-size: 10.5px;
+  }
+  #routeTable tbody th > span i,
+  #routeTable thead th:nth-child(4) span {
+    display: none;
+  }
+  #routeTable th,
+  #routeTable tbody td {
+    padding-inline: 3px;
+  }
+  #routeTable tr > :first-child,
+  .route-caption,
+  .route-foot {
+    padding-left: 6px;
+  }
+  #routeTable tr > :last-child,
+  .route-caption,
+  .route-foot {
+    padding-right: 6px;
+  }
+  #routeTable tbody th {
+    font-size: 11px;
+  }
+  .route-caption {
+    gap: 8px;
+  }
+  .route-foot,
+  .policy-line {
+    gap: 6px;
+    font-size: 11px;
+  }
+  .policy-line button,
+  #routeBenchmark {
+    font-size: 11px;
+  }
+  .policy-line [data-policy] {
+    padding-inline: 5px;
+  }
+  #routeLatency {
+    padding-inline: 7px;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+  #routeSavings {
+    font-size: 19px;
+  }
+  #routeMarks:has(i:nth-child(2)) {
+    display: none;
+  }
+  #policyState {
+    font-size: 14px;
+  }
+  .route-summary {
+    font-size: 11px;
+  }
+}
+@container route (max-height: 595px) {
+  .route-caption {
+    min-height: 35px;
+  }
+  #routeTable thead th {
+    height: 25px;
+  }
+  #routeTable tbody :is(th, td) {
+    height: 34px;
+  }
+  .route-plot {
+    min-height: 78px;
+  }
+}
+@container chartnav (max-width: 390px) {
+  #routeState {
+    font-size: 11px;
+    gap: 4px;
+  }
+}
+@media (max-width: 460px) {
+  .desk:has(#router:not([hidden])) {
+    --chart-min: 634px;
+  }
+  .chart-tabs {
+    gap: 10px;
+  }
+  .chart-tabs .end {
+    gap: 4px;
+  }
+}
+@media (max-width: 365px) {
+  .chart-tabs {
+    gap: 7px;
+  }
+  .chart-tabs button[data-view] {
+    font-size: 12px;
+  }
+  .chart-tabs .dot,
+  .chart-tabs #routeState::before {
+    display: none;
+  }
+}
+
+#policyDetails > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#policyDetails time {
+  font: 12px var(--mono);
+  color: var(--muted);
+}
+#policyDetails dl {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 9px;
+  border-block: 1px solid var(--border);
+  padding: 14px 0;
+}
+#policyDetails dd {
+  text-align: right;
+  font: 13px var(--mono);
+}
+#policyDetails dt {
+  color: var(--soft);
+}
+#policyDetails table {
+  table-layout: auto;
+}
+#policyDetails th:first-child {
+  text-align: left;
+  padding-left: 0;
+}
+#policyDetails :is(th, td) {
+  padding: 6px 3px;
+  font-size: 12px;
+}
+#policyDetails nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+}
+#policyDetails a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  color: var(--line);
+}
+#policyDetails h3 {
+  font-size: 14px;
+  margin-top: 18px;
+}
+
+@media (forced-colors: active) {
+  #routePlot {
+    color: CanvasText;
+    background: Canvas;
+  }
+  #curveProbe::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+    border-color: Canvas;
+  }
+  #routeRows td.routed[data-field="allocation"] {
+    forced-color-adjust: none;
+    color: CanvasText;
+    background-color: Canvas;
+    background-image: linear-gradient(to left, CanvasText var(--share), Canvas var(--share));
+  }
+}

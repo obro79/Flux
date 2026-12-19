@@ -1,0 +1,231 @@
+/* The hosted lab also embeds this switcher. Its standalone version is offline. */
+.report-bar {
+  display: flex;
+  align-items: center;
+  min-height: 64px;
+  padding-inline: var(--gutter);
+  gap: clamp(18px, 2vw, 32px);
+  border-bottom: 1px solid var(--border);
+  background: #0e1014;
+}
+main .report-bar h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  padding-right: clamp(18px, 2vw, 32px);
+  border-right: 1px solid var(--border);
+}
+.report-links,
+.report-tools {
+  display: flex;
+  align-items: center;
+  color: var(--soft, #bcc1cb);
+  gap: clamp(14px, 1.8vw, 28px);
+}
+.report-links {
+  align-self: stretch;
+}
+.report-links a {
+  display: inline-flex;
+  position: relative;
+  align-items: center;
+  height: 100%;
+  min-height: 42px;
+  font-size: 14px;
+  font-weight: 520;
+  text-decoration: none;
+  white-space: nowrap;
+  color: var(--muted, #9299a6);
+}
+.report-links a:hover,
+.report-links a[aria-current="page"],
+.report-tools > :is(a, button):hover {
+  color: var(--ink, #f2f4f7);
+}
+.report-links [aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 -1px;
+  height: 2px;
+  background: var(--line, #6496ff);
+}
+.report-links a:focus-visible {
+  outline: 2px solid #6496ff;
+  outline-offset: -2px;
+}
+.report-tools {
+  margin-left: auto;
+  font-size: 13px;
+  gap: clamp(12px, 1.5vw, 24px);
+}
+.report-tools > :is(a, button) {
+  height: 36px;
+}
+.report-tools .report-live {
+  padding-inline: 14px;
+  gap: 8px;
+  background: var(--action);
+  color: white;
+}
+.report-tools .report-live:hover {
+  background: var(--action-hover);
+  color: white;
+}
+.report-tools svg {
+  width: 16px;
+  height: 16px;
+}
+#results .report-links {
+  min-height: 48px;
+  padding-inline: var(--pad);
+  border-bottom: 1px solid var(--border);
+}
+@media (max-width: 980px) {
+  .report-bar h1 {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .report-bar {
+    min-height: 56px;
+  }
+}
+@media (max-width: 760px) {
+  .report-links a,
+  .report-tools {
+    font-size: 13px;
+  }
+  .report-tools a[download] span {
+    display: none;
+  }
+  .report-tools a[download] {
+    width: 32px;
+  }
+  .report-tools .report-live {
+    padding-inline: 10px;
+    gap: 4px;
+  }
+}
+@media (max-width: 655px) {
+  .report-bar {
+    min-height: 44px;
+    gap: 0;
+    display: block;
+  }
+  .report-links {
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .report-links a {
+    min-height: 44px;
+    height: auto;
+  }
+  .report-tools {
+    gap: 6px;
+    position: absolute;
+    top: 5px;
+    right: var(--gutter);
+    font-size: 12px;
+  }
+  .report-tools .report-live {
+    height: 32px;
+  }
+  .report-bar:has(.report-picker) {
+    min-height: 0;
+    border: 0;
+  }
+  .report-picker {
+    position: absolute;
+    top: 2px;
+    left: calc(85px + var(--pad));
+    min-height: 40px;
+    padding-inline: 7px;
+    font-size: 13px;
+    color: var(--soft);
+    gap: 3px;
+  }
+  .report-picker::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: rotate(45deg);
+    margin: 0 4px 4px 4px;
+  }
+  .report-picker[aria-expanded="true"] {
+    color: var(--ink);
+    background: var(--hover);
+  }
+  .report-picker[aria-expanded="true"]::after {
+    transform: rotate(225deg);
+    margin-block: 4px 0;
+  }
+  .report-picker[aria-expanded="false"] + .report-links {
+    display: none;
+  }
+  .report-picker + .report-links {
+    position: absolute;
+    z-index: 4;
+    top: 42px;
+    left: calc(85px + var(--pad));
+    width: min(212px, calc(100% - 112px));
+    display: grid;
+    justify-content: stretch;
+    gap: 0;
+    padding-block: 4px;
+    border: 1px solid var(--border);
+    box-shadow: 0 12px 28px #0009;
+    background: var(--chrome);
+  }
+  .report-picker + .report-links a {
+    justify-content: space-between;
+    padding: 0 14px;
+    color: var(--soft);
+    font-size: 14px;
+  }
+  .report-picker + .report-links a:hover {
+    background: var(--hover);
+  }
+  .report-picker + .report-links [aria-current] {
+    color: var(--line);
+  }
+  .report-picker + .report-links [aria-current]::after {
+    position: static;
+    width: 5px;
+    height: 10px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+    background: none;
+  }
+  .report-tools .report-live svg {
+    width: 14px;
+  }
+}
+@media (max-width: 420px) {
+  header:has(+ main .report-picker) .brand span {
+    display: none;
+  }
+  .report-picker {
+    left: calc(31px + var(--pad));
+  }
+}
+@media (max-width: 365px) {
+  .report-links a {
+    font-size: 12px;
+  }
+  .report-tools {
+    gap: 2px;
+  }
+  .report-tools .report-live {
+    padding-inline: 6px;
+  }
+  .report-tools .report-live i {
+    display: none;
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "duration_seconds": 135,
+  "scope": "Public WebSockets to CSV, then local file replay. Includes partial minutes. No Kafka.",
+  "utc_start_trade": "2026-12-18T02:48:11.320387Z",
+  "venues": {
+    "coinbase": {"BTC-USD": 2799, "ETH-USD": 322, "SOL-USD": 230, "clock_adjustments": 1311},
+    "kraken": {"BTC-USD": 175, "ETH-USD": 139, "SOL-USD": 54, "clock_adjustments": 239},
+    "bitstamp": {"BTC-USD": 43, "ETH-USD": 21, "SOL-USD": 8, "clock_adjustments": 44},
+    "bitfinex": {"BTC-USD": 36, "ETH-USD": 35, "SOL-USD": 3, "clock_adjustments": 57}
+  },
+  "connection_errors": 0,
+  "counts": {"rows": 3865, "accepted": 3865, "duplicate": 0, "late": 0, "invalid": 0, "candles": 33},
+  "clock_policy": "Receipt times earlier than exchange times were raised to the event time. Do not infer transport latency."
+}

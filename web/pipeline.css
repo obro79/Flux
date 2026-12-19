@@ -1,0 +1,899 @@
+/* market.css supplies the shared rail, type and colors. */
+:root {
+  --inset: clamp(18px, 2vw, 36px);
+}
+header {
+  z-index: 3;
+}
+nav svg,
+[data-node] > svg:not(.venue-mark) {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+main {
+  color: var(--ink);
+}
+main > section,
+.outputs {
+  border-bottom: 1px solid var(--border);
+}
+.run,
+.heading,
+.bottom,
+.run-controls,
+.candle-context {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+}
+.run {
+  padding: 16px var(--inset);
+  flex-wrap: wrap;
+}
+.run h1 {
+  font-size: clamp(22px, 1.8vw, 26px);
+  font-weight: 610;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+#runNote {
+  font-size: 13px;
+  color: var(--soft);
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+.run-controls {
+  gap: 15px;
+  margin-left: auto;
+}
+#state,
+#timer {
+  color: var(--muted);
+  font-size: 13px;
+}
+#timer {
+  font: 14px var(--mono);
+  color: var(--ink);
+}
+#state::before,
+[data-node]::after {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  background: #555c66;
+  border-radius: 50%;
+  flex: none;
+}
+#state::before {
+  margin: 0 8px 2px 0;
+}
+body[data-state="running"] #state::before,
+[data-node][data-active="true"]::after {
+  background: var(--up);
+}
+body[data-state="starting"] #state::before {
+  background: var(--line);
+}
+body[data-state="error"] #state::before {
+  background: var(--down);
+}
+#start {
+  height: 38px;
+  min-width: 138px;
+  padding: 0 18px;
+  background: var(--action);
+  color: white;
+  font-weight: 580;
+  font-size: 14px;
+  margin-left: 6px;
+}
+#start:not(:disabled):hover {
+  background: var(--action-hover);
+}
+#start::before {
+  content: "";
+  border: 5px solid transparent;
+  border-right: 0;
+  border-left: 8px solid currentColor;
+  margin-right: 3px;
+}
+#start:disabled::before,
+#runNote:empty {
+  display: none;
+}
+body[data-state="error"] #runNote {
+  color: var(--down);
+}
+
+/* Each wire endpoint aligns with the center of its node in the 192px grid. */
+.stages {
+  margin: 14px var(--inset);
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(5, 15%);
+  justify-content: space-between;
+}
+.stage h2 {
+  font-size: 13px;
+  font-weight: 520;
+  color: var(--muted);
+  height: 24px;
+}
+.nodes {
+  display: grid;
+  grid-auto-rows: 1fr;
+  align-items: center;
+  height: 192px;
+}
+[data-node] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid #33363e;
+  background: var(--chrome);
+  font-size: 13px;
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+}
+[data-node]:hover {
+  background: var(--hover);
+  border-color: var(--muted);
+}
+.node-copy {
+  min-width: 0;
+}
+[data-node] svg {
+  color: var(--soft);
+  width: 21px;
+  height: 21px;
+  flex: none;
+}
+[data-node] b {
+  display: block;
+  font-weight: 550;
+  line-height: 1.3;
+}
+[data-value] {
+  display: block;
+  color: var(--muted);
+  font: 11px/1.35 var(--mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 3px;
+}
+[data-node]::after {
+  margin-left: auto;
+}
+[data-node][data-active="true"] [data-value] {
+  color: var(--soft);
+}
+.stage:first-child [data-node] {
+  padding-block: 4px;
+}
+.stage:first-child [data-value] {
+  margin-top: 0;
+}
+.stage:first-child svg {
+  width: 17px;
+  height: 17px;
+}
+[data-node][aria-pressed="true"] {
+  background: var(--selected);
+  border-color: var(--line);
+}
+[data-node][aria-pressed="true"] svg {
+  color: var(--line);
+}
+.stage:nth-child(4) .nodes {
+  grid-template-rows: 64px 128px;
+}
+.wires {
+  position: absolute;
+  inset: auto 0 0;
+  width: 100%;
+  height: 192px;
+  pointer-events: none;
+}
+.wires > path {
+  fill: none;
+  stroke: #505762;
+  stroke-width: 1.25;
+  vector-effect: non-scaling-stroke;
+  marker-end: url(#arrow);
+}
+.stages:has([data-node="coinbase"][data-active="true"]) .coinbase,
+.stages:has([data-node="kraken"][data-active="true"]) .kraken,
+.stages:has([data-node="bitstamp"][data-active="true"]) .bitstamp,
+.stages:has([data-node="bitfinex"][data-active="true"]) .bitfinex,
+.stages:has([data-node="candles"][data-active="true"]) .candles,
+.stages:has([data-node="quotes"][data-active="true"]) .quotes,
+.stages:has([data-node="indicators"][data-active="true"]) .indicators,
+.stages:has([data-node="postgres"][data-active="true"]) .postgres,
+.stages:has([data-node="redis"][data-active="true"]) .redis,
+.stages:has([data-node="api"][data-active="true"]) .api {
+  stroke: var(--up);
+  stroke-dasharray: 7 4;
+  animation: var(--wire-motion, none);
+}
+@media (prefers-reduced-motion: no-preference) {
+  body[data-state="running"] .wires {
+    --wire-motion: flow 0.85s linear infinite;
+  }
+}
+@keyframes flow {
+  to {
+    stroke-dashoffset: -22;
+  }
+}
+
+.graphs,
+.outputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.graph + .graph,
+.candle {
+  border-left: 1px solid var(--border);
+}
+.heading {
+  min-height: 44px;
+  padding: 8px var(--inset);
+  color: var(--muted);
+  font-size: 12px;
+}
+.heading h2 {
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 560;
+  letter-spacing: -0.015em;
+}
+.heading span {
+  text-align: right;
+}
+.heading strong {
+  font: 500 17px var(--mono);
+  color: var(--ink);
+  margin-right: 4px;
+}
+.plot {
+  position: relative;
+  margin: 0 var(--inset) 15px;
+}
+.plot svg {
+  width: 100%;
+  height: clamp(112px, 15vh, 160px);
+  cursor: crosshair;
+  touch-action: pan-y pinch-zoom;
+  display: block;
+  color: var(--line);
+}
+.plot:has(svg:empty)::after {
+  content: "Waiting for samples";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 12px;
+}
+.scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+  scrollbar-color: #363940 var(--bg);
+}
+.scroll:focus-visible {
+  outline: 1px solid var(--line);
+  outline-offset: -1px;
+}
+main table tr > :first-child {
+  padding-left: var(--inset);
+}
+main table tr > :last-child {
+  padding-right: var(--inset);
+}
+main table tr > :nth-child(2) {
+  text-align: left;
+}
+main tr {
+  border-top: 1px solid var(--rule);
+}
+main thead th {
+  background: var(--chrome);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 460;
+  height: 30px;
+}
+main tbody th {
+  color: var(--ink);
+}
+main tbody th,
+#prices td:nth-child(-n + 2),
+td[data-field="state"] {
+  font: 490 13px var(--sans);
+}
+main tbody td {
+  height: 36px;
+  font-size: 12.5px;
+}
+main tbody tr:hover {
+  background: var(--hover);
+}
+main td.blank {
+  color: var(--muted);
+  height: 68px;
+  text-align: left;
+}
+.note,
+.bottom {
+  padding: 10px var(--inset);
+  color: var(--muted);
+  font-size: 12px;
+  border-top: 1px solid var(--rule);
+}
+.outputs {
+  grid-template-columns: minmax(0, 2fr) minmax(315px, 1fr);
+}
+.outputs section {
+  min-width: 0;
+}
+.candle-context {
+  padding: 13px var(--inset);
+  flex-wrap: wrap;
+  border-top: 1px solid var(--rule);
+}
+.candle-context b {
+  font-weight: 550;
+}
+.candle-context span {
+  color: var(--muted);
+  font-size: 12px;
+}
+.candle dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding-inline: var(--inset);
+  gap: 0 12px;
+}
+.candle dl > div {
+  border-top: 1px solid var(--rule);
+  padding: 11px 0;
+}
+.candle dd {
+  font: 14px var(--mono);
+  overflow-wrap: anywhere;
+}
+.bottom {
+  border-top: 0;
+  flex-wrap: wrap;
+}
+.bottom a {
+  min-height: 36px;
+  color: var(--line);
+}
+.run-heading,
+.crash-link,
+.inspected {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.run-heading {
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.run-copy {
+  min-width: 0;
+}
+#state {
+  white-space: nowrap;
+}
+body[data-state="recorded"] #state::before {
+  background: #799fff;
+}
+.crash-link {
+  font-size: 13px;
+  color: var(--soft);
+  min-height: 36px;
+}
+#nodeDetail {
+  font-size: 13px;
+  color: var(--soft);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  line-height: 1.45;
+  background: var(--chrome);
+  border-top: 1px solid var(--rule);
+  padding: 12px var(--inset);
+}
+.inspected {
+  white-space: nowrap;
+  color: var(--ink);
+}
+.inspected strong {
+  font-weight: 540;
+}
+.inspected svg {
+  color: #799fff;
+}
+#nodeData {
+  margin-left: auto;
+  font: 12px/1.5 var(--mono);
+  color: var(--muted);
+}
+.plot svg:focus-visible {
+  outline: 2px solid var(--line);
+  outline-offset: 3px;
+}
+#updated {
+  margin-left: auto;
+}
+#metricsCSV {
+  min-width: 32px;
+  height: 32px;
+  color: var(--soft);
+  gap: 5px;
+}
+#metricsCSV:hover {
+  color: var(--line);
+}
+@media (max-width: 420px) {
+  #metricsCSV span {
+    display: none;
+  }
+  #groups .heading #updated {
+    font-size: 11px;
+  }
+  #groups .heading {
+    flex-wrap: wrap;
+  }
+}
+.column-controls {
+  display: none;
+}
+#snapshots .heading {
+  justify-content: flex-start;
+  gap: 10px;
+}
+.asset-filter {
+  position: relative;
+  margin-left: auto;
+  color: var(--ink);
+}
+.asset-filter select {
+  appearance: none;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 0;
+  padding: 0 26px 0 10px;
+  height: 32px;
+  font-size: 13px;
+}
+.asset-filter select:hover {
+  border-color: var(--muted);
+}
+.asset-filter svg {
+  position: absolute;
+  right: 7px;
+  top: 9px;
+  pointer-events: none;
+}
+#snapshots .scroll {
+  /* Column headings and ten full rows. Keep in sync with expandPrices. */
+  max-height: 390px;
+  overflow: auto;
+  scroll-padding-top: 31px;
+}
+#snapshots thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+#prices .venue {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-right: 7px;
+}
+#prices a {
+  height: 34px;
+}
+#prices a:hover {
+  color: #80a8ff;
+  text-decoration: underline;
+}
+.candle-range:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  margin-inline: var(--inset);
+  padding: 18px 14px;
+  border-top: 1px solid var(--rule);
+}
+.candle-range[data-move="up"] {
+  color: var(--up);
+}
+.candle-range[data-move="down"] {
+  color: var(--down);
+}
+.candle-range small {
+  display: block;
+  font-size: 12px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+#candleMove {
+  font: 500 21px var(--mono);
+}
+#candleWick {
+  display: block;
+  width: 2px;
+  height: 52px;
+  background: currentColor;
+  position: relative;
+}
+.flat #candleWick {
+  background: none;
+}
+#candleBody {
+  position: absolute;
+  left: -7px;
+  width: 16px;
+  min-height: 2px;
+  background: currentColor;
+}
+@media (max-width: 1230px) {
+  [data-node] {
+    gap: 6px;
+    padding-inline: 8px;
+    font-size: 12px;
+  }
+  .stage h2 {
+    font-size: 12px;
+  }
+}
+@media (max-width: 970px) {
+  :root {
+    --inset: 14px;
+  }
+  .outputs {
+    grid-template-columns: 1fr;
+  }
+  .candle {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+  .candle dl {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  [data-node] {
+    padding-inline: 5px;
+    gap: 4px;
+  }
+  [data-node] svg {
+    width: 16px;
+  }
+}
+@media (max-width: 860px) {
+  .run {
+    padding-block: 15px;
+  }
+  .run-controls {
+    margin-left: 0;
+    flex: 1 0 auto;
+  }
+  .stages {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 15px;
+  }
+  .stage {
+    display: grid;
+    grid-template-columns: 100px minmax(0, 1fr);
+    align-items: center;
+    position: relative;
+  }
+  .stage + .stage::before {
+    content: "";
+    position: absolute;
+    top: -13px;
+    left: calc(50% + 46px);
+    width: 7px;
+    height: 7px;
+    border: solid var(--muted);
+    border-width: 0 1px 1px 0;
+    transform: rotate(45deg);
+  }
+  .stage h2 {
+    height: auto;
+  }
+  .stage .nodes,
+  .stage:nth-child(4) .nodes {
+    display: flex;
+    height: auto;
+    gap: 4px;
+  }
+  .stage [data-node] {
+    min-width: 0;
+    flex: 1;
+    padding: 6px;
+    min-height: 44px;
+    gap: 8px;
+  }
+  [data-node]:only-child .node-copy {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex: 1;
+  }
+  [data-node]:only-child [data-value] {
+    margin-top: 0;
+  }
+  .stage:first-child [data-node] {
+    gap: 4px;
+  }
+  .wires {
+    display: none;
+  }
+  .column-controls {
+    display: flex;
+    gap: 18px;
+    padding-inline: var(--inset);
+  }
+  .column-controls button {
+    height: 38px;
+    font-size: 13px;
+    color: var(--muted);
+    border-bottom: 2px solid transparent;
+  }
+  .column-controls button[aria-pressed="true"] {
+    color: var(--ink);
+    border-color: var(--line);
+  }
+  #expandPrices {
+    margin-left: auto;
+    color: var(--link, #80a8ff);
+  }
+  #expandPrices::after {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  #expandPrices[aria-expanded="true"]::after {
+    transform: translateY(2px) rotate(225deg);
+  }
+  #snapshots .scroll.expanded {
+    max-height: none;
+  }
+  #groups[data-columns="activity"] tr > :is(:nth-child(2), :nth-child(n + 6)),
+  #groups[data-columns="timing"] tr > :nth-child(n + 2):nth-child(-n + 7),
+  #groups[data-columns="delivery"] tr > :is(:nth-child(n + 3):nth-child(-n + 5), :nth-child(n + 8)),
+  #snapshots[data-columns="quotes"] tr > :nth-child(n + 5),
+  #snapshots[data-columns="indicators"] tr > :is(:nth-child(3), :nth-child(4)) {
+    display: none;
+  }
+  #groups[data-columns="activity"] tr > :nth-child(5),
+  #groups[data-columns="delivery"] tr > :nth-child(7),
+  #snapshots[data-columns="quotes"] tr > :nth-child(4) {
+    padding-right: var(--inset);
+  }
+  #nodeDetail {
+    display: grid;
+    gap: 4px;
+  }
+  #nodeData {
+    margin-left: 0;
+  }
+}
+@media (max-width: 655px) {
+  :root {
+    --inset: 12px;
+  }
+  .run-controls {
+    width: 100%;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  #start {
+    margin-left: auto;
+  }
+  .stage {
+    display: block;
+  }
+  .stage h2 {
+    display: none;
+  }
+  .stage + .stage::before {
+    left: calc(50% - 5px);
+  }
+  .stage:first-child .nodes {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .stage:nth-child(3) [data-node] > svg {
+    display: none;
+  }
+  .stage:nth-child(3) [data-node] {
+    gap: 4px;
+  }
+  .stage:nth-child(3) .nodes {
+    align-items: stretch;
+  }
+  .stage:first-child [data-value],
+  .stage:nth-child(3) [data-value] {
+    white-space: normal;
+  }
+  .graphs {
+    grid-template-columns: 1fr;
+  }
+  .graph + .graph {
+    border: 0;
+    border-top: 1px solid var(--rule);
+  }
+  .plot svg {
+    height: 112px;
+  }
+  .heading {
+    min-height: 40px;
+    gap: 8px;
+  }
+  .candle dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .bottom {
+    gap: 6px;
+  }
+  .run-controls:has(#example:not([hidden])) .crash-link {
+    order: 3;
+    width: 100%;
+    justify-content: flex-start;
+  }
+  .run-heading {
+    gap: 10px;
+  }
+  .run-heading h1 {
+    font-size: 21px;
+  }
+  #nodeDetail {
+    min-height: 102px;
+  }
+  #nodeData {
+    white-space: normal;
+    font-size: 11px;
+  }
+  .crash-link,
+  #example {
+    font-size: 12px;
+  }
+  .candle-range:not([hidden]) {
+    padding-block: 14px;
+  }
+
+  main th,
+  main td {
+    font-size: 11.5px;
+  }
+}
+
+#example,
+.note summary {
+  color: #7ea5ff;
+  cursor: pointer;
+  font-size: inherit;
+}
+.note summary {
+  padding-block: 9px;
+}
+#example:hover,
+.note summary:hover {
+  text-decoration: underline;
+}
+#example {
+  min-height: 36px;
+  padding: 0;
+  background: transparent;
+}
+#example[hidden] {
+  display: none;
+}
+.note details {
+  margin-top: 6px;
+}
+.note p {
+  line-height: 1.55;
+  margin-top: 6px;
+  max-width: 100ch;
+}
+body:is([data-state="running"], [data-state="starting"]) #start {
+  background: #22252b;
+  color: var(--ink);
+}
+body:is([data-state="running"], [data-state="starting"]) #start:hover {
+  background: #32353c;
+}
+body:is([data-state="running"], [data-state="starting"]) #start::before {
+  background: currentColor;
+  border: 0;
+  height: 9px;
+  width: 9px;
+}
+body[data-state="recorded"] #state {
+  color: #aabfff;
+}
+
+@media (max-width: 510px) {
+  #prices .venue {
+    display: none;
+  }
+  main tr > :is(td, th) {
+    padding-inline: 4px;
+  }
+  #prices td:nth-child(-n + 2),
+  main tbody td,
+  main thead th,
+  main tbody th,
+  td[data-field="state"] {
+    font-size: 11.5px;
+  }
+  #snapshots[data-columns="indicators"] tr > :is(td, th):not(.blank) {
+    font-size: 11px;
+  }
+}
+@media (max-width: 365px) {
+  .run-heading h1 {
+    font-size: 19px;
+  }
+  .run-heading {
+    gap: 7px;
+  }
+  #snapshots .heading {
+    gap: 6px;
+  }
+  .asset-filter select {
+    font-size: 12px;
+  }
+  #marketCount {
+    font-size: 11px;
+  }
+  main tr > :is(td, th) {
+    padding-inline: 2px;
+  }
+  #prices td:nth-child(-n + 2),
+  main tbody td,
+  main thead th,
+  main tbody th,
+  td[data-field="state"] {
+    font-size: 11px;
+  }
+  #snapshots[data-columns="indicators"] tr > :is(td, th):not(.blank) {
+    font-size: 10px;
+  }
+  .run-controls {
+    gap: 6px;
+  }
+  #start {
+    padding-inline: 8px;
+    min-width: 115px;
+    font-size: 12px;
+  }
+  #state,
+  #timer {
+    font-size: 12px;
+  }
+  .stage:nth-child(3) [data-node] {
+    gap: 3px;
+    padding-inline: 4px;
+  }
+}

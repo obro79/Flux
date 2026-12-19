@@ -6,6 +6,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -23,10 +26,133 @@ jobs:
           enable-cache: true
       - name: Install dependencies
         run: uv sync --dev --frozen
-      - name: Ruff
-        run: uv run ruff check .
+      - name: Python style and production configuration
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+          docker compose config --format json | jq -e 'all(.services[].ports[]?; .host_ip == "127.0.0.1")'
+          docker compose --env-file .env.production.example -f docker-compose.prod.yaml config --quiet
+          if POSTGRES_PASSWORD='' docker compose --env-file .env.production.example -f docker-compose.prod.yaml config --quiet 2>/dev/null; then
+            echo "Production configuration accepted an empty database password" >&2
+            exit 1
+          fi
+          docker run --rm --entrypoint /bin/promtool -v "$PWD/monitoring:/monitoring:ro" prom/prometheus:latest check rules /monitoring/alerts.yml
+
+      - name: Validate the edge proxy and build the production runtime
+        run: |
+          docker run --rm --env-file .env.production.example -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker build -t flux:ci .
+          docker run --rm flux:ci python -m services.consumer.main --help
+          docker run --rm flux:ci python -m scripts.replay_report -o /tmp/replay.html
+          docker run --rm flux:ci python -c 'import os, services.api.main; assert os.geteuid() != 0'
 
   test:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports: ["127.0.0.1:6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start disposable PostgreSQL with a per-run password
+        run: |
+          POSTGRES_PASSWORD=$(openssl rand -hex 24)
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          export POSTGRES_PASSWORD
+          docker run --detach --rm --cidfile "$RUNNER_TEMP/flux-postgres.cid" --env POSTGRES_PASSWORD \
+            --publish 127.0.0.1:5432:5432 postgres:16
+          url="postgresql://postgres:$POSTGRES_PASSWORD@127.0.0.1:5432/postgres"
+          for attempt in {1..30}; do
+            if psql "$url" --no-password -c 'SELECT 1' >/dev/null 2>&1; then
+              echo "FLUX_TEST_DATABASE_URL=$url" >> "$GITHUB_ENV"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "PostgreSQL did not accept a test connection" >&2
+          exit 1
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Install dependencies
+        run: uv sync --dev --frozen
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run tests, including browser and Python parity
+        run: |
+          uv run pytest -q
+          node --test tests/browser/*.test.js
+          uv run python -m scripts.verify_policy_study web --repeat
+          uv run python -m scripts.policy_timing docs/results/policy-repeat-collection.json
+      - name: Compare the same trades with two grace windows
+        run: |
+          result=0
+          uv run python -m scripts.reconcile examples/check/trades.csv examples/check/reference.csv || result=$?
+          test "$result" = 1
+          uv run python -m scripts.reconcile examples/check/trades.csv examples/check/reference.csv --grace-seconds 6
+      - name: Exercise readiness on the job's disposable services
+        run: |
+          psql "$FLUX_TEST_DATABASE_URL" -v ON_ERROR_STOP=1 -f docker/postgres/init.sql
+          uv run python -m scripts.readiness_smoke --database-url "$FLUX_TEST_DATABASE_URL"
+
+      - name: Verify 100,000 events against the batch reference
+        run: uv run python -m scripts.benchmark --events 100000 --runs 1 --json
+      - name: Verify the browser trade store across all 48 markets
+        run: node scripts/benchmark_terminal.mjs --events 250000 --runs 1 --seed 42
+      - name: Check live Redis and WebSocket fan-out
+        run: uv run python -m scripts.websocket_smoke --clients 100 --database-url "$FLUX_TEST_DATABASE_URL"
+      - name: Build portable demo
+        run: |
+          uv run python -m scripts.replay_report
+          npm install --prefix "$RUNNER_TEMP/flux-ui" --ignore-scripts --no-save playwright-core@1.56.1
+          export NODE_PATH="$RUNNER_TEMP/flux-ui/node_modules"
+          node tests/browser/report.cjs
+          node tests/browser/replay-precision.cjs flux-replay.html
+          node tests/browser/replay-deadline.cjs flux-replay.html
+          node tests/browser/replay-responsive.cjs flux-replay.html
+      - name: Check the public terminal with isolated feed fixtures
+        run: |
+          uv run python -m scripts.build_site --output "$RUNNER_TEMP/flux-public"
+          node scripts/serve_site.mjs "$RUNNER_TEMP/flux-public" 4173 &
+          server=$!
+          trap 'kill "$server"' EXIT
+          curl --fail --retry 6 --retry-connrefused --retry-delay 1 -sS http://127.0.0.1:4173/ -o /dev/null
+          export NODE_PATH="$RUNNER_TEMP/flux-ui/node_modules"
+          node tests/browser/replay-precision.cjs http://127.0.0.1:4173/lab.html
+          node tests/browser/replay-deadline.cjs http://127.0.0.1:4173/lab.html
+          node tests/browser/replay-responsive.cjs http://127.0.0.1:4173/lab.html
+          # terminal-*.cjs uses local fixtures. The live smoke test is terminal.cjs.
+          for file in tests/browser/terminal-*.cjs tests/browser/{markets-search,market-layout,pipeline-offline,evidence-links}.cjs; do
+            node "$file" http://127.0.0.1:4173/
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flux-replay
+          path: flux-replay.html
+          if-no-files-found: error
+
+      - name: Exercise broker redelivery and both write boundaries
+        timeout-minutes: 6
+        run: |
+          docker compose up -d --wait --wait-timeout 120 kafka
+          uv run python -m scripts.snapshot_smoke --bootstrap-server 127.0.0.1:9092 --redis-url redis://127.0.0.1:6379
+          uv run python -m scripts.recovery_smoke --bootstrap-server 127.0.0.1:9092 --database-url "$FLUX_TEST_DATABASE_URL" --after-write
+
+      - name: Stop the disposable database
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/flux-postgres.cid" ]; then
+            docker stop "$(cat "$RUNNER_TEMP/flux-postgres.cid")"
+          fi
+
+  native:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -36,7 +162,14 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Install dependencies
-        run: uv sync --dev --frozen
-      - name: Run tests
-        run: uv run pytest -q
+      - name: Check Rust formatting, warnings and unit tests
+        working-directory: native
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+      - name: Check both indicator backends
+        run: |
+          uv sync --dev --frozen
+          uv run --with ./native python -m pytest -q tests/test_native_indicators.py tests/test_indicator_catalog.py tests/test_indicator_consumer.py
+          uv run --with ./native python -m scripts.benchmark_native --events 10000 --runs 1

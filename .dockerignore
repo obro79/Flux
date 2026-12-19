@@ -1,9 +1,16 @@
-.env
-.env.production
-.git
-.mypy_cache
-.pytest_cache
-.ruff_cache
-.venv
-__pycache__
-*.pyc
+# Only send files used by the runtime image.
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!services/
+!services/**
+!scripts/
+!scripts/**
+!docs/results/*.json
+!examples/trades.csv
+!examples/check/trades.csv
+!examples/check/reference.csv
+**/.env*
+**/__pycache__
+**/*.pyc

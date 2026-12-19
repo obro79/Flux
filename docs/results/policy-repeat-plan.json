@@ -1,0 +1,32 @@
+{
+  "lockedUtc": "2026-12-18T21:50:37+00:00",
+  "objective": "Repeat the first 12-asset comparison on a later, non-overlapping window. Report this run regardless of sign. Do not pool it with earlier data or tune the policy on it.",
+  "collection": "First complete pass, same asset order. Up to three concurrent markets, 25 s warmup and 180 s per market. Save interruptions and coverage. No orders.",
+  "policies": "Quote only and Latency aware at 1x downside, using four public USD books. Every eligible snapshot supplies both sides, $10k and $50k sizes, entry and active fees, 250 ms and 1 s delays.",
+  "measures": [
+    "Signed mean change in savings per complete pair, USD",
+    "Losses versus the locked single exchange on matched orders",
+    "Switch, avoided and missed counts",
+    "Completion and skip counts",
+    "Planning time for each retained 16-scenario batch in milliseconds"
+  ],
+  "limits": "Same day and overlapping scenarios. A short repeat, no estimate of long-run profitability or fill probability.",
+  "sha256": {
+    "tests/browser/policy-study.cjs": "e66a96286a2eb24ea20535227a84b27b7c5ea95fe4fe960f1f9eb4a5fa4b5f16",
+    "web/catalog.mjs": "f8ec6346dd2ec49125ef7fbfd36923a8eeee882abdc6e550ae16aec2cec00520",
+    "web/depth-pool.mjs": "b5cb60ba3a80ea2cb002354a56dbd72f7db454c0e460a49abddcbc053fac9ea6",
+    "web/depth.mjs": "31fbb31c1a71bf57f8f3798c835fad30d71d20c23ea94599b00852a49c291abd",
+    "web/impact.mjs": "3bc0c53f69f6bf794623ac3b6296ec4cfd2804eb9636daaa36b89cc9bdb4abbe",
+    "web/policy-experiment.mjs": "cc9c39c0d400285bb1f50b09e4aab41d72b77932c774116edeb85cf7b89f5bbe",
+    "web/router-execution.mjs": "72537c3b2684337a95dc1b2d0e3c2ac5e47cf38cfa1abcbd32ca18e1f25734ea",
+    "web/router-experiment.mjs": "2fb2c9a395172c7db2a5c5b7d3b1d1ee39f7e163956185ab019a7d8f3fbd7e1f",
+    "web/router-fees.mjs": "4a705cc0178394496a29956face867a7163df728d9f1ba1bc0d8d870cc148af1",
+    "web/router-motion.mjs": "19eae0f2d5365043a49cfeb793d222f3a7fe8fa2d85271dc33359f8ca798dba4",
+    "web/router-policy.mjs": "060f42eb99573f742efa014f225db9dfb01deaa2b945f10b9a386e890c347410",
+    "web/router-risk.mjs": "a7c439149241c5e4b8497f499b6f829674c257dca7717dbfa32fd7dd41c5bc06",
+    "web/router-settings.mjs": "c7659a75c365045873f613bf3d8b81d25ce4f77f6956aa8c2a992bd5017c461b",
+    "web/router-timing.mjs": "e817126ea8292584b3290892cf7901e9c3a43358cfaaeb7a2e003558892a7c76",
+    "web/router.mjs": "4479ec90f99b77951bd64b72a14fb54946a46b0f2d69136f87c5c052795f6ea1",
+    "web/vercel.json": "d58af30cccbdb3392581ea39701d477a1b96d49bdc17dd9b9f11e3a61641be0b"
+  }
+}

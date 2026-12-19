@@ -1,0 +1,36 @@
+{
+  "machine": {
+    "os": "macOS-26.7.3-arm64-arm-64bit",
+    "python": "3.12.12",
+    "cpu": "arm",
+    "logical_cpus": 10
+  },
+  "events": 1000000,
+  "seed": 42,
+  "runs": 3,
+  "counts": {
+    "accepted": 970200,
+    "duplicate": 19800,
+    "late": 10000
+  },
+  "out_of_order_accepted": 965400,
+  "candles_verified_per_run": 600,
+  "oracle_sha256": "6a7cda6acee52c179f59796aa3ff9dd2b78da5bfd8a1d7a2882a015061c310e2",
+  "seconds": [
+    0.99570671,
+    1.013413836,
+    1.023321458
+  ],
+  "events_per_second": [
+    1004311.801815617,
+    986763.7133779966,
+    977210.0371611674
+  ],
+  "median_events_per_second": 986763.7133779966,
+  "latency_samples": 10000,
+  "add_trade_us": {
+    "p50": 0.875,
+    "p95": 2.083,
+    "p99": 4.125
+  }
+}

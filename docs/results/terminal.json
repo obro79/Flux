@@ -1,0 +1,53 @@
+{
+  "runtime": {
+    "node": "v24.18.0",
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpu": "Apple M4"
+  },
+  "events": 250000,
+  "runs": 3,
+  "seed": 42,
+  "markets": 48,
+  "intervals_minutes": [
+    1,
+    5,
+    15,
+    60,
+    1440
+  ],
+  "workload": "Round-robin markets, 50 ms between attempts, up to 30 s jitter. Every 25 fresh ticks alternate conflict and duplicate. Probe FIFO at 65,536.",
+  "verified_per_run": {
+    "counts": {
+      "new": 240382,
+      "duplicate": 4810,
+      "conflict": 4808
+    },
+    "out_of_order_new": 100830,
+    "post_eviction_replays": 3,
+    "candles": 13198
+  },
+  "scope": "One Node thread, fresh LiveStore per pass. Timed loop includes add and saving its status. All attempts count. No discarded warm-up.",
+  "exclusions": "Generation, validation, tape and bar reads, history merging, exchange adapters, networking, DOM and rendering.",
+  "seconds": [
+    0.19366845900000002,
+    0.15474287500000003,
+    0.154832
+  ],
+  "events_per_second": [
+    1290865.8502828279,
+    1615583.2699890058,
+    1614653.3016430712
+  ],
+  "median_events_per_second": 1614653.3016430712,
+  "latency": {
+    "method": "Separate pass, first and every 101st attempt, nearest rank including timer overhead.",
+    "seconds": 0.15441362499999992,
+    "samples": 2476,
+    "microseconds": {
+      "p50": 0.5410000001120352,
+      "p95": 0.9170000000722212,
+      "p99": 1.9579999998313724
+    }
+  }
+}

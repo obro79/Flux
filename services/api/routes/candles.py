@@ -1,7 +1,12 @@
-from datetime import datetime
+from datetime import UTC, datetime
+from typing import Annotated
 
+import psycopg2
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
+from starlette.concurrency import run_in_threadpool
+
+from services.database.database import MAX_CANDLES, RESOLUTIONS
 
 router = APIRouter()
 
@@ -15,22 +20,51 @@ class Candle(BaseModel):
     low: float
     close: float
     volume: float
+    trades: int | None = None
+    vwap: float | None = None
 
 
-@router.get("/{product_id}/{resolution}", response_model=list[Candle])
+@router.get(
+    "/{product_id}/{resolution}",
+    response_model=list[Candle],
+    responses={503: {"description": "Candle storage unavailable"}},
+)
 async def get_candles(
     request: Request,
     product_id: str,
     resolution: str,
-    exchange: str = Query(default="coinbase"),
-    limit: int = Query(default=100, le=1000),
+    exchange: Annotated[str, Query(min_length=1)] = "coinbase",
+    limit: Annotated[int, Query(ge=1, le=MAX_CANDLES)] = 100,
+    before: Annotated[
+        AwareDatetime | None,
+        Query(description="Exclusive cursor with timezone. Pass the oldest timestamp from the previous page."),
+    ] = None,
 ):
-    if resolution != "1m":
+    """Newest first. Rollups (5m, 15m, 1h) use available 1m candles before the cursor's UTC bucket."""
+    if resolution not in RESOLUTIONS:
         raise HTTPException(
             status_code=400,
-            detail="Unsupported candle resolution. Only 1m is available.",
+            detail=f"Unsupported candle resolution. Choose from {', '.join(RESOLUTIONS)}.",
         )
 
-    db = request.app.state.db
-    rows = db.get_candles(product_id, limit, exchange=exchange)
-    return rows
+    if before is not None:
+        try:
+            before = before.astimezone(UTC).replace(second=0, microsecond=0)
+        except OverflowError as exc:
+            raise HTTPException(status_code=422, detail="Cursor outside the UTC datetime range.") from exc
+
+    try:
+        return await run_in_threadpool(
+            request.app.state.db.get_candles,
+            product_id,
+            limit,
+            exchange=exchange,
+            resolution=resolution,
+            before=before,
+        )
+    except psycopg2.Error as exc:
+        raise HTTPException(
+            status_code=503,
+            detail="Candle storage unavailable",
+            headers={"Retry-After": "1"},
+        ) from exc

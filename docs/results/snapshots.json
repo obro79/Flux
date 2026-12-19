@@ -1,0 +1,75 @@
+{
+  "ok": true,
+  "topic": "flux_snapshot_412ad3056514446bac47c96881344823",
+  "product": "SMOKE-412ad3056514446bac47c96881344823",
+  "groups": {
+    "raw": "flux_snapshot_412ad3056514446bac47c96881344823_raw",
+    "indicator": "flux_snapshot_412ad3056514446bac47c96881344823_indicator"
+  },
+  "initial": {
+    "price": 120.0,
+    "sma_5": 110.0,
+    "raw": {
+      "committed": 2,
+      "decisions": {
+        "new": 2.0,
+        "duplicate": 0,
+        "conflict": 0
+      },
+      "write_batches": 1.0
+    },
+    "indicator": {
+      "committed": 2,
+      "decisions": {
+        "new": 2.0,
+        "duplicate": 0,
+        "conflict": 0
+      },
+      "write_batches": 1.0
+    }
+  },
+  "skipped": {
+    "price": 120.0,
+    "sma_5": 110.0,
+    "raw": {
+      "committed": 4,
+      "decisions": {
+        "new": 2.0,
+        "duplicate": 1.0,
+        "conflict": 1.0
+      },
+      "write_batches": 1.0
+    },
+    "indicator": {
+      "committed": 4,
+      "decisions": {
+        "new": 2.0,
+        "duplicate": 1.0,
+        "conflict": 1.0
+      },
+      "write_batches": 1.0
+    }
+  },
+  "final": {
+    "price": 140.0,
+    "sma_5": 120.0,
+    "raw": {
+      "committed": 5,
+      "decisions": {
+        "new": 3.0,
+        "duplicate": 1.0,
+        "conflict": 1.0
+      },
+      "write_batches": 2.0
+    },
+    "indicator": {
+      "committed": 5,
+      "decisions": {
+        "new": 3.0,
+        "duplicate": 1.0,
+        "conflict": 1.0
+      },
+      "write_batches": 2.0
+    }
+  }
+}
