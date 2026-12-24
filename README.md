@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/obro79/Flux/actions/workflows/ci.yml/badge.svg)](https://github.com/obro79/Flux/actions/workflows/ci.yml)
 
-A live market data pipeline in Python. It collects trades from four crypto exchanges, sends them through Kafka, and turns them into one-minute candles in PostgreSQL and live prices in Redis. Next to it are two studies of prices on different exchanges.
+A live market data pipeline in Python. It collects trades from four crypto exchanges, sends them through Kafka, and turns them into one-minute candles in PostgreSQL and live prices in Redis. It also has two studies of how prices differ between exchanges.
 
-**[How a crash is survived](docs/ARCHITECTURE.md#the-offset-rule)** (five minutes) · [Research](research/README.md) · [Live site](https://flux-markets.vercel.app/) · [All documents](docs/TOUR.md)
+**[How it recovers from a crash](docs/ARCHITECTURE.md#the-offset-rule)** (five minutes) · [Research](research/README.md) · [Live site](https://flux-markets.vercel.app/), a separate browser app with [a recorded run of this pipeline](https://flux-markets.vercel.app/pipeline.html) · [All documents](docs/TOUR.md)
 
 ```mermaid
 flowchart LR
@@ -21,14 +21,14 @@ flowchart LR
 
 | What was checked | Result |
 |---|---|
-| Candle worker killed before it stored a minute, and again after storing it but before telling Kafka | [One correct candle](docs/RECOVERY.md), nothing lost or doubled. Six made-up trades in one market. CI repeats it with a real Kafka and PostgreSQL |
-| Candle engine alone, one thread, made-up trades | [987,000 trades a second](docs/BENCHMARK.md), 99% of updates within 4.1 µs |
+| Candle worker killed before it stored a minute, and again after storing it but before telling Kafka | [One correct candle](docs/RECOVERY.md), nothing lost or doubled. Six made-up records, one of them a repeat, in one market. CI repeats it with a real Kafka and PostgreSQL |
+| Candle engine alone, one thread, made-up trades | [987,000 trades a second](docs/BENCHMARK.md). 99% of updates took about 4.1 µs or less, not counting the closing of a minute |
 | Its candles against a separate, simpler calculation | [600 of 600 match](docs/BENCHMARK.md) |
 | One price update to 1,000 WebSocket clients on the same machine | [All 1,000 got it](docs/WEBSOCKETS.md), from one loop that reads Redis |
 
-The engine's speed leaves out decoding messages, Kafka, the network and the database. It is not the speed of the whole pipeline.
+The engine's speed leaves out decoding messages, Kafka, the network and the database. It is not the speed of the whole pipeline. For scale, a [recorded live run](docs/results/kafka-live.json) had 3,642 trades in under three minutes.
 
-**What can still be lost:** trades that an exchange sends while its connection is down, and trades that arrive after their minute is closed. All exchanges share one clock, so a slow one can lose trades because a fast one has moved on. The candle is not marked as incomplete. [More on the limits](docs/ARCHITECTURE.md#what-this-does-not-protect)
+**What can still be lost:** trades sent while a feed, the ingestion process or Kafka is down, and trades that arrive more than about five seconds after their minute ends. All exchanges share one clock, so one that runs ahead makes the others late. The candle is not marked as incomplete. [More on the limits](docs/ARCHITECTURE.md#what-this-does-not-protect)
 
 ## Run it
 
@@ -45,13 +45,13 @@ uv sync --frozen && uv run run.py     # REST docs at http://localhost:8000/docs
 ## Research
 
 - **[Which exchange moves first?](research/README.md)** The same coin trades on several exchanges, and their prices do not change at the same moment.
-- **[When should a router give up a split order?](docs/ROUTING-BENCHMARK.md)** A split over several exchanges can look cheaper and stop being so before it arrives. A more careful rule was compared with the plain one in two short recordings of order books, about 2,120 moments each and 16 simulated orders a moment. It did worse than the best single exchange less often (677 → 504 and 1,744 → 981 orders), which it could only do, because it falls back to that exchange. It also **saved less on average** in both: 0.15¢ an order (95% range 0.02¢ to 0.29¢ less) and 1.43¢ (9.8¢ less to 7.7¢ more). The rules are JavaScript, the checks are Python. No orders were sent.
+- **[When should a router give up a split order?](docs/ROUTING-BENCHMARK.md)** A split over several exchanges can look cheaper and stop being so before it arrives. In two short recordings of order books, a more careful rule lost to the best single exchange less often, as any rule that falls back to that exchange must. It **did not save more**: its average was 0.15¢ an order lower in one run and 1.43¢ lower in the other, and neither difference is firm. These are simulations, no orders were sent. The rules are JavaScript, the checks are Python.
 
 ## Live site
 
 [![The Flux site: BTC prices, exchange spreads, the order book and the trade tape](web/preview.png)](https://flux-markets.vercel.app/?asset=BTC&venue=coinbase&minutes=5&studies=ema,volume,spread)
 
-[The site](https://flux-markets.vercel.app/) is separate from the pipeline: its live trades and order books go straight from the exchanges to your browser. Its [Pipeline page](https://flux-markets.vercel.app/pipeline.html) shows a recorded run of the Python pipeline and can start a live one of three minutes, within a daily limit.
+[The site](https://flux-markets.vercel.app/) does not use the pipeline: its live trades and order books go straight from the exchanges to your browser. Its [Pipeline page](https://flux-markets.vercel.app/pipeline.html) shows a recorded run of the Python pipeline and can start a live one of three minutes, within a daily limit.
 
 A C++ project grew out of this one: [flux-engine](https://github.com/obro79/flux-engine), order books and a small exchange that survive crashes.
 

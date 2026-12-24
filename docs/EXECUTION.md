@@ -14,7 +14,7 @@ On 18 December 2026, 16:13 to 18:08 UTC, a local Chrome session recorded 6,659 m
 | $1M earlier volume on each exchange | $18.39 | $18.06 | $17.78 | 5,018 / 0 / 129 |
 | None | $6.50 | $4.96 | $3.95 | 4,009 / 89 / 1,049 |
 
-- **At entry fees there was mostly nothing to gain.** Bitfinex is modelled with no fee, so it was nearly always cheapest alone. The median saving was zero, and 55 moments made the whole average.
+- **At entry fees there was mostly nothing to gain.** Bitfinex is modelled with no fee, so it was nearly always cheapest alone. The median saving was zero. The whole average comes from 55 moments, about $468 each, at which the best single exchange was Bitstamp and not Bitfinex. The likely reason is that Bitfinex's 25 visible price levels could not fill 5 BTC just then. That would make it an effect of the data limit and not of prices. The CSV does not hold the books, so it cannot settle this.
 - **Moments near each other are alike.** 6,659 moments from one session are far fewer independent observations, and this page gives no range for the averages.
 - **Orders that could not be filled are left out.** At the $1M fee level alone, 738 of 6,659 moments drop out for that reason. That can favour calm and deep markets.
 - **Fees decide the result.** A higher saving over the best single exchange does not mean a lower total cost.

@@ -8,7 +8,7 @@ Each number here is for one part on its own, in memory. None of them says how mu
 |---|---:|
 | Trades a second, middle of three runs of one million | **986,764** |
 | One update, half of them within | 0.875 µs |
-| One update, 99% within | 4.125 µs |
+| One update, 99% within, not counting the closing of a minute | 4.125 µs |
 | Candles that matched the separate calculation | 600 of 600 |
 
 **What is timed.** One Python thread, adding trades that are already parsed and closing the minutes. Making the trades, Pydantic validation, Kafka, the network and the database are left out. The time for one update comes from a separate pass that samples every 101st call and leaves out closing a minute.

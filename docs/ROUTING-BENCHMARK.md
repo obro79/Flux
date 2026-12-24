@@ -5,7 +5,7 @@ A large order can be cheaper if it is split over several exchanges. But prices m
 This study compares two rules on recorded order books. No orders were sent.
 
 - **Quote only** always takes the split that looks cheapest now.
-- **Latency aware** looks at how much that saving moved over the last 25 seconds. If the likely loss is as large as the saving, it sends the whole order to the best single exchange instead.
+- **Latency aware** looks at how much that saving moved over the last 25 seconds. If a bad case, the worst fifth of those moves, would use up the saving, it sends the whole order to the best single exchange instead.
 
 Both rules decide before the later books are known, and both are compared with that single exchange.
 
@@ -21,6 +21,7 @@ The careful rule lost to the single exchange less often, but it also saved sligh
 | Orders that did worse than the single exchange | 677 → 504 | 1,744 → 981 |
 | Change in the average saving per order | −0.15¢ | −1.43¢ |
 | 95% range of that change | −0.29¢ to −0.02¢ | −9.8¢ to +7.7¢ |
+| Orders for which the best route was one exchange anyway, so the rules could not differ | 16,705 | 13,577 |
 | Times the rule gave up the split: loss avoided / gain missed / no difference | 173 / 443 / 6 | 763 / 1,384 / 3 |
 | Average of each rule's worst 5% | −$0.46 → −$0.41 | −$15.10 → −$11.96 |
 
@@ -28,13 +29,15 @@ For scale, the quote-only rule saved $10.50 an order on average in the first run
 
 **Fewer losses was the only possible direction.** A rule that falls back to the single exchange cannot lose to it. Only the size of the drop says something.
 
-**The first run's fall in savings is just outside what chance could do. The repeat's is well inside it.**
+**Neither fall in savings is firm.** The first run's range only just leaves out zero, and without ETH the change is −0.04¢ and not −0.15¢. The repeat's range includes zero easily.
+
+Both averages are over all compared orders, most of which the rule did not touch. For each split that it gave up, it gave away 8¢ on average in the first run and 22¢ in the repeat.
 
 ## How far to trust it
 
 - **Not 33,000 separate tests.** Sixteen orders share each moment, and moments one second apart look alike. The 95% range therefore draws whole 30-second blocks, six for each market. With so few blocks it is still a little narrow: a t range on the same blocks gave −0.30¢ to 0.00¢ and −12¢ to +9¢.
 - **Three minutes for each market, on one day.** Twelve markets, both runs on 18 December. It says nothing about other days.
-- **Single markets decide the repeat.** Its −1.43¢ becomes +0.28¢ without DOT, and −6.23¢ without ADA.
+- **Single markets decide both runs.** The first depends on ETH. The repeat's −1.43¢ becomes +0.28¢ without DOT, and −6.23¢ without ADA.
 - **Buys and sells went opposite ways in the repeat:** −15.5¢ on buys and +12.4¢ on sells (`awareSavings` minus `currentSavings`, by `side`, in the [CSV](../web/policy-repeat.csv.gz)). A price drift in those three minutes could do that.
 - **No comparison with a simpler rule.** Any rule that gives up splits will lose less often. The study does not show that this one is better than, say, giving up the smallest quoted savings.
 - **Orders that did not fill completely are left out** of the averages: 337 and 1,075. That can favour calm and deep markets.

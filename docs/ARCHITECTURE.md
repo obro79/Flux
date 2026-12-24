@@ -14,7 +14,7 @@ The code is [25 lines](../services/consumer/offsets.py). Only the candle worker 
 
 ### A worked example
 
-One partition, two markets, records read one at a time. A minute closes when a trade arrives that is stamped at least five seconds after the minute's end. A Kafka commit names the **next** offset to read.
+One partition, two markets, records read one at a time. Here a minute closes when a trade arrives that is stamped at least five seconds after the minute's end. (A live worker that has caught up also closes it by the real clock.) A Kafka commit names the **next** offset to read.
 
 | Offset | Trade | Candles still open, with their first offset | Commit |
 |---:|---|---|---:|
@@ -41,7 +41,9 @@ The last row is why the insert is `ON CONFLICT DO NOTHING` and not an update. An
 ## What this does not protect
 
 - **Trades that never reached Kafka.** After a lost connection the feed starts again from the present. The missed trades are not fetched later, and the candle for that minute is not marked as incomplete. Nothing can correct a candle once it is stored.
-- **A slow exchange next to a fast one.** All markets in a partition share one clock, the latest trade time seen, and there is one partition by default. A trade stamped 12:01:05 on one exchange closes 12:00 for all of them, and a 12:00 trade that comes later from another is dropped and counted as late. The [recorded live run](results/kafka-live.json) had no late trades among 3,642, but it lasted under three minutes.
+- **A slow exchange next to a fast one.** All markets in a partition share one clock, the latest trade time seen, and there is one partition by default. A trade stamped 12:01:05 on one exchange closes 12:00 for all of them, and a 12:00 trade that comes later from another is dropped and counted as late. Trades stamped up to five minutes ahead are accepted, so one wrong clock can close several minutes for every market, and their trades are dropped until real time catches up. There is no alert for this. The [recorded live run](results/kafka-live.json) had no late trades among 3,642, but it lasted under three minutes.
+- **The same decision about late trades after a crash.** The time up to which minutes are closed is not saved. If a minute was closed by the real clock, a trade that was dropped as late can be accepted when it is read again. If that market had no candle for the minute, it now gets one from that trade alone.
+- **A write to Kafka that fails, or a restart of the ingestion process.** The message in hand is dropped.
 - **A minute split over two partitions.** Changing the number of partitions while minutes are open can split a candle between two workers.
 - **Expired data.** Kafka must still hold the offsets that the worker goes back to.
 
@@ -88,12 +90,12 @@ The [live worker](../services/consumer/ticker_consumer.py) and the [offline repl
 
 - The minute comes from the exchange's trade time, not from the time of arrival. Open and close are the first and last trade by that time. If two trades have the same time, their IDs are compared as text, so `1000` counts as earlier than `999`.
 - A repeated trade ID within an open minute is skipped.
-- When the worker has read everything Kafka has, it also uses the real clock, so a quiet market's minute closes too.
+- When the worker has reached the last end offset that Kafka told it, it also uses the real clock, so a quiet market's minute closes too. If Kafka stops answering, that offset is old, and a minute can close too early.
 - A minute without trades has no row. A stopping worker does not write its unfinished minutes.
 
 ### Prices and indicators
 
-These two workers write the newest value to Redis and commit. A repeat of one of the last 65,536 trades is skipped. A restart empties the indicators' history, and they [warm up again](INDICATORS.md). Price and indicators can come from different trades.
+These two workers write the last value in Kafka order to Redis and commit. That can be an older trade than the one before it. A repeat of one of the last 65,536 trades is skipped. A restart empties the indicators' history, and they [warm up again](INDICATORS.md). Price and indicators can come from different trades.
 
 ### Reading
 
