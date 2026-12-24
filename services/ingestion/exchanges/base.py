@@ -135,8 +135,8 @@ class BaseExchange(ABC):
                             await self.publish(producer, message)
                             delay = 1
                 finally:
-                    # stop() waits for Kafka to take the batch in hand, so with the broker down
-                    # it would block shutdown for ever. A run ends before Docker's 20 s kill.
+                    # stop() waits for Kafka to take the batch in hand, for ever if the broker is down.
+                    # Closing the socket can take 10 s more, and Docker kills the process after 20 s.
                     await asyncio.wait([asyncio.create_task(producer.stop())], timeout=PRODUCER_STOP_SECONDS)
             except (OSError, KafkaError, WebSocketException) as error:
                 logger.warning("%s disconnected (%s), retry in %ds", self.name, error, delay)
