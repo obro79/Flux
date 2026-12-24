@@ -286,6 +286,9 @@ body[data-state="error"] #runNote {
   color: var(--muted);
   font-size: 12px;
 }
+body:is([data-state="error"], [data-state="idle"]) .plot:has(svg:empty)::after {
+  content: "No samples";
+}
 .scroll {
   overflow-x: auto;
   scrollbar-width: thin;

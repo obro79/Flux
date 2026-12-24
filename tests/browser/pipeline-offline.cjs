@@ -138,7 +138,7 @@ async function checkLayouts(page) {
     await checkChart(page, "lagChart");
     if (width <= 860) {
       await checkColumns(page, "groups", {
-        timing: ["Group", "p95 (ms)", "Held", "Lag"],
+        timing: ["Group", "p95 est. (ms)", "Held", "Lag"],
         delivery: ["Group", "State", "Duplicates", "DLQ"],
         activity: ["Group", "Batches", "Trades", "Writes"],
       });
@@ -273,6 +273,20 @@ async function exercise(browser, origin) {
       ["POST", "watch"],
       ["POST", "watch"],
     ]);
+
+    // A run that never began has nothing to wait for and no store that is "Ready".
+    for (const [status, note] of [[429, /limit/i], [503, /reach/i]]) {
+      await page.route("**/api/pipeline", (route) => route.fulfill({ status }));
+      await page.locator("#start").click();
+      await page.locator('body[data-state="error"]').waitFor();
+      assert.match(await page.locator("#runNote").innerText(), note);
+      assert.equal(await page.locator("#updated").innerText(), "No samples");
+      const empty = await page
+        .locator(".plot")
+        .evaluateAll((plots) => plots.map((plot) => getComputedStyle(plot, "::after").content));
+      assert.deepEqual(empty, ['"No samples"', '"No samples"']);
+      assert.equal(await page.locator('[data-node="postgres"] [data-value]').innerText(), "—");
+    }
     assert.deepEqual(errors, []);
     console.log(
       "Pipeline CSV, linked charts, tables, keyboard controls, limits and final sample passed at",

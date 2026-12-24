@@ -16,7 +16,7 @@ const errors = {
   busy: "A run is starting or finishing. Try joining again in a few seconds.",
   limit: "Live runs have reached their usage limit. View the recorded run or try again later.",
   stale: "The sampler stopped responding. The last measurements are frozen.",
-  unavailable: "Couldn’t reach the live pipeline. Try again or open the recorded crash test.",
+  unavailable: "Couldn’t reach the live pipeline. Try again or view the recorded run.",
 };
 
 const descriptions = {
@@ -109,6 +109,8 @@ function draw(data, series) {
   const { feeds, workers, ingestionUp, api, sampledAt, markets, candle } = data;
   samples.push({ sampledAt, ingestionUp, feeds, workers });
   download.disabled = false;
+  // Nothing runs behind the recording, so nothing in it is "Ready".
+  const ready = controller ? "Ready" : "Recorded";
   let published = 0;
   for (const feed of feeds) {
     published += feed.published;
@@ -131,7 +133,7 @@ function draw(data, series) {
   node(
     "postgres",
     api.postgres,
-    api.postgres ? "Ready" : "Waiting",
+    api.postgres ? ready : "Waiting",
     api.postgres
       ? count(workers.find((w) => w.role === "candles")?.writes) + " candle writes"
       : "Waiting for schema check",
@@ -139,13 +141,13 @@ function draw(data, series) {
   node(
     "redis",
     api.redis,
-    api.redis ? "Ready" : "Waiting",
+    api.redis ? ready : "Waiting",
     api.redis ? count(markets.length) + " markets with prices" : "Waiting for connection",
   );
   node(
     "api",
     api.up && api.postgres && api.redis,
-    api.up ? (api.postgres && api.redis ? "Ready" : "Starting") : "Waiting",
+    api.up ? (api.postgres && api.redis ? ready : "Starting") : "Waiting",
     "FastAPI /ready",
   );
   drawWorkers(workers);
@@ -210,7 +212,7 @@ function showExample() {
     year: "numeric",
     timeZone: "UTC",
   });
-  setState("recorded", "Recorded", date + " · " + utc(sample.sampledAt) + " · 3 min per live run");
+  setState("recorded", "Recorded", date + " · Last sample " + utc(sample.sampledAt) + " · A live run lasts 3 min");
   button.textContent = "Start live run";
   example.hidden = true;
 }
@@ -229,6 +231,7 @@ async function start() {
   const series = createSeries();
   let timer,
     shared = false,
+    joined = false,
     seen = false,
     ended = false;
   clear();
@@ -238,6 +241,7 @@ async function start() {
   try {
     const result = await watchRun((message) => {
       if (message.type === "session") {
+        joined = true;
         shared = message.shared;
         const deadline = performance.now() + message.remaining;
         countdown(deadline);
@@ -272,12 +276,16 @@ async function start() {
     }
   } catch (error) {
     if (error.name === "AbortError")
-      setState("idle", "Left run", "The shared run will end on its original timer.");
+      setState("idle", "Left run", joined ? "The shared run will end on its original timer." : "You left before a run began.");
+    else if (!joined) setState("error", "Unavailable", errors.unavailable);
     else setState("error", "Disconnected", "Telemetry stopped. Reconnect to check for an active session.");
   } finally {
     clearInterval(timer);
     for (const el of nodes.values()) el.dataset.active = "false";
     for (const cell of document.querySelectorAll('[data-field="state"]')) cell.textContent = "—";
+    // Nothing checks the stores once the stream has stopped.
+    for (const key of ["postgres", "redis", "api"]) nodes.get(key).querySelector("[data-value]").textContent = "—";
+    if (!samples.length) id("updated").textContent = "No samples";
     id("timer").hidden = !ended;
     id("timer").textContent = ended ? "00:00" : "—";
     button.textContent = ended ? "Start new run" : "Start or join run";
