@@ -1,6 +1,6 @@
 # Tour of the site and the pipeline
 
-What the [live site](https://flux-markets.vercel.app/) shows, how the Kafka pipeline behind it works, and what was measured. The C++ engine is a separate project in [engine/](../engine/README.md).
+What the [live site](https://flux-markets.vercel.app/) shows, how the separate Kafka pipeline works, and what was measured. The C++ engine is a separate project in [engine/](../engine/README.md).
 
 Markets and the pipeline cover BTC, ETH, SOL, XRP, DOGE, ADA, LINK, AVAX, LTC, SUI, XLM and DOT against USD on each of Coinbase, Kraken, Bitstamp and Bitfinex: 48 configured markets.
 
@@ -26,16 +26,16 @@ Markets and the pipeline cover BTC, ETH, SOL, XRP, DOGE, ADA, LINK, AVAX, LTC, S
   <figcaption>Seven delays for one simulated order on December 18, 2026. Flux selected the first disagreement before seeing how the books moved. Positive savings mean a lower cost than buying on Bitfinex alone.</figcaption>
 </figure>
 
-[Compare both routers on 12 markets](https://flux-markets.vercel.app/policy.html?view=all). Flux recorded two separate windows on December 18, 2026. In both runs, switching to a single exchange more often reduced the number of orders that trailed that exchange. In the first run it also reduced mean savings a little. In the second the change could be chance.
+[Compare both routers on 12 markets](https://flux-markets.vercel.app/policy.html?view=all). Flux recorded two separate windows on December 18, 2026. In both runs, switching to a single exchange more often reduced the number of orders that trailed that exchange. It could not raise that number, because an order that falls back to the single exchange ties with it. Mean savings were lower in both runs. In the first the fall is small and only just outside what chance could do. In the second it is well within it.
 
 | Start (UTC) | Complete comparisons | Losses, quote only → latency aware | Change in mean savings | 95% range |
 | --- | ---: | ---: | ---: | ---: |
-| [18:20](https://flux-markets.vercel.app/policy.html?view=risk) | 33,583 of 33,920 | 677 → 504 | −0.15¢ per order | −0.28¢ to −0.04¢ |
-| [21:51](https://flux-markets.vercel.app/policy.html?view=risk&run=repeat) | 32,909 of 33,984 | 1,744 → 981 | −1.43¢ per order | −9.4¢ to +7.0¢ |
+| [18:20](https://flux-markets.vercel.app/policy.html?view=risk) | 33,583 of 33,920 | 677 → 504 | −0.15¢ per order | −0.29¢ to −0.02¢ |
+| [21:51](https://flux-markets.vercel.app/policy.html?view=risk&run=repeat) | 32,909 of 33,984 | 1,744 → 981 | −1.43¢ per order | −9.8¢ to +7.7¢ |
 
 Each run covers three minutes per market. Sixteen scenarios share each snapshot, so `python3 -m scripts.policy_range` finds the range by drawing whole 30-second blocks. These are simulations on public depth with hypothetical fees and arrival times. [Check the method, raw observations and limits](ROUTING-BENCHMARK.md). Open [Heatmap](https://flux-markets.vercel.app/policy.html?view=matrix&run=repeat) to inspect an order, or [Risk test](https://flux-markets.vercel.app/policy.html?view=risk&run=repeat) to change how much downside the router tolerates.
 
-**Verify the numbers offline.** Run `make verify-routing` with Python 3.12+ and Node 22+. It recalculates both CSVs, verifies the 16 source hashes fixed before the repeat and replays two recorded orders. The [audit](ROUTING-BENCHMARK.md#verify-the-published-study) uses the original depth adapter from before the Bitfinex heartbeat fix and 15 unchanged source files. It needs only the standard libraries.
+**Verify the numbers offline.** Run `make verify-routing` with Python 3.12+ and Node 22+. The ranges come from the script above. The make command recalculates both CSVs, verifies the 16 source hashes fixed before the repeat and replays two recorded orders. The [audit](ROUTING-BENCHMARK.md#verify-the-published-study) uses the original depth adapter from before the Bitfinex heartbeat fix and 15 unchanged source files. It needs only the standard libraries.
 
 [Replay a recorded 5 BTC buy](https://flux-markets.vercel.app/study.html#replay). The split initially beat the best complete single-venue quote by **$22.80** after modeled fees. It led by **$4.52 at 250 ms** and trailed by **$4.02 at one second**. Select a bar, change the fee tier or set different delays by venue. This example uses public depth and a $1M prior volume assumption per exchange. No trades were placed.
 

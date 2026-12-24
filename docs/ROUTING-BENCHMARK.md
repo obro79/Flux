@@ -62,7 +62,16 @@ The router switched 2,152 times. Two switches lacked a complete comparison. Of t
 
 **How fast was the calculation?** Across the repeat’s 2,124 retained batches, reading the history and planning 16 orders in Chrome took 3.9 ms at the median, 8.2 ms at p95, 9.2 ms at p99 and 11.1 ms at the maximum. No retained batch consumed the first 250 ms deadline. These are wall times for the computation. Network delays and later browser stalls can still affect the books observed at arrival.
 
-**Could it be chance?** Rows next to each other in time are nearly the same, so `python3 -m scripts.policy_range` draws whole 30-second blocks within each market. The change in mean savings was −0.15¢ per order in the first run, with a 95% range of −0.28¢ to −0.04¢. In the repeat it was −1.43¢, with a range of −9.4¢ to +7.0¢, so that run cannot tell the change from zero. The drop in losses holds in both: 4 to 6 fewer per 1,000 orders, then 20 to 26. Some drop is expected, because the fallback cannot lose to itself. The range covers these three minutes per market only, not another day.
+**Could it be chance?** Orders close together in time are related: 16 share each snapshot, and a switch is often followed by another one a second later. So `python3 -m scripts.policy_range` draws whole 30-second blocks within each market.
+
+| | First run | Repeat |
+| --- | ---: | ---: |
+| Change in mean savings per order | −0.15¢ | −1.43¢ |
+| 95% range | −0.29¢ to −0.02¢ | −9.8¢ to +7.7¢ |
+| Losses avoided per 1,000 orders | 5.2 | 23.2 |
+| 95% range | 4.3 to 6.1 | 20.2 to 26.3 |
+
+The first run's fall in savings is only just outside what chance could do. The repeat cannot tell its change from zero, and most of its spread comes from ADA alone. Losses could not have risen, because the fallback cannot lose to itself, so only the size of that drop says something. With six blocks for each market the ranges are still a little narrow: a t range on the same blocks gave −0.30¢ to 0.00¢ and −12¢ to +9¢. They cover these 12 markets in these three minutes each, not other markets or another day.
 
 ## Verify the published study
 
@@ -145,7 +154,7 @@ The risk estimate is available at decision time. Changing its weight after looki
 
 At 1×, the [first recording](https://flux-markets.vercel.app/policy.html?view=risk&leave=1) stayed negative after every single-market omission. The repeat’s −1.434¢ became **+0.467¢ without DOGE**, **+0.279¢ without XRP** or **+0.277¢ without DOT**. Omitting ADA dropped it to **−6.227¢**. These checks expose how much a short sample depends on the assets present.
 
-Choose a market to repeat the calculation within that asset. For example, [DOGE](https://flux-markets.vercel.app/policy.html?view=risk&run=repeat&leave=1&asset=DOGE) has six consecutive 30-second blocks anchored to its own start time. Each row removes every decision in one block, including all of its selected order variations. The remaining rows still describe DOGE alone. The half-period filter can cut a block short. These overlapping comparisons are descriptive and cannot produce a confidence interval.
+Choose a market to repeat the calculation within that asset. For example, [DOGE](https://flux-markets.vercel.app/policy.html?view=risk&run=repeat&leave=1&asset=DOGE) has six consecutive 30-second blocks anchored to its own start time. Each row removes every decision in one block, including all of its selected order variations. The remaining rows still describe DOGE alone. The half-period filter can cut a block short. These rows are descriptive. For a range from the same kind of blocks, see [Could it be chance?](#repeat-at-2151-utc)
 
 ## Risk and timing checks
 

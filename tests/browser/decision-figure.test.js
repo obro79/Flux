@@ -2,7 +2,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { readFile } = require("node:fs/promises");
 
-test("both README figures match the verified receipt and its exported outcomes", async () => {
+test("both tour figures match the verified receipt and its exported outcomes", async () => {
   const { decisionFigures } = await import("../../scripts/decision_figure.mjs");
   const charts = await decisionFigures();
   assert.equal(charts.length, 2);

@@ -1,4 +1,4 @@
-// Rebuild the README figure from the same verified receipt as /study.html#decision.
+// Rebuild the tour's figures from the same verified receipt as /study.html#decision.
 import assert from "node:assert/strict";
 import { readFile, writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";

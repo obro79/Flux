@@ -2,10 +2,12 @@
 
     python3 -m scripts.policy_range
 
-Rows next to each other in time are nearly the same, and 16 orders share each
-snapshot, so single rows are not independent. This draws whole blocks of 30
-seconds instead, with replacement and within each market, and prints the middle
-95% of 4,000 draws. It can not tell what another day would bring.
+Orders close together in time are related: 16 share each snapshot, and a switch is
+often followed by another one a second later. So this does not draw single orders. It
+draws whole blocks of 30 seconds, with replacement and within each market, and prints
+the middle 95% of 4,000 draws. Each draw takes one block fewer than the market has.
+With as many as it has, six blocks would show too little spread, by a factor of
+sqrt(5/6). The range is about these markets and minutes, not others.
 """
 
 import csv
@@ -15,7 +17,7 @@ from collections import defaultdict
 from pathlib import Path
 
 WEB = Path(__file__).resolve().parent.parent / "web"
-SECONDS, DRAWS, WINDOW = 30, 4_000, 180
+SECONDS, DRAWS = 30, 4_000
 
 
 def blocks(path):
@@ -29,7 +31,7 @@ def blocks(path):
     for r in rows:
         old, new = float(r["currentSavings"]), float(r["awareSavings"])
         at = (int(r["asOf"]) - start[r["asset"]]) // (SECONDS * 1000)
-        block = markets[r["asset"]][min(at, WINDOW // SECONDS - 1)]
+        block = markets[r["asset"]][at]
         block[0] += 1
         block[1] += new - old
         block[2] += (new < 0) - (old < 0)
@@ -47,7 +49,7 @@ def main():
         markets = blocks(WEB / name)
         cents, losses = [], []
         for _ in range(DRAWS):
-            drawn = [b for market in markets for b in random.choices(market, k=len(market))]
+            drawn = [b for market in markets for b in random.choices(market, k=len(market) - 1)]
             orders = sum(b[0] for b in drawn)
             cents.append(100 * sum(b[1] for b in drawn) / orders)
             losses.append(1000 * sum(b[2] for b in drawn) / orders)

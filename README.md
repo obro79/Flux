@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/obro79/Flux/actions/workflows/ci.yml/badge.svg)](https://github.com/obro79/Flux/actions/workflows/ci.yml)
 
-A market data engine and a small exchange in C++20, built to lose a machine and carry on. No libraries.
+A market data engine and a small exchange in C++20, with no third-party libraries. Both come back from their logs after a crash. The exchange can also run on two machines, and goes on when it loses one.
 
-**Start here: [engine/](engine/README.md)** · [Design notes](engine/DESIGN.md) · [How it was built](engine/HOW-IT-WAS-BUILT.md)
+**Start here: [engine/](engine/README.md)** · [Design notes](engine/DESIGN.md)
 
 ```
  feed A ──► recorder A ──► log A ──┐
@@ -14,36 +14,37 @@ A market data engine and a small exchange in C++20, built to lose a machine and 
  traders ◄──► exchange ──► one log on two machines ──► matching core ──► reports and prices
 ```
 
-Every input goes into a numbered log before anything is answered. Everything else can be rebuilt from that log, and the tests check that it is: they kill, freeze, cut off and damage the real programs while they run.
+Every market message and every order goes into a numbered log before anyone hears its result, and the rest can be rebuilt from that log. A third program votes, so the two machines never both lead. The tests kill, freeze, cut off and damage the real programs while they run, and bugs are planted to see if the tests notice.
 
 | What | Result |
 |---|---|
-| Replay of real market messages, an answer after each | 2.6 million a second on one core |
-| Matching core alone | 18 million accepted commands a second on one core |
-| Order sent until its report, exchange on one machine | half within 50 µs, 99% within 84 µs |
-| The same with a copy on a second machine first, in memory | half within 111 µs, 99% within 176 µs |
-| Leading machine killed until a trader hears from the other | 0.25 s, at worst 0.28 s in 40 kills |
+| Replay of 14 minutes of real messages (not in this repo), an answer after each | 2.6 million a second on one core |
+| Matching core alone, no network or log | 18 million orders, cancels and changes a second on one core |
+| Order sent until its report, one machine, on disk up to a second later | half within 50 µs, 99% within 84 µs |
+| The same, once a second machine also has it in memory | half within 111 µs, 99% within 176 µs |
+| The same, once both machines have it on disk | half within 16 ms, 99% within 24 ms |
+| Leading machine killed until a trader hears from the other, orders on disk | 0.25 s, of which 0.2 s is a set wait. At worst 0.28 s in 40 kills |
 
-All on one laptop, with both "machines" on it, so the time on a cable is missing. The [engine page](engine/README.md#speed) has the conditions, the commands and the slower cases.
+All on one laptop, with both "machines" on it, so the time on a cable is missing. The engine has never run on two real computers or on a live exchange feed, and it does not trade. [Conditions and commands](engine/README.md#speed).
 
-It does not trade, it has never run on two real computers, and AI agents wrote nearly all of the code. [How it was built](engine/HOW-IT-WAS-BUILT.md) says who did what.
+AI agents wrote and reviewed nearly all of the code. Owen Fisher chose the goal and directed them. [How it was built](engine/HOW-IT-WAS-BUILT.md) says what the reviews found and what they missed.
 
 ```sh
 cd engine
-make -j4 all tests && make check   # needs clang and make. On Linux add CXX=clang++
-make demo                          # a page on 127.0.0.1:8600 with buttons that kill things
+make -j4 all tests && make check   # needs clang. On Linux add CXX=clang++ to each make
+make demo                          # needs Python 3.12 too. Kill the recorders and the engine on 127.0.0.1:8600
 ```
 
 ## The site and the pipeline
 
-Flux began as a [live market site](https://flux-markets.vercel.app/) for 12 coins on four exchanges, in Python and JavaScript. It does not use the C++ engine.
+Flux began as a Python and Kafka pipeline for market data. Later it got a [live market site](https://flux-markets.vercel.app/) in JavaScript, for 12 coins on four exchanges. Neither uses the C++ engine.
 
 [![The Flux site: BTC prices, exchange spreads, the order book and the trade tape](web/preview.png)](https://flux-markets.vercel.app/?asset=BTC&venue=coinbase&minutes=5&studies=ema,volume,spread)
 
 - **[Take the tour](docs/TOUR.md)**: charts, order books, replay, and what was measured.
 - **[Kafka pipeline](docs/ARCHITECTURE.md)**: trades become candles in PostgreSQL and quotes in Redis. A [killed worker](docs/RECOVERY.md) replays its messages and stores each candle once.
-- **[Routing study](docs/ROUTING-BENCHMARK.md)**: does splitting an order over exchanges still pay after a delay? A more careful router lost to the best single exchange less often in both runs (677 → 504 and 1,744 → 981 of about 33,000 simulated orders each). It did not save more on average: −0.15¢ an order in the first run, and in the second a change that could be chance (−9.4¢ to +7.0¢). These are simulations, with no orders sent.
+- **[Routing study](docs/ROUTING-BENCHMARK.md)**: when should a router give up splitting an order, because prices may move before it arrives? In two simulations of about 33,000 orders each, a more careful router lost to the best single exchange less often (677 → 504 and 1,744 → 981). It could not lose more often, because it falls back to that exchange. There is no sign that it saved more on average.
 
-To run the site's replay offline, with [uv](https://docs.astral.sh/uv/) installed: `make demo`. The rest is in the [tour](docs/TOUR.md#run-the-pipeline-locally).
+For a replay page that works offline, run `make demo` in the top folder, not in `engine`. It needs [uv](https://docs.astral.sh/uv/). The rest is in the [tour](docs/TOUR.md#run-the-pipeline-locally).
 
-Built by [Owen Fisher](https://github.com/obro79) · [MIT](LICENSE)
+[Owen Fisher](https://github.com/obro79) · [MIT](LICENSE)
