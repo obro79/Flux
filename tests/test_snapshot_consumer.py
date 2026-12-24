@@ -32,7 +32,6 @@ def test_snapshot_metrics_count_skips_evictions_and_failed_writes_once():
     worker.group_id = group
     worker.recent = RecentTrades(capacity=2)
     worker.redis = AsyncMock()
-    worker._processing = True
     first = Trade(
         exchange="custom-feed",
         product_id="BTC-USD",

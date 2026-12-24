@@ -257,9 +257,3 @@ class Database:
             )
             columns = [desc[0] for desc in cursor.description]
             return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
-
-
-if __name__ == "__main__":
-    db = Database()
-    print("Connected to database successfully.")
-    db.disconnect()

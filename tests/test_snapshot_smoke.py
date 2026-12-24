@@ -61,7 +61,7 @@ def test_production_snapshot_batches_with_in_memory_transport(monkeypatch):
     monkeypatch.setattr(smoke.IndicatorEngineConsumer, "publish_to_redis", save)
     workers = {
         "raw": smoke.RawConsumer(group_id=topic + "_raw"),
-        "indicator": smoke.IndicatorEngineConsumer(group_id=topic + "_indicator", use_catalog=True),
+        "indicator": smoke.IndicatorEngineConsumer(group_id=topic + "_indicator"),
     }
     sent = []
 

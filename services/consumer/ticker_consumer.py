@@ -90,11 +90,3 @@ class TickerConsumer(BaseConsumer):
     async def on_stop(self) -> None:
         # Unfinished minutes keep their Kafka offsets pinned for replay.
         self.db.disconnect()
-
-
-async def main() -> None:
-    await TickerConsumer().run()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())
