@@ -20,13 +20,9 @@ class RecentTrades:
     def __init__(self, capacity: int = 65_536) -> None:
         if isinstance(capacity, bool) or not isinstance(capacity, int) or capacity < 1:
             raise ValueError("capacity must be a positive integer")
-        self._capacity = capacity
+        self.capacity = capacity
         self._entries: OrderedDict[TradeKey, Fingerprint] = OrderedDict()
         self.evictions = 0
-
-    @property
-    def capacity(self) -> int:
-        return self._capacity
 
     def __len__(self) -> int:
         return len(self._entries)
