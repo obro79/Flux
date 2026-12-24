@@ -23,7 +23,7 @@ BURST = 10  # Seconds a faster rate lasts.
 FEEDS = {"A": "A", "B": "B", "both": "AB"}
 
 GAP, PER_MINUTE = 0.25, 40  # Limits on presses, for everybody together.
-LINES = 30  # History lines kept, newest first. page.html says this number too.
+LINES = 30  # History lines kept, newest first. More only while the oldest still waits for its proof.
 IDLE = 30  # Seconds without a viewer before everything stops.
 SILENT_MS = 1000  # A recorder this long without a real message is not saving. One comes every 0.5 ms.
 OLD_MS = 500  # A price this old is not called current.
@@ -66,7 +66,7 @@ class Stage:
         self.check = None  # The newest check of this run that worked.
         self.told = 0  # Losses of this run that some history line already accounts for.
         self.busy = {}  # What is broken now: part -> the fault that broke it.
-        self.faults = collections.deque(maxlen=LINES)
+        self.faults = collections.deque()  # The history.
         self.made = 0
         self.presses = collections.deque(maxlen=PER_MINUTE)
         self.rate = NORMAL
@@ -88,7 +88,7 @@ class Stage:
                 raise Refused("That was very quick. Try again.")
             if len(self.presses) == PER_MINUTE and now - self.presses[0] < 60:
                 raise Refused("That is a lot of breaking. Wait a minute, then carry on.")
-            if len(self.faults) == LINES and self.faults[-1]["step"] != "done":
+            if len(self.faults) >= LINES and self.faults[-1]["step"] != "done":
                 raise Refused("The checker has fallen behind. Try again in a moment.")
             if what in FEED_FAULTS and to in FEEDS:
                 parts, job = tuple(FEEDS[to]), drop if what == "drop" else cut
@@ -115,6 +115,8 @@ class Stage:
             for f in others:  # A loss can then name everything it could be due to.
                 f["with"].append(self.made)
             self.faults.appendleft(fault)
+            while len(self.faults) > LINES and self.faults[-1]["step"] == "done":
+                self.faults.pop()
             for p in parts:
                 self.busy[p] = fault
             if job:
@@ -158,14 +160,14 @@ class Stage:
 
     def burst(self, run, fault):
         self.set_rate(run, RATES[fault["to"]])
-        fault["fastest"], fault["worst_ms"] = 0, 0.0
+        fault["fastest"] = 0
         end = time.monotonic() + BURST
         while time.monotonic() < end:
             if run.ended.wait(0.2):
                 raise Ended
             fault["fastest"] = max(fault["fastest"], *(self.state.get("saving") or [0]))
-            if set(self.busy) == {"speed"}:  # A delay something else caused is not this fault's.
-                fault["worst_ms"] = max(fault["worst_ms"], self.state.get("behind_ms") or 0)
+            if (late := self.state.get("behind_ms")) is not None:  # Whatever caused it. The line names what overlapped.
+                fault["worst_ms"] = max(fault.get("worst_ms", 0), late)
         self.set_rate(run, NORMAL)
 
     def set_rate(self, run, rate):
@@ -309,11 +311,19 @@ class Stage:
         # A message can look lost when one recorder has not got to it yet. So let
         # both catch up, and look again before saying it.
         if new and new["missing"] > (self.check["missing"] if self.check else 0):
+            before = self.holes(run)
             catch_up(run)
             new = self.verify(run)
+            if self.holes(run) != before:  # A new one. The other copy may still be on its way, so ask the next check.
+                new = None
         if new:
             self.accept(new)
         return time.monotonic() - began
+
+    @staticmethod
+    def holes(run):
+        """How many message numbers each recorder has jumped over so far."""
+        return [log.skipped for log in run.read().values()]
 
     def accept(self, new):
         with self.lock:

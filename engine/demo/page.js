@@ -45,7 +45,8 @@ const TOGETHER = {
   returning: ["mend", "Both recorders are coming back."],
 };
 
-const UNREAD = ["bad", "The checker has not finished a check lately, so we cannot say if anything was lost."];
+// FRESH in stage.py is these 15 seconds. The checker may be stuck, or no messages may be coming. We do not know which.
+const UNREAD = ["bad", "No finished check covers the last 15 seconds, so we cannot say if anything was lost."];
 function problems(s) {
   const { A, B, engine } = s.parts;
   const out = [];
@@ -119,9 +120,9 @@ function showPart(part, state) {
 // The history.
 
 const WHY = {
-  exchange: "The pretend exchange stopped by itself, so a fresh run was started",
-  saver: "A helper program stopped by itself, so a fresh run was started",
-  reader: "This page could not read a recording, so a fresh run was started",
+  exchange: "The pretend exchange stopped by itself, so this run ended",
+  saver: "A helper program stopped by itself, so this run ended",
+  reader: "This page could not read a recording, so this run ended",
 };
 function title(f) {
   const feeds = f.to === "both" ? "both feeds" : `feed ${f.to}`;
@@ -146,7 +147,7 @@ function recovery(f) {
   if (f.what === "rate")
     return f.step === "broken"
       ? "Running now."
-      : `Ran for 10 seconds. The most a recorder saved in a second was ${whole(f.fastest)}. The furthest behind we saw the engine was ${span(f.worst_ms)}.`;
+      : `Ran for 10 seconds. The most a recorder saved in a second was ${whole(f.fastest)}.${known(f.worst_ms) ? ` The furthest behind we saw the engine was ${span(f.worst_ms)}.` : ""}`;
   if (f.what === "drop") {
     if (f.noticed_ms) return `Noticed after ${span(f.noticed_ms)}.`;
     return f.step === "broken" ? "Waiting for the engine to notice." : "The engine had not noticed after 3 seconds.";
@@ -208,17 +209,17 @@ function showFaults(unread) {
 // Numbers, prices and the delay chart.
 
 function showTally(s, sure = s.sure) {
-  const t = s.total;
-  if (!t || (s.age_s === undefined && !t.sent)) return;
-  put($("sent"), whole(t.sent));
-  put($("lost"), whole(t.lost));
-  put($("wrong"), whole(t.wrong));
+  const t = s.total ?? {};
+  // A server that was just started has counted nothing. A zero would be a claim, and so would the last server's numbers.
+  const counted = s.age_s !== undefined || t.sent > 0;
+  for (const id of ["sent", "lost", "wrong"]) put($(id), counted ? whole(t[id]) : "–");
   // A green zero means a fresh check covers everything that broke.
   $("lost").dataset.tone = t.lost ? "bad" : sure ? "good" : "old";
   $("wrong").dataset.tone = t.wrong ? "bad" : sure ? "good" : "old";
   const age = s.age_s === undefined ? "" : `Everything up to ${s.age_s.toFixed(0)} s ago is checked. `;
+  const checked = counted ? `${age}${whole(t.answers)} answers worked out again so far.` : "Waiting for the first check.";
   const gap = t.unsure ? ` The end of ${t.unsure === 1 ? "one earlier run" : `${t.unsure} earlier runs`} could not be checked, so messages may have been lost there.` : "";
-  put($("checked"), `${age}${whole(t.answers)} answers worked out again so far.${gap}`);
+  put($("checked"), checked + gap);
 }
 
 function rows(body, levels) {
