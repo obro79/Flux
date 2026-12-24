@@ -182,6 +182,10 @@ websocat 'ws://localhost:8000/indicators/ETH-USD?exchange=kraken'
 
 History supports `1m`, `5m`, `15m` and `1h` in UTC. Pass the oldest returned timestamp as the exclusive `before` cursor. Empty minutes stay empty and the latest rollup can be partial. The [dashboard](monitoring/grafana/provisioning/dashboards/pipeline.json) has 31 panels for feed health, candle decisions, batch and commit latency, replay offsets, API performance and WebSocket load. [Eleven alert rules](monitoring/alerts.yml) cover service and data failures. The [telemetry guide](docs/TELEMETRY.md) explains how to separate a quiet feed from a stuck Kafka write.
 
+## C++ engine
+
+[engine/](engine/README.md) is a separate C++20 project with no libraries: a market data engine and a small exchange, both rebuilt from a numbered log after a crash. Its tests kill, cut, freeze and damage the real programs. It runs on one machine and is not part of the live site. The [design notes](engine/DESIGN.md) say what was chosen, what was rejected and what each choice costs.
+
 ## Verification
 
 ```sh

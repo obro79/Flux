@@ -1,0 +1,124 @@
+"""Breaks the exchange on two machines one line at a time, and checks that sim_safe notices.
+
+    python3 tests/safe_bugs.py             every bug
+    python3 tests/safe_bugs.py login time  only bugs whose name has one of these words
+
+Each bug replaces one piece of text in a copy of src/. sim_safe must fail within 5,000
+runs of one of its parts. Prints how many runs that took and which check it was.
+For the program around the Node, one test of safe.py must fail.
+"""
+
+# ruff: noqa: E501  A table of source lines reads best with one line for each.
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+HERE = Path(__file__).parent
+RUNS = "5000"  # Of each part of sim_safe.
+SAFE, VENUE, FEED, PAIR = "safe.hpp", "venue.hpp", "feed.hpp", "pair.hpp"
+BUGS = [
+    ("tells what is not released yet", SAFE, "std::min(pair_.released(), applied_ + at_once_)", "std::min(speaks() ? pair_.last() : pair_.released(), applied_ + at_once_)"),
+    ("counts only what has happened, not what is on its way", SAFE, "return pair_.newest_from(trader); }", "return VenueNode::newest(trader); }"),
+    ("stops when it has caught up only in part", SAFE, "return w.wake_at(w.now());  // More to do", "return w.wake_at(INT64_MAX);  // More to do"),
+    ("speaks as soon as it won", SAFE, "return mine_ && session() == mine_;", "return mine_;"),
+    ("an old leader tells a trader that the log lost a report", SAFE, "if (speaks() && !knows_more)", "if (speaks())"),
+    ("prices carry the time now", SAFE, "return pair_.sure_at(w.now());", "return w.now();"),
+    ("sure while alone, before the witness agreed", PAIR, "return alone() && agreed_ ? now", "return alone() ? now"),
+    ("time from its own clock only", VENUE, "std::max({w.now(), newest_t_ + 1, after + 1})", "w.now()"),
+    ("time not after what is still on its way", SAFE, "pair_.last() ? command(pair_.last()).t : 0", "0"),
+    ("welcome before the login is released", VENUE, "        return put_forward(w, c);\n      }\n      t.at", "        put_forward(w, c), t.asks = 0;\n      }\n      t.at"),
+    ("takes orders while a new program's login is on its way", VENUE, "if (t.asks || c.id <= newest(c.trader)) return;", "if (c.id <= newest(c.trader)) return;"),
+    ("a login that is in the log twice replaces itself", VENUE, "    if (login.program == t.program || t.replaced.contains(login.program)) return;\n", ""),
+    ("the first of two logins on their way lets in the second", VENUE, "if (t.asks && c.t == t.login)", "if (t.asks && c.act == Act::Login)"),
+    ("a login lost with the lead is waited for", VENUE, "    for (auto& t : trader_) t.asks = 0;\n", ""),
+    ("a trader stays with one machine", FEED, "    if (asked_) next_machine();", ""),
+    ("a trader with nothing to do does not notice a dead machine", FEED, "    if (asked_) next_machine();  // Asked here, and was not let in.\n    login(w, asked_ || busy());", "    if (lost_) next_machine();\n    login(w, lost_ || busy());"),
+    ("a follower goes back to an older session", FEED, "    if (h.session < session_.name) return;", "    if (h.session == session_.previous && h.session) return;"),
+    ("a follower keeps the old machine's clock", FEED, "    timed_ = false;  //", "    //"),
+    ("a machine answers for a session that is not its own", VENUE, "      live_ = !old;", "      if (!old) live_ = true;"),
+    ("a machine that follows answers questions", VENUE, "      live_ = !old;", "      live_ = true;"),
+    ("a machine without syncs trusts its disk after a restart", "../tests/sim_safe.cpp", "if (i < 2 && set.memory && std::exchange(restarted[kExchange + i], false)) return disks++, 0;", ""),
+    ("a blank disk vouches for a leader it had replaced", PAIR, "if (!m.blank) asked_at_ =", "asked_at_ ="),
+    ("a trader with a newer report of the same session is told that the log lost it", SAFE, "i64(c.target) >= session()", "i64(c.target) > session()"),
+    ("sure while the note says either", PAIR, "return alone() && agreed_ ? now", "return agreed_ ? now"),
+    ("a machine that lost the lead goes on welcoming traders", SAFE, "      mine_ = 0;\n", ""),
+    ("an order that was dropped can not come again", "pair_log.hpp", "newest_[log_.back().client] = log_.back().n - 1;", ""),
+    ("without syncs, confirms what is still inside the program", "pair_files.hpp", "    write_out();\n    if (!disk_) return;", "    if (!disk_) return;\n    write_out();"),
+]  # fmt: skip
+
+PROGRAM, DOOR = "safe.cpp", "venue_net.hpp"
+REAL = [
+    ("answers before the disk has it", PROGRAM, "|| rejoin, !memory);", "|| rejoin, false);", "power"),
+    ("after a restart, uses a journal that was not synced", PROGRAM, "lost = text != now && std::filesystem::exists(journal);", "", "no_power"),
+    ("answers about prices for any session", PROGRAM, "return c.t == mine;", "return true;", "cut"),
+    ("hangs up on a trader whose login is on its way", PROGRAM, "if (!venue.keeps(from, c))", "if (!venue.logged_in(from, c))", "cut"),
+    ("hangs up without saying why", SAFE, "tell(w, from, c.trader, What::Refused, Why::NotLoggedIn);", "return;", "cut"),
+    ("prices carry the time now, for real", SAFE, "return pair_.sure_at(w.now());", "return w.now();", "cut"),
+    ("the released log starts again from nothing", PROGRAM, "    while (log.seq() < venue.applied())", "    while (false)", "cut"),
+    ("keeps a connection that is not logged in", PROGRAM, "    if (!venue.keeps(from, c)) throw std::invalid_argument(\"not logged in\");\n", "", "cut"),
+    ("prices on one line only", PROGRAM, "    if (to == kLineA) door.flush();", "    if (to == kLineB) return;\n    if (to == kLineA) door.flush();", "cut"),
+    ("a synced journal still counts as not synced", PROGRAM, "  if (!memory) std::filesystem::remove(dir + \"/not-synced\");", "", "synced"),
+    ("a second start changes the folder before it is refused", PROGRAM, "  const Lock only(dir,", "  if (false) Lock(dir,", "synced"),
+    ("a new leader can not begin when the log is full", SAFE, "stored(c), is_session_mark(c));", "stored(c));", "full"),
+    ("does not mind the journal of another machine", PAIR, "if (state_.whose != me_) throw", "if (false) throw", "swapped"),
+    ("lets in one trader for each round", DOOR, "n < kAtOnce && (fd =", "n < 1 && (fd =", "crowd"),
+]  # fmt: skip
+
+
+def plant(name, file, right, wrong, *programs):
+    """A copy of the engine with one bug in it."""
+    box = Path(tempfile.mkdtemp(prefix="flux-safe-bug-"))
+    for part in ("src", "tests"):
+        shutil.copytree(HERE.parent / part, box / part)
+    shutil.copy(HERE.parent / "Makefile", box)
+    text = (box / "src" / file).read_text()
+    assert text.count(right) == 1, f"{name}: the text to replace is there {text.count(right)} times"
+    (box / "src" / file).write_text(text.replace(right, wrong))
+    # Without -Werror: a planted bug often leaves something unused.
+    flags = "FLAGS=-std=c++20 -O2 -pthread -march=native -w"
+    subprocess.run(["make", "-s", "-j4", flags, *(f"build/{p}" for p in programs)], cwd=box, check=True)
+    return box
+
+
+def found(box):
+    """What failed first, and after how many runs of that part."""
+    with subprocess.Popen(
+        [box / "build/sim_safe", "--runs", RUNS], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+    ) as p:
+        for line in p.stdout:
+            if hit := re.search(r"^(.*?)(?:: seed (\d+))? FAILS: (.*)", line):
+                p.kill()  # It would go on to cut the failure down.
+                return f"{hit[1]}, run {int(hit[2] or 1):,}: {hit[3]}"
+            if "crashed while" in line:
+                return "crashed"
+    return None
+
+
+def found_for_real(box, test):
+    ran = subprocess.run([sys.executable, "-B", box / "tests/safe.py", test], capture_output=True, text=True)
+    for kept in re.findall(r"kept (.*)", ran.stdout):
+        shutil.rmtree(kept)
+    why = json.loads(ran.stdout.splitlines()[0]).get("why", "") if ran.stdout else "it did not run"
+    return ran.returncode and f"safe.py {test}: {why[:130]}"
+
+
+def main():
+    bugs = [b for b in BUGS + REAL if not sys.argv[1:] or any(word in b[0] for word in sys.argv[1:])]
+    missed = 0
+    for name, file, right, wrong, *test in bugs:
+        programs = ("safe", "pair", "venue", "venue_client") if test else ("sim_safe",)
+        box = plant(name, file, right, wrong, *programs)
+        said = found_for_real(box, *test) if test else found(box)
+        shutil.rmtree(box)
+        missed += not said
+        print(f"{name}\n    {said or 'NOT FOUND'}", flush=True)
+    print(f"{len(bugs) - missed} of {len(bugs)} found")
+    return missed
+
+
+if __name__ == "__main__":
+    sys.exit(main() != 0)
