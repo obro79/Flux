@@ -112,3 +112,10 @@ def test_subscription_failure_never_marks_connection_ready(monkeypatch, error):
         asyncio.run(anext(venue.messages()))
     assert sample("ws_connected") == 0
     connect.return_value.__aexit__.assert_awaited_once()
+
+
+def test_coinbase_frame_with_a_non_object_event_is_counted():
+    before = sample("invalid_frames_total", "coinbase") or 0
+    frame = {"channel": "market_trades", "timestamp": "2026-01-01T00:00:00Z", "events": [5]}
+    assert VENUES["coinbase"]().parse(json.dumps(frame)) is None
+    assert sample("invalid_frames_total", "coinbase") == before + 1

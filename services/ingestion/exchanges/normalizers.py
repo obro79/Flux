@@ -49,8 +49,6 @@ def normalize_coinbase_message(payload: Mapping[str, Any]) -> MarketTradeMessage
         return None
     events = []
     for event in payload["events"]:
-        if not isinstance(event, Mapping):
-            continue
         trades = _trades(event["trades"], exchange="coinbase")
         if trades:
             events.append(Event(type=event.get("type", "update"), trades=trades))
