@@ -48,6 +48,18 @@ def validate_record_times(msg: MarketTradeMessage, timestamp_ms: int | None) -> 
 
 
 class BaseConsumer(aiokafka.ConsumerRebalanceListener):
+    """Read trades in batches: process every record, flush, then commit the offsets that are safe."""
+
+    # Set for each record, so process_trade() can tie a trade to its offset.
+    current_partition: aiokafka.TopicPartition
+    _record: aiokafka.ConsumerRecord
+    # Replaced on every new assignment.
+    _offsets: OffsetTracker
+    # None while partitions are being reassigned. A lag sample that spans a change is dropped.
+    _lag_generation: object | None = object()
+    _processing = False
+    _revoked = False
+
     def __init__(
         self,
         group_id: str,
@@ -85,9 +97,6 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
                 logger.exception("Failed to sample consumer lag")
             await asyncio.sleep(5)
 
-    # An assignment can return to this worker while a previous sample is awaiting Kafka.
-    _lag_generation: object | None = object()
-
     async def update_lag_metrics(self) -> None:
         generation = self._lag_generation
         if generation is None:
@@ -111,33 +120,18 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
             ).set(lag)
 
     @staticmethod
-    def decode_message_value(value: bytes | None) -> dict | None:
-        if value is None:
-            return None
-        return json.loads(value)
-
-    @staticmethod
     def exchange_label(exchange: str) -> str:
         """Limit Prometheus series without changing the market's storage key."""
         return exchange if exchange in METRIC_EXCHANGES else "unknown"
 
     @staticmethod
-    def extract_exchange(payload: dict | bytes | None) -> str:
-        if isinstance(payload, bytes):
-            try:
-                payload = BaseConsumer.decode_message_value(payload)
-            except Exception:
-                return "unknown"
-        if not isinstance(payload, dict):
+    def extract_exchange(raw: bytes) -> str:
+        """Best guess for the metrics and dead letter of a record that failed validation."""
+        try:
+            exchange = json.loads(raw)["exchange"]
+        except (ValueError, KeyError, TypeError, RecursionError):
             return "unknown"
-        exchange = payload.get("exchange")
-        if isinstance(exchange, str) and exchange:
-            return exchange
-        return "unknown"
-
-    _record: aiokafka.ConsumerRecord | None = None
-    _processing = False
-    _revoked = False
+        return exchange if isinstance(exchange, str) and exchange else "unknown"
 
     def defer_until_durable(self, key: Hashable) -> None:
         """Hold back this partition's commits to the current record until mark_durable(key)."""
@@ -171,63 +165,68 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
         if self._revoked:
             raise RuntimeError("Kafka assignment changed during processing; restart for replay")
 
-    _sample_age = False
-
-    async def _handle_record(self, message: aiokafka.ConsumerRecord) -> None:
-        if message.value is None:
-            return  # Kafka tombstone
+    async def _parse(self, record: aiokafka.ConsumerRecord) -> MarketTradeMessage | None:
+        """Return a valid message, or None for a tombstone or a record sent to the dead letter queue."""
+        if record.value is None:
+            return None
         try:
-            payload = self.decode_message_value(message.value)
-            msg = MarketTradeMessage.model_validate(payload)
-            validate_record_times(msg, message.timestamp)
+            message = MarketTradeMessage.model_validate(json.loads(record.value))
+            validate_record_times(message, record.timestamp)
         except (ValueError, RecursionError, OverflowError) as exc:
-            exchange = self.extract_exchange(message.value)
-            await publish_to_dlq(self.dlq_producer, message, exc, exchange=exchange)
+            exchange = self.extract_exchange(record.value)
+            await publish_to_dlq(self.dlq_producer, record, exc, exchange=exchange)
             dlq_messages_total.labels(
                 consumer_group=self.group_id,
-                topic=message.topic,
+                topic=record.topic,
                 error_type=type(exc).__name__,
                 exchange=self.exchange_label(exchange),
             ).inc()
-            return
-
+            return None
         messages_consumed_total.labels(
             consumer_group=self.group_id,
-            topic=message.topic,
-            exchange=self.exchange_label(msg.exchange),
+            topic=record.topic,
+            exchange=self.exchange_label(message.exchange),
         ).inc()
-        if self._sample_age:
-            self._sample_age = False
-            age = time() - msg.events[0].trades[0].time.timestamp()
-            if age < 0:
-                consumer_future_events_total.labels(self.group_id).inc()
-            consumer_event_age_seconds.labels(self.group_id).observe(max(0.0, age))
+        return message
 
-        for event in msg.events:
-            for trade in event.trades:
-                await self.process_trade(trade)
+    def _observe_age(self, message: MarketTradeMessage) -> None:
+        age = time() - message.events[0].trades[0].time.timestamp()
+        if age < 0:
+            consumer_future_events_total.labels(self.group_id).inc()
+        consumer_event_age_seconds.labels(self.group_id).observe(max(0.0, age))
 
-    async def _process_batch(self, batch: dict) -> None:
-        started = perf_counter()
-        self._processing = True
-        for tp, records in batch.items():
-            self.current_partition = tp
-            self._sample_age = True
-            for record in records:
-                self._record = record
-                await self._handle_record(record)
-                self._check_assignment()
-                self._offsets.processed[tp] = record.offset + 1
-                self._record = None
+    async def _process_partition(self, partition: aiokafka.TopicPartition, records: list) -> None:
+        self.current_partition = partition
+        age_observed = False
+        for record in records:
+            self._record = record
+            message = await self._parse(record)
+            if message is not None:
+                if not age_observed:
+                    self._observe_age(message)
+                    age_observed = True
+                for event in message.events:
+                    for trade in event.trades:
+                        await self.process_trade(trade)
+            self._check_assignment()
+            self._offsets.processed[partition] = record.offset + 1
 
-        await self.on_batch_end()
-        self._check_assignment()
+    async def _commit_safe_offsets(self) -> None:
         offsets = self._offsets.committable()
         if offsets:
             with consumer_commit_duration_seconds.labels(self.group_id).time():
                 await self.consumer.commit(offsets)
             self._check_assignment()
             self._offsets.committed.update(offsets)
+
+    async def _process_batch(self, batch: dict) -> None:
+        started = perf_counter()
+        self._processing = True
+        for partition, records in batch.items():
+            await self._process_partition(partition, records)
+        await self.on_batch_end()
+        self._check_assignment()
+        await self._commit_safe_offsets()
         self._processing = False
         if batch:
             consumer_batch_duration_seconds.labels(self.group_id).observe(perf_counter() - started)
