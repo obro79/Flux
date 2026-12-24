@@ -283,13 +283,14 @@ function renderPlot() {
   if (!ready)
     setText(
       $("placeholder"),
-      failed ? "History unavailable. Waiting for trades…" : "Loading market history…",
+      !failed ? "Loading market history…"
+        : "History unavailable. " + (connected() ? "Waiting for trades…" : "No exchange connected. Retrying…"),
     );
   const retry = $("retryHistory");
   const busy = failed && data.refreshingHistory;
   const detail = chart.setBars(bars);
   let notice = snapshot && bars.length === 1 ? "One candle available" : detail;
-  if (failed) notice = snapshot ? "History refresh delayed" : "Session only";
+  if (failed) notice = snapshot ? "History refresh delayed" : bars.length ? "Session only" : "No history";
   if (bars.some((bar) => bar.partial)) notice = "Partial candle · history gap";
   setText($("chartNotice"), busy ? "Refreshing history…" : notice);
   if (!failed && document.activeElement === retry) $("chart").focus({ preventScroll: true });
@@ -372,7 +373,7 @@ function renderVenues() {
   setText(
     $("gapTitle"),
     prices.length > 1
-      ? formatPriceGap(Math.max(...prices), Math.min(...prices), asset, "$") + " price gap"
+      ? formatPriceGap(Math.max(...prices), Math.min(...prices), asset, "$") + " last-price gap"
       : prices.length
         ? "One current price"
         : "Awaiting prices",
@@ -440,7 +441,9 @@ function renderTape() {
   if (empty) {
     previousRows.clear();
     previousMax = 0;
-    list.innerHTML = '<div class="empty">Waiting for ' + asset + " trades…</div>";
+    list.innerHTML = connected()
+      ? '<div class="empty">Waiting for ' + asset + " trades…</div>"
+      : '<div class="empty">No exchange connected. Retrying…</div>';
     return;
   }
   if (!previousRows.size) list.replaceChildren();
@@ -724,7 +727,7 @@ function bindActions() {
   $("about").onclick = () =>
     showSheet(
       "About Flux",
-      "<p>Flux shows spot trades in US dollars. Choose an exchange to change the chart. The tape combines all venues unless you filter it. Depth shows the visible levels of the selected exchange only. It can reset when the connection drops. Green marks buyer-initiated trades and red marks seller-initiated trades.</p><p>Pause the tape to hold a sample. Replay or download up to 4,096 trades from this tab. Your CSV stays in the browser. Replay opens a synthetic example when you launch it from the navigation.</p><p>This site uses public exchange sockets and cached snapshots. Prices can be delayed. Gaps can occur during reconnects and at the boundary between snapshots and live trades.</p><p><a href='/pipeline.html'>Start a three-minute Kafka run</a> to watch the backend process a separate stream of public trades. Benchmarks and the crash test are recorded locally. <a href='https://github.com/obro79/Flux' target='_blank' rel='noreferrer'>View Flux on GitHub</a></p>",
+      "<p>Flux shows spot trades in US dollars. Choose an exchange to change the chart. The tape combines all venues unless you filter it. Depth shows the visible levels of the selected exchange only. It can reset when the connection drops. Green marks buyer-initiated trades and red marks seller-initiated trades.</p><p>Pause the tape to hold a sample. Replay or download up to 4,096 trades from this tab. Your CSV stays in the browser. Replay opens a synthetic example when you launch it from the navigation.</p><p>This site uses public exchange sockets and cached snapshots. Prices can be delayed. Gaps can occur during reconnects and at the boundary between snapshots and live trades.</p><p><a href='/pipeline.html'>Start a three-minute Kafka run</a> to watch the backend process a separate stream of public trades. Benchmarks and the crash test are recordings. Router and Market impact are simulations, and no order is ever sent. <a href='https://github.com/obro79/Flux' target='_blank' rel='noreferrer'>View Flux on GitHub</a></p>",
     );
 }
 
@@ -763,6 +766,8 @@ function onSubscriptionError(key, symbol) {
   updateHealth();
 }
 
+const connected = () => [...status.values()].includes("open");
+
 function updateHealth() {
   const n = [...status.values()].filter((v) => v === "open").length;
   $("health").dataset.state = rejected.size
@@ -774,6 +779,8 @@ function updateHealth() {
         : "retrying";
   setText($("connection"), !navigator.onLine ? "Offline" : rejected.size ? "Partial" : n + "/4 feeds");
   changed = true;
+  // The empty tape and chart say whether anything is connected.
+  if (!store.recent(null, asset, 1).length) tapeDirty = chartDirty = true;
 }
 
 function paint() {
@@ -782,7 +789,7 @@ function paint() {
   if (changed) {
     const { total, rate } = meter.read();
     setText($("total"), whole.format(total) + (total === 1 ? " trade" : " trades"));
-    setText($("rate"), (rate == null ? "—" : rate.toFixed(1)) + " trades/s");
+    setText($("rate"), (rate == null || !connected() ? "—" : rate.toFixed(1)) + " trades/s");
     renderWatchlist();
     renderVenues();
     changed = false;
@@ -801,9 +808,8 @@ function paint() {
 // few seconds without any price, say so and point at the recorded pages.
 let silentSince = Date.now();
 function updateIntro(now) {
-  const open = [...status.values()].includes("open");
   const heard = data.quoteTime || meter.read().total;
-  if (displayedQuote.price != null || topQuote || (open && heard)) silentSince = now;
+  if (displayedQuote.price != null || topQuote || (connected() && heard)) silentSince = now;
   const silent = now - silentSince > 8000;
   if ($("introSilent").hidden === silent) $("introSilent").hidden = !silent;
   if ($("introText").hidden !== silent) $("introText").hidden = silent;

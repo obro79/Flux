@@ -6,10 +6,10 @@
     <meta name="theme-color" content="#0b0c0e" />
     <meta
       name="description"
-      content="A live market data pipeline in Python, and research on the data it carries. Compare twelve USD pairs across four spot exchanges in your browser."
+      content="A market data pipeline in Python and a study of order routing. Compare twelve USD pairs across four spot exchanges in your browser."
     />
     <title>Flux · Live markets</title>
-    <meta property="og:title" content="Flux · A live market data pipeline in Python" />
+    <meta property="og:title" content="Flux · A market data pipeline in Python" />
     <meta
       property="og:description"
       content="Compare four exchanges on one price chart. Replay a move candle by candle or simulate a split order against live books."
@@ -103,8 +103,8 @@
     </div>
     <div class="intro" id="intro">
       <p id="introText">
-        <b>Flux is a live market data pipeline in Python</b>, with research on the data, by Owen Fisher.
-        <span>This page is separate: your browser reads four exchanges directly.</span>
+        <b>Flux is a market data pipeline in Python</b> and a study of order routing, by Owen Fisher.
+        This page is separate: live prices come straight from four exchanges to your browser.
       </p>
       <p id="introSilent" role="status" hidden>
         <b>No exchange is answering</b>, so there are no prices here. The recorded pages still work.
@@ -306,7 +306,7 @@
                     <p id="routeReason"></p>
                   </div>
                   <div class="route-edge">
-                    <h2>Net savings <span id="routeBps"></span></h2>
+                    <h2>Quoted savings <span id="routeBps"></span></h2>
                     <strong id="routeSavings">—</strong>
                     <div class="route-vs">
                       <span id="routeBaseline"></span>
@@ -411,15 +411,15 @@
         <div class="section-head">
           <h2 id="exTitle">Exchanges</h2>
           <button id="venueStats" class="text-link">Feed health</button>
-          <span class="detail" id="gapTitle">Across 4 venues</span>
+          <span class="detail" id="gapTitle" title="Last trades happen at different times, so this is not a gap you could trade">Across 4 venues</span>
         </div>
         <table aria-label="Exchange comparison, prices in USD">
           <thead>
             <tr>
               <th scope="col">Exchange</th>
               <th scope="col">Last price</th>
-              <th scope="col">Best bid</th>
-              <th scope="col">Best ask</th>
+              <th scope="col" title="Live for the selected exchange, and for all four in Router. Others can be 90 seconds old.">Best bid</th>
+              <th scope="col" title="Live for the selected exchange, and for all four in Router. Others can be 90 seconds old.">Best ask</th>
               <th scope="col">Spread</th>
               <th scope="col" id="volumeTitle">24h vol.</th>
               <th scope="col">Last trade</th>
