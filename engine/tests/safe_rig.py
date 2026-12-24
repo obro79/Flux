@@ -187,7 +187,10 @@ class Rig:
         return []
 
     def computer_restarted(self, i):
-        (self.dir / str(i) / "boot").write_text("another-start 1\n")
+        """The file names another start of the computer. The number stays, so the next one is higher, as in life."""
+        boot = self.dir / str(i) / "boot"
+        if boot.exists():  # The witness has none. It always syncs.
+            boot.write_text(f"another-start {boot.read_text().split()[1]}\n")
 
     roles, leader, led, alone = pair.Rig.roles, pair.Rig.leader, pair.Rig.led, pair.Rig.alone
     log, wait = pair.Rig.log, pair.Rig.wait
