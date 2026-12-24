@@ -40,18 +40,20 @@ export function renderOverview(report) {
   const all = totals(report.scenarios);
   const grouped = [250, 1000].map((delay) => totals(report.scenarios.filter((s) => s.delay === delay)));
   const ties = all.matchedOverrides - all.avoided - all.missed;
+  const unpaired = all.overrides - all.matchedOverrides;
   const diff = change(all);
   const lossReduction = all.currentLosses - all.awareLosses;
+  const losses = all.avoided === 1 ? "loss" : "losses";
+  const gains = all.missed === 1 ? "gain" : "gains";
   const pct = all.currentLosses ? (100 * lossReduction / all.currentLosses).toFixed(1) : null;
   const movement = diff < 0 ? "fell" : "rose";
-  const direction = lossReduction < 0 ? "incurred" : "avoided";
   const range = rangeOf(report);
   const verdict = range ? rangeVerdict(range) : "but no 95% range was worked out.";
   const mean = diff == null ? "No paired fills." : diff === 0 ? "Mean savings held steady." :
     range && includesZero(range) ? "No clear change in mean savings." :
     `Mean savings ${movement} <strong>${(Math.abs(diff) * 100).toFixed(2)}¢</strong> per order.`;
   $("tradeoff").innerHTML =
-    `Latency-aware routing ${direction} <strong>${count(Math.abs(lossReduction))} losses</strong>. ${mean}`;
+    `Latency-aware routing avoided <strong>${count(all.avoided)} ${losses}</strong> and missed <strong>${count(all.missed)} ${gains}</strong>. ${mean}`;
   const measured = `${cents(100 * diff, 2)} per order, ${verdict}`;
   $("certainty").textContent = `Change in mean savings: ${measured} ${lossRule}`;
   $("recording").textContent =
@@ -61,7 +63,7 @@ export function renderOverview(report) {
   $("digest").textContent = report.csvSha256;
   $("outcome").textContent = pct === null ? "Outcomes against the best single venue" :
     `${Math.abs(Number(pct))}% ${lossReduction < 0 ? "more" : "fewer"} losses than quote only`;
-  $("finding").textContent = `In ${count(all.matchedOverrides)} paired switches, using one venue avoided ${count(all.avoided)} losses, missed ${count(all.missed)} gains and tied ${count(ties)} times. Mean savings changed by ${measured} Losses could not rise.`;
+  $("finding").textContent = `Both strategies chose the same route in ${(100 - (100 * all.matchedOverrides) / all.matched).toFixed(1)}% of pairs. In the other ${count(all.matchedOverrides)}, using one venue avoided ${count(all.avoided)} losses, missed ${count(all.missed)} gains and tied ${count(ties)} times. Mean savings changed by ${measured} Losses could not rise.`;
   compareBars("lossPlot", all.currentLosses, all.awareLosses, count);
   compareBars("tailPlot", report.tails[2].current, report.tails[2].aware, usd);
   $("overallRows").innerHTML = [...grouped, all]
@@ -74,6 +76,6 @@ export function renderOverview(report) {
     })
     .join("");
   $("fillRate").textContent =
-    `Of ${count(all.n)} simulations, Quote only filled ${count(all.currentFull)} and Latency aware filled ${count(all.awareFull)}. The single venue chosen at quote time beat them ${count(all.currentLosses)} and ${count(all.awareLosses)} times, respectively, across ${count(all.matched)} complete pairs.`;
+    `Of ${count(all.n)} simulations, Quote only filled ${count(all.currentFull)} and Latency aware filled ${count(all.awareFull)}. The single venue chosen at quote time beat them ${count(all.currentLosses)} and ${count(all.awareLosses)} times, respectively, across ${count(all.matched)} complete pairs.${unpaired ? ` Switches include ${count(unpaired)} without a complete pair.` : ""}`;
   return sensitivity(report);
 }

@@ -134,6 +134,10 @@
               assume displayed liquidity and ignore queue position, order rejection and the market’s response
               to a trade.
             </p>
+            <p>
+              Bitfinex charges no fee in these tiers and restricts access, including for US persons. Results without
+              it would differ.
+            </p>
             <p><a href="/?view=router#fees">Check the volume tiers in Router</a></p>
           </details>
           <details>
@@ -193,7 +197,7 @@
                   <option value="">Market order</option>
                 </select>
               </label>
-              <p>After fees vs. the original single venue at arrival. Change = latency aware − quote only. Each row is three minutes of one market, with no range worked out.</p>
+              <p>After fees vs. the original single venue at arrival. Change = latency aware − quote only. The headline covers all 16 scenarios, this table only one. Each row is three minutes of one market, with no range worked out.</p>
             </div>
             <div class="table-wrap">
               <table aria-label="Simulated savings by market, USD">
@@ -282,7 +286,7 @@
             <p>Choose a cell to inspect the routing decisions.</p>
           </div>
           <div class="legend">
-            <span class="gain">Better fill</span><span class="loss">Worse fill</span><span>Unchanged</span>
+            <span class="gain">Higher savings</span><span class="loss">Lower savings</span><span>Unchanged</span>
           </div>
         </div>
         <div id="matrixFilters">
@@ -351,7 +355,8 @@
             </div>
             <figcaption id="riskCaption">
               <strong>0×</strong> keeps every quote. <strong>1×</strong> reproduces the recorded rule.
-              Higher weights require a larger quoted saving to justify splitting.
+              Higher weights require a larger quoted saving to justify splitting, so both counts can only rise.
+              This curve was drawn after the results were in. Its best point is not a recommendation.
             </figcaption>
           </figure>
           <aside class="risk-result" aria-label="Selected risk weight">
@@ -380,7 +385,7 @@
               <button data-period-test="early" aria-pressed="false">First half<b></b></button>
               <button data-period-test="late" aria-pressed="false">Second half<b></b></button>
             </div>
-            <p id="periodNote">Each market is split in time before incomplete pairs are removed.</p>
+            <p id="periodNote">Each market is split in time before incomplete pairs are removed. No range was worked out for a half, so a difference between them is not a trend.</p>
           </aside>
           <section class="risk-examples" aria-labelledby="examplesTitle">
             <h3 id="examplesTitle">Largest changes</h3>
@@ -439,6 +444,7 @@
           <div>
             <h3>Mean savings in the worst 5%</h3>
             <div id="tailPlot"></div>
+            <p>The worst 5% could not get worse either. It holds only losses and zeros, and a switch turns a loss into zero.</p>
           </div>
         </div>
         <h3>Two recordings <span>Same routing rule</span></h3>
@@ -462,7 +468,7 @@
         </div>
         <p id="comparisonNote" hidden>Flux repeated the 12-market test on later books with the 1× rule fixed in advance.
           The two runs cover different orders on the same day. Each change compares the two strategies
-          within that run. The range shows what chance could do, from drawing whole 30-second blocks. The repeat’s change
+          within that run. The range holds 95% of the results when whole 30-second blocks are drawn again at random. The repeat’s change
           cannot be told from zero.</p>
         <h3 class="delay-title">Savings by delay <span>USD per paired order</span></h3>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Savings by delay">
@@ -514,8 +520,10 @@
         <p>
           Each row uses the same markets, decision times, sizes, sides and fee tiers.
           A loss means the strategy did worse than the single venue locked in at quote time.
+          No range was worked out here, so a difference between the delays is not a finding.
         </p>
       </section>
+      <noscript>Enable JavaScript to see the recorded results.</noscript>
     </main>
   </body>
 </html>

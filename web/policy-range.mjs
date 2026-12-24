@@ -14,6 +14,9 @@ export const cents = (value, digits = Math.abs(value) < 1 ? 2 : 1) =>
 
 export const rangeText = (range) => (range ? range.map((value) => cents(value)).join(" to ") : "—");
 
+export const isWhole = ({ asset, delay, period, percent }) =>
+  !asset && !delay && period === "all" && percent === 100;
+
 export const includesZero = ([low, high]) => low <= 0 && high >= 0;
 
 export const rangeVerdict = (range) =>

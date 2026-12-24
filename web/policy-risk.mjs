@@ -2,7 +2,7 @@ import { downloadCSV } from "./capture.mjs";
 import { change, count, hue, signed, usd } from "./policy-metrics.mjs";
 import { icon, mark } from "./marks.mjs";
 import { recordingSearch } from "./policy-location.mjs";
-import { lossRule, rangeOf, rangeText, rangeVerdict } from "./policy-range.mjs";
+import { includesZero, isWhole, lossRule, rangeOf, rangeVerdict } from "./policy-range.mjs";
 import { RiskPlot, cents } from "./policy-risk-plot.mjs";
 import { loadSensitivity } from "./policy-sensitivity.mjs";
 import { OmissionTable } from "./policy-omissions.mjs";
@@ -91,22 +91,23 @@ function summary(row, repeat) {
     : "No complete pairs in this selection.";
   showEffect($("effectAvoided"), row.largestAvoided, 1, repeat);
   showEffect($("effectMissed"), row.largestMissed, -1, repeat);
+  const largest = Math.max(row.largestAvoided?.amount ?? 0, row.largestMissed?.amount ?? 0);
+  const alone = `The larger one alone moves the average by ${cents(largest / matched).slice(1)}.`;
   $("examplesNote").textContent =
     !avoided && !missed
       ? "No switch changed the cost at this weight."
       : row.percent === 100
-        ? "Open a recorded order."
-        : "Links open the original 1× decision.";
+        ? `${alone} Open a recorded order.`
+        : `${alone} Links open the original 1× decision.`;
 }
 
 // The range belongs to the whole recording under the recorded rule. A slice or
 // another weight has none, and says so instead of borrowing it.
-export function riskRange(range, { asset, delay, period, percent }, change) {
+export function riskRange(range, filters, change) {
   if (!change) return "";
-  const whole = !asset && !delay && period === "all" && percent === 100;
   if (!range) return "No 95% range was worked out for this recording.";
-  if (whole) return rangeVerdict(range);
-  return `No range was worked out for this selection. For the whole recording at 1× it is ${rangeText(range)}.`;
+  if (isWhole(filters)) return rangeVerdict(range);
+  return "No range was worked out for this selection. The one for the whole recording at 1× does not apply to it.";
 }
 
 export class RiskTest {
@@ -233,7 +234,8 @@ export class RiskTest {
       value.className = hue(amount);
     }
     summary(row, this.report.repeat);
-    this.omissions.pick(i, row);
+    const range = rangeOf(this.report);
+    this.omissions.pick(i, row, Boolean(range) && isWhole(this.filters) && includesZero(range));
     if (notify) this.changeLocation();
   }
 }
