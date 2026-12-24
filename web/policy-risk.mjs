@@ -2,6 +2,7 @@ import { downloadCSV } from "./capture.mjs";
 import { change, count, hue, signed, usd } from "./policy-metrics.mjs";
 import { icon, mark } from "./marks.mjs";
 import { recordingSearch } from "./policy-location.mjs";
+import { lossRule, rangeOf, rangeText, rangeVerdict } from "./policy-range.mjs";
 import { RiskPlot, cents } from "./policy-risk-plot.mjs";
 import { loadSensitivity } from "./policy-sensitivity.mjs";
 import { OmissionTable } from "./policy-omissions.mjs";
@@ -98,10 +99,21 @@ function summary(row, repeat) {
         : "Links open the original 1× decision.";
 }
 
+// The range belongs to the whole recording under the recorded rule. A slice or
+// another weight has none, and says so instead of borrowing it.
+export function riskRange(range, { asset, delay, period, percent }, change) {
+  if (!change) return "";
+  const whole = !asset && !delay && period === "all" && percent === 100;
+  if (!range) return "No 95% range was worked out for this recording.";
+  if (whole) return rangeVerdict(range);
+  return `No range was worked out for this selection. For the whole recording at 1× it is ${rangeText(range)}.`;
+}
+
 export class RiskTest {
   constructor(report, changeLocation) {
     this.report = report;
     this.changeLocation = changeLocation;
+    $("riskRule").textContent = lossRule;
     this.plot = new RiskPlot($("riskSvg"), $("riskWeight"));
     this.omissions = new OmissionTable(
       (asset) => this.update({ asset }),
@@ -210,6 +222,7 @@ export class RiskTest {
     $("riskFactor").textContent = factor;
     $("riskChange").firstElementChild.textContent = delta;
     $("riskChange").firstElementChild.className = hue(change(row));
+    $("riskRange").textContent = riskRange(rangeOf(this.report), this.filters, change(row));
     this.plot.pick(percent);
     for (const button of document.querySelectorAll("[data-weight]"))
       button.setAttribute("aria-pressed", Number(button.dataset.weight) === percent);

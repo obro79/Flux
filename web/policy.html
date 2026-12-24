@@ -81,6 +81,7 @@
       <div class="report-context">
         <section class="report-summary" aria-label="All recorded scenarios">
           <h2 id="tradeoff">Routing benchmark</h2>
+          <p id="certainty"></p>
           <p id="recording">Loading recorded orders…</p>
           <p id="loadError" role="alert" hidden>
             <a href="" id="reloadReport">Try again</a>
@@ -90,6 +91,7 @@
         <section class="report-summary" id="riskSummary" aria-label="Historical risk test" hidden>
           <h2 id="riskClaim">Risk weight and execution cost</h2>
           <p id="riskSample">Historical simulation · Complete pairs only</p>
+          <p id="riskRule"></p>
         </section>
         <div id="recordings" role="group" aria-label="Recording start time in UTC" hidden>
           <span id="runDate"></span>
@@ -191,7 +193,7 @@
                   <option value="">Market order</option>
                 </select>
               </label>
-              <p>After fees vs. the original single venue at arrival. Change = latency aware − quote only.</p>
+              <p>After fees vs. the original single venue at arrival. Change = latency aware − quote only. Each row is three minutes of one market, with no range worked out.</p>
             </div>
             <div class="table-wrap">
               <table aria-label="Simulated savings by market, USD">
@@ -301,8 +303,8 @@
           <table id="matrix" aria-label="Change in cents per simulated order"></table>
         </div>
         <p class="matrix-note">
-          Each cell compares latency-aware routing with quote only after fees. Values in cents. Use arrow keys
-          to move and Enter to inspect.
+          Each cell compares latency-aware routing with quote only after fees. Values in cents. A cell covers one
+          market for three minutes, and no range was worked out for it. Use arrow keys to move and Enter to inspect.
         </p>
       </section>
       <section id="risk" hidden aria-label="Risk weight test">
@@ -329,6 +331,7 @@
               <div>
                 <h2 id="riskTitle">Change in mean savings</h2>
                 <div id="riskChange"><strong>—</strong> per order vs. quote only</div>
+                <p id="riskRange"></p>
               </div>
               <div class="risk-setting">
                 <label for="riskWeight">Risk weight</label>
@@ -449,6 +452,7 @@
                 <th scope="col">Losses · Quote</th>
                 <th scope="col">Losses · Aware</th>
                 <th scope="col">Change / order</th>
+                <th scope="col">95% range</th>
                 <th scope="col">Avoided</th>
                 <th scope="col">Missed</th>
               </tr>
@@ -458,7 +462,8 @@
         </div>
         <p id="comparisonNote" hidden>Flux repeated the 12-market test on later books with the 1× rule fixed in advance.
           The two runs cover different orders on the same day. Each change compares the two strategies
-          within that run.</p>
+          within that run. The range shows what chance could do, from drawing whole 30-second blocks. The repeat’s change
+          cannot be told from zero.</p>
         <h3 class="delay-title">Savings by delay <span>USD per paired order</span></h3>
         <div class="table-wrap" tabindex="0" role="region" aria-label="Savings by delay">
           <table>
@@ -480,7 +485,8 @@
         <p id="fillRate"></p>
         <p>
           The worst 5% are ranked separately for each strategy. Sixteen scenarios reuse each snapshot.
-          Coverage varies by delay, so the two rows can include different orders.
+          Coverage varies by delay, so the two rows can include different orders. The 95% range was worked out for
+          whole recordings only, not for one delay or for the worst 5%.
         </p>
         <div class="sensitivity-title">
           <h3>Same orders at both delays</h3>
