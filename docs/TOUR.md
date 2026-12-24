@@ -1,6 +1,6 @@
 # Tour of the site and the pipeline
 
-What the [live site](https://flux-markets.vercel.app/) shows, how the separate Kafka pipeline works, and what was measured. The C++ engine is a separate project in [engine/](../engine/README.md).
+What the [live site](https://flux-markets.vercel.app/) shows, how the separate Kafka pipeline works, and what was measured. The C++ engine is a separate project in [flux-engine](https://github.com/obro79/flux-engine).
 
 Markets and the pipeline cover BTC, ETH, SOL, XRP, DOGE, ADA, LINK, AVAX, LTC, SUI, XLM and DOT against USD on each of Coinbase, Kraken, Bitstamp and Bitfinex: 48 configured markets.
 
