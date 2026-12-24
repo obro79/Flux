@@ -62,11 +62,13 @@ The router switched 2,152 times. Two switches lacked a complete comparison. Of t
 
 **How fast was the calculation?** Across the repeat’s 2,124 retained batches, reading the history and planning 16 orders in Chrome took 3.9 ms at the median, 8.2 ms at p95, 9.2 ms at p99 and 11.1 ms at the maximum. No retained batch consumed the first 250 ms deadline. These are wall times for the computation. Network delays and later browser stalls can still affect the books observed at arrival.
 
+**Could it be chance?** Rows next to each other in time are nearly the same, so `python3 -m scripts.policy_range` draws whole 30-second blocks within each market. The change in mean savings was −0.15¢ per order in the first run, with a 95% range of −0.28¢ to −0.04¢. In the repeat it was −1.43¢, with a range of −9.4¢ to +7.0¢, so that run cannot tell the change from zero. The drop in losses holds in both: 4 to 6 fewer per 1,000 orders, then 20 to 26. Some drop is expected, because the fallback cannot lose to itself. The range covers these three minutes per market only, not another day.
+
 ## Verify the published study
 
-The [single-order replay](https://flux-markets.vercel.app/study.html#decision) is a separate example. Run `node scripts/decision_figure.mjs` to verify its [recorded books](../web/router-decision-example.json) and regenerate both README charts. The estimate uses history available at the decision. Only the two savings columns use the later books.
+The [single-order replay](https://flux-markets.vercel.app/study.html#decision) is a separate example. Run `node scripts/decision_figure.mjs` to verify its [recorded books](../web/router-decision-example.json) and regenerate both charts of the [tour](TOUR.md#would-splitting-an-order-help). The estimate uses history available at the decision. Only the two savings columns use the later books.
 
-Run `make verify-routing` from this source snapshot with Python 3.12+ and Node 22+. It works offline without a package install. The output distinguishes incomplete comparisons, orders worse than the single venue, missed gains and the change in mean savings for each run. It also checks both recorded orders, the README figures, quote reuse, fill arithmetic and the [browser endurance logs](TERMINAL.md#router-endurance).
+Run `make verify-routing` from this source snapshot with Python 3.12+ and Node 22+. It works offline without a package install. The output distinguishes incomplete comparisons, orders worse than the single venue, missed gains and the change in mean savings for each run. It also checks both recorded orders, the tour's figures, quote reuse, fill arithmetic and the [browser endurance logs](TERMINAL.md#router-endurance).
 
 To run the study checks individually, or to inspect the complete timing breakdown, use the following commands.
 

@@ -42,7 +42,7 @@ Both implementations compare the numbers after conversion to binary floating poi
 
 ## Browser workflow
 
-Open the [portable demo](../README.md#try-it-in-one-minute) and choose **Use your CSV**. Drop in the trades and the reference file. Both files stay in this browser session. The demo supports UTF-8 files up to 16 MiB and 50,000 rows each and at most 500 trade markets. To test the workflow first, **Compare → Try the two-file example** loads the [small fixture](../examples/check/README.md).
+Open the [portable demo](TOUR.md#run-the-offline-demo) and choose **Use your CSV**. Drop in the trades and the reference file. Both files stay in this browser session. The demo supports UTF-8 files up to 16 MiB and 50,000 rows each and at most 500 trade markets. To test the workflow first, **Compare → Try the two-file example** loads the [small fixture](../examples/check/README.md).
 
 The chart interval only changes the view in Replay. Compare checks the full set of one-minute keys across every market. Without a reference file, choose two grace windows. The strip groups adjacent keys on large comparisons and links to the first difference in each group. Use the filter buttons and paginated list to inspect individual keys. A positive difference means the replay value was higher. The detail view links to a late or repeated trade if present. It can identify a candidate cause but cannot establish how another vendor built its candle.
 
