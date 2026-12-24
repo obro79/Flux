@@ -83,7 +83,7 @@ export function compareScenarios({ report, profile, order, mode, money, pick }) 
     ? `${sample} · Same decisions across all fee tiers. Both strategies had to fill at both delays under all three fee schedules. The chart above uses every match for the selected tier.`
     : risk
       ? `${sample} · ${count(split.n)} multi-venue routes with full fills at both delays. The percentiles show arrival savings in USD. All four feeds updated by both deadlines for ${count(split.allFeedsUpdated)} decisions.`
-      : "The table shows mean savings in USD. Each order size includes every full comparison at both delays for the selected fee tier.";
+      : "The table shows mean savings in USD. Each order size includes every full comparison at both delays for the selected fee tier. Larger orders filled less often, so the rows cover different moments and do not compare size alone.";
   $("scenarioNote").textContent = description;
   $("scenarioScroll").setAttribute(
     "aria-label",
