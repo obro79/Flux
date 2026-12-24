@@ -1,4 +1,5 @@
 import asyncio
+import threading
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -353,3 +354,59 @@ def test_kafka_is_asked_for_its_end_at_most_once_per_minute_when_caught_up():
         consumer.consumer.end_offsets.assert_awaited_once()
 
     asyncio.run(run())
+
+
+def test_minute_that_ends_while_kafka_is_answering_stays_open():
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        read_everything(consumer)
+        await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
+        await consumer.process_trade(trade_at("2020-01-01T00:01:01Z"))
+        with patch("services.consumer.ticker_consumer.datetime") as clock:
+            clock.now.return_value = datetime(2020, 1, 1, 0, 2, 4, tzinfo=timezone.utc)
+
+            async def slow_answer(partitions):
+                # A trade for 00:01 can reach Kafka after it answered and before we read the clock again.
+                clock.now.return_value = datetime(2020, 1, 1, 0, 2, 6, tzinfo=timezone.utc)
+                return dict.fromkeys(partitions, 2)
+
+            consumer.consumer.end_offsets = slow_answer
+            await consumer.on_batch_end()
+        assert [row["timestamp"].minute for row in db.rows] == [0]
+
+    asyncio.run(run())
+
+
+def test_shutdown_waits_for_the_write_in_progress_before_disconnecting():
+    events = []
+    writing, finish = threading.Event(), threading.Event()
+
+    def insert(candle):
+        writing.set()
+        assert finish.wait(5)
+        events.append("stored")
+
+    async def run():
+        consumer = make_consumer(Mock(insert_candle=insert, disconnect=lambda: events.append("disconnected")))
+        consumer.mark_durable = Mock()
+        await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
+        await consumer.process_trade(trade_at("2020-01-01T00:01:10Z"))
+
+        async def work():
+            try:
+                await consumer.on_batch_end()
+            finally:
+                await consumer.on_stop()
+
+        worker = asyncio.create_task(work())
+        assert await asyncio.to_thread(writing.wait, 5)
+        worker.cancel()
+        await asyncio.wait([worker], timeout=0.05)
+        finish.set()
+        await asyncio.gather(worker, return_exceptions=True)
+        assert worker.cancelled()
+        consumer.mark_durable.assert_not_called()
+
+    asyncio.run(run())
+    assert events == ["stored", "disconnected"]

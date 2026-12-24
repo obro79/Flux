@@ -33,8 +33,8 @@ class TickerConsumer(BaseConsumer):
 
     async def process_trade(self, trade: Trade) -> None:
         partition = self.current_partition
-        # Seal in partition order, before the next trade can change a closed
-        # candle. Poll boundaries control I/O only during a backlog.
+        # Seal on every trade, not once per poll, so which trades count as late
+        # never depends on where a poll happened to end.
         # A venue whose clock runs ahead must not close the minute for the others.
         self._seal(partition, min(trade.time, record_time(self._record.timestamp)))
         result = self._engines[partition].add_trade(trade)

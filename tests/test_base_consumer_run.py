@@ -262,12 +262,14 @@ def test_crash_replays_from_first_pending_offset() -> None:
 def test_reassignment_during_sink_write_prevents_stale_commit() -> None:
     class Revoked(RecordingConsumer):
         async def process_trade(self, trade):
+            await super().process_trade(trade)
             self.consumer.listener.on_partitions_revoked({TP})
 
-    consumer = Revoked([trade_record("1", 0)], "revoked")
+    consumer = Revoked([trade_record("1", 0), trade_record("2", 1)], "revoked")
     with pytest.raises(RuntimeError, match="assignment changed"):
         asyncio.run(consumer.run())
     assert consumer.consumer.commits == []
+    assert [trade.trade_id for trade in consumer.trades] == ["1"]  # Stops at the first record.
 
 
 def run_ticker(monkeypatch, kafka, db):
