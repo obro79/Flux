@@ -186,3 +186,34 @@ jobs:
           uv sync --dev --frozen
           uv run --with ./native python -m pytest -q tests/test_native_indicators.py tests/test_indicator_catalog.py tests/test_indicator_consumer.py
           uv run --with ./native python -m scripts.benchmark_native --events 10000 --runs 1
+
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build everything with warnings as errors
+        run: make -j4 all tests CXX=clang++
+      - name: Unit tests
+        run: make check
+      - name: Unit tests with memory and undefined-behaviour checks
+        run: >-
+          make -j4 check CXX=clang++ OUT=build-asan
+          CXXFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
+      - name: Failure simulator
+        run: make sim
+      - name: Kill, cut, damage and freeze the real programs
+        run: |
+          python3 tests/break_it.py
+          python3 tests/venue.py
+          python3 tests/pair.py
