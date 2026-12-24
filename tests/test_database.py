@@ -116,3 +116,22 @@ def test_read_only_pool_against_migrated_schema(database, monkeypatch):
         assert not reader.ping()
     finally:
         reader.disconnect()
+
+
+def test_insert_after_a_dropped_session_reconnects_and_commits(database, monkeypatch):
+    with database.connection.cursor() as cursor:
+        cursor.execute("SELECT current_schema()")
+        options = f"-c search_path={cursor.fetchone()[0]}"
+    dsn = psycopg2.extensions.make_dsn(os.environ["FLUX_TEST_DATABASE_URL"], options=options)
+    monkeypatch.undo()  # The fixture replaces connect(). This test needs the real one.
+    monkeypatch.setenv("DATABASE_URL", dsn)
+    writer = Database()
+    candle = {"exchange": "demo", "product_id": "ETH-USD", "timestamp": START}
+    candle |= dict.fromkeys(("open", "high", "low", "close", "volume"), 1)
+    with database.connection.cursor() as cursor:
+        cursor.execute("SELECT pg_terminate_backend(%s, 5000)", (writer.connection.get_backend_pid(),))
+    with pytest.raises(psycopg2.OperationalError):
+        writer.insert_candle(candle)
+    writer.insert_candle(candle)
+    writer.disconnect()
+    assert len(database.get_candles("ETH-USD", exchange="demo")) == 1

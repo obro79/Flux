@@ -1,12 +1,14 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 
+import psycopg2
 import pytest
 from aiokafka import TopicPartition
 from tenacity import RetryError, stop_after_attempt, wait_none
 
 from services.consumer.ticker_consumer import CandleAggregator, TickerConsumer, minute_bucket
+from services.database.database import Database
 from services.market_data.models import Trade
 
 
@@ -256,10 +258,10 @@ def test_event_time_is_independent_of_poll_boundaries_and_restart(split, restart
     asyncio.run(run())
 
 
-def test_partial_batch_failure_retries_only_unconfirmed_writes(monkeypatch):
+def test_failed_batch_is_resent_from_its_first_row(monkeypatch):
     async def run():
         db = Mock()
-        db.insert_candle.side_effect = [None, OSError, None]
+        db.insert_candle.side_effect = [None, OSError, None, None]
         consumer = make_consumer(db)
         consumer.mark_durable = Mock()
         monkeypatch.setattr(consumer._persist_pending.retry, "stop", stop_after_attempt(1))
@@ -270,7 +272,46 @@ def test_partial_batch_failure_retries_only_unconfirmed_writes(monkeypatch):
             await consumer.on_batch_end()
         consumer.mark_durable.assert_not_called()
         await consumer.on_batch_end()
-        assert [call.args[0]["timestamp"].minute for call in db.insert_candle.call_args_list] == [0, 1, 1]
+        assert [call.args[0]["timestamp"].minute for call in db.insert_candle.call_args_list] == [0, 1, 0, 1]
         assert consumer.mark_durable.call_count == 2
 
     asyncio.run(run())
+
+
+def session(dies_after: int | None = None):
+    """Like psycopg2: the insert that meets a dead server raises and closes the connection for good."""
+    connection, inserts = MagicMock(closed=0), []
+
+    def execute(_sql, params=None):
+        if params is None:
+            return  # schema setup
+        if len(inserts) == dies_after:
+            connection.closed = 2
+            connection.cursor.side_effect = psycopg2.InterfaceError("connection already closed")
+            raise psycopg2.OperationalError("server closed the connection unexpectedly")
+        inserts.append(params[2].minute)
+
+    connection.cursor.return_value.__enter__.return_value.execute.side_effect = execute
+    connection.cursor.return_value.__exit__.return_value = False
+    return connection, inserts
+
+
+def test_lost_database_session_is_reopened_and_the_whole_batch_sent_again(monkeypatch):
+    first, _ = session(dies_after=1)
+    second, inserts = session()
+    # The server is still down when the first retry tries to reconnect.
+    monkeypatch.setattr(psycopg2, "connect", Mock(side_effect=[first, psycopg2.OperationalError("refused"), second]))
+
+    async def run():
+        consumer = make_consumer(Database())
+        consumer.mark_durable = Mock()
+        monkeypatch.setattr(consumer._persist_pending.retry, "wait", wait_none())
+        for minute in range(3):
+            await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:10Z"))
+        await consumer.on_batch_end()
+        assert consumer.mark_durable.call_count == 2
+
+    asyncio.run(run())
+    # A failover can lose a row the old session acknowledged, so the new one gets both.
+    assert inserts == [0, 1]
+    assert second.autocommit is True

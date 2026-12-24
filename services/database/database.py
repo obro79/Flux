@@ -119,14 +119,13 @@ class Database:
         self.connection_string = database_url()
         self._pool = _ReadPool(self.connection_string) if read_only else None
         if self._pool is None:
-            self.connection = self.connect()
+            self.connection = retry_policy(self.connect)()
             try:
                 self.ensure_schema()
             except BaseException:
                 self.disconnect()
                 raise
 
-    @retry_policy
     def connect(self) -> psycopg2.extensions.connection:
         connection = psycopg2.connect(self.connection_string, connect_timeout=3)
         connection.autocommit = True
@@ -207,6 +206,8 @@ class Database:
     def insert_candle(self, candle):
         if self._pool is not None:
             raise psycopg2.InterfaceError("Database is read-only")
+        if self.connection.closed:
+            self.connection = self.connect()  # One try. The caller owns the retries.
         with self.connection.cursor() as cursor:
             cursor.execute(
                 """

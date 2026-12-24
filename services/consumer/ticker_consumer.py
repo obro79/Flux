@@ -30,24 +30,20 @@ class TickerConsumer(BaseConsumer):
         # The default engine supports direct, non-Kafka callers.
         self._engines: dict[Partition, CandleAggregator] = {None: self.aggregator}
         self._active: set[Partition] = set()
-        self._written = 0
         self._pending: list[tuple[Partition, dict[str, object]]] = []
 
     @retry_policy
     def _persist_pending(self) -> None:
-        # Resume at the first unconfirmed write. Keep every offset pinned
-        # until the entire batch is durable.
-        while self._written < len(self._pending):
-            _, candle = self._pending[self._written]
+        # Every try sends the whole batch, because a failover can lose rows that
+        # the old server acknowledged. Rows already stored stay unchanged.
+        for _, candle in self._pending:
             self.db.insert_candle(candle)
-            self._written += 1
 
     def _acknowledge(self) -> None:
         for partition, candle in self._pending:
             self.mark_durable((partition, candle["exchange"], candle["product_id"], candle["timestamp"]))
         candle_flushes_total.inc(len(self._pending))
         self._pending.clear()
-        self._written = 0
 
     def flush_ready_candles(self, now: datetime | None = None) -> None:
         """Synchronous entry point for explicitly clocked callers."""
@@ -93,7 +89,6 @@ class TickerConsumer(BaseConsumer):
         self._engines = {None: self.aggregator}
         self._active.clear()
         self._pending.clear()
-        self._written = 0
 
     async def on_stop(self) -> None:
         # Unfinished minutes keep their Kafka offsets pinned for replay.
