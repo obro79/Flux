@@ -149,7 +149,9 @@ async function exercise(browser, origin, failed) {
     await checkWidths(page, scenario);
     assert.equal(sockets.size, 4);
     assert.equal(await page.locator("#prints .print").count(), 0);
-    assert.match(await page.locator("#prints").textContent(), /waiting for BTC trades/i);
+    // The sockets opened and never answered, so none of them counts as a feed.
+    assert.equal(await page.locator("#connection").textContent(), "0/4 feeds");
+    assert.match(await page.locator("#prints").textContent(), /no exchange connected/i);
     for (const id of ["pause", "capture", "quickCapture", "save"]) {
       assert(await page.locator("#" + id).isDisabled(), id + " should be disabled without trades");
     }

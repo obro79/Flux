@@ -95,7 +95,8 @@ async function setup(t, onTrade, onTicker) {
 test("four spot subscriptions normalize USD executions with taker direction", async (t) => {
   const { sockets, trades, states } = await setup(t);
   const [cb, kr, bs, bf] = sockets;
-  assert.equal(states.filter(([, status]) => status === "open").length, 4);
+  const open = () => states.filter(([, status]) => status === "open").map(([venue]) => venue);
+  assert.deepEqual(open(), [], "a socket that has not answered is not a working feed");
   assert.deepEqual(
     cb.sent.map((x) => x.channel),
     ["market_trades", "heartbeats"],
@@ -142,6 +143,7 @@ test("four spot subscriptions normalize USD executions with taker direction", as
       ["bitfinex", "SOL", "45", "SELL"],
     ],
   );
+  assert.deepEqual(open(), ["coinbase", "kraken", "bitstamp", "bitfinex"]);
   for (const row of trades) {
     assert.equal(row.price, 10);
     assert.equal(row.size, 2);
