@@ -193,7 +193,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 60
     defaults:
       run:
         working-directory: engine
@@ -203,18 +203,28 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build everything with warnings as errors
-        run: make -j4 all tests CXX=clang++
+        run: make -k -j4 all tests CXX=clang++
+      # The steps after this one run even if one before them failed: one run should tell everything.
       - name: Unit tests
-        run: make check
+        if: success() || failure()
+        run: make check CXX=clang++
       - name: Unit tests with memory and undefined-behaviour checks
+        if: success() || failure()
         run: >-
           make -j4 check CXX=clang++ OUT=build-asan
           CXXFLAGS="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all"
       - name: Failure simulator
-        run: make sim
-      - name: Kill, cut, damage and freeze the real programs
-        run: |
-          python3 tests/break_it.py
-          python3 tests/venue.py
-          python3 tests/pair.py
-          python3 tests/safe.py --kills 20
+        if: success() || failure()
+        run: make sim CXX=clang++
+      - name: Kill, cut, damage and freeze the market data engine
+        if: success() || failure()
+        run: python3 tests/break_it.py
+      - name: The same for the exchange
+        if: success() || failure()
+        run: python3 tests/venue.py
+      - name: The same for the pair
+        if: success() || failure()
+        run: python3 tests/pair.py
+      - name: The same for the exchange on two machines
+        if: success() || failure()
+        run: python3 tests/safe.py --kills 20
