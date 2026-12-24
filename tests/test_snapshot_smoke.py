@@ -48,7 +48,6 @@ def test_production_snapshot_batches_with_in_memory_transport(monkeypatch):
         worker._offsets = OffsetTracker()
         worker.consumer = Mock()
         worker.consumer.assignment.return_value = {tp}
-        worker.consumer.highwater.return_value = 5
         worker.consumer.commit = AsyncMock()
         worker.consumer.committed = AsyncMock(
             side_effect=lambda partition: worker.consumer.commit.call_args.args[0][partition]

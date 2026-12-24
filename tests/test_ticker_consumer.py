@@ -1,7 +1,8 @@
 import asyncio
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import MagicMock, Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 import psycopg2
 import pytest
@@ -118,12 +119,19 @@ def test_flush_ready_waits_for_grace_period() -> None:
 
 
 def make_consumer(db):
+    """A consumer that has read one of the two records Kafka holds, until read_everything()."""
     with patch("services.consumer.ticker_consumer.BaseConsumer.__init__", return_value=None):
         consumer = TickerConsumer(db=db)
     consumer._offsets = OffsetTracker()
+    consumer._offsets.processed = defaultdict(lambda: 1)
+    consumer.consumer = Mock(end_offsets=AsyncMock(side_effect=lambda tps: dict.fromkeys(tps, 2)))
     consumer._record = SimpleNamespace(offset=0, timestamp=None)
     consumer.current_partition = TP
     return consumer
+
+
+def read_everything(consumer):
+    consumer._offsets.processed = defaultdict(lambda: 2)
 
 
 def test_late_trade_after_flush_is_rejected_before_persistence() -> None:
@@ -145,9 +153,7 @@ def test_backlog_uses_event_time_until_caught_up():
     async def run():
         db = FakeDatabase()
         consumer = make_consumer(db)
-        consumer._caught_up = True
         await consumer.on_batch_end()  # An empty poll must not seal historical data.
-        consumer._caught_up = False
         await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
         await consumer.on_batch_end()
         assert not db.rows
@@ -157,7 +163,7 @@ def test_backlog_uses_event_time_until_caught_up():
         assert len(db.rows) == 1
         assert db.rows[0]["trades"] == 2
         assert db.rows[0]["close"] == 102
-        consumer._caught_up = True
+        read_everything(consumer)
         await consumer.on_batch_end()
         assert len(db.rows) == 2
 
@@ -177,7 +183,7 @@ def test_failed_write_preserves_sealed_rows_and_offsets(monkeypatch):
         await consumer.process_trade(first)
         await consumer.process_trade(first)
         consumer.defer_until_durable.assert_called_once_with(key)
-        consumer._caught_up = True
+        read_everything(consumer)
         with patch.object(db, "insert_candle", side_effect=OSError) as failed:
             with pytest.raises(RetryError):
                 await consumer.on_batch_end()
@@ -252,7 +258,7 @@ def test_event_time_is_independent_of_poll_boundaries_and_restart(split, restart
                 start = 1 if db.rows else 0
             for trade in trades[start:]:
                 await consumer.process_trade(trade)
-            consumer._caught_up = True
+            read_everything(consumer)
             await consumer.on_batch_end()
             await consumer.on_batch_end()
             assert write.call_count == 2
@@ -318,3 +324,32 @@ def test_lost_database_session_is_reopened_and_the_whole_batch_sent_again(monkey
     # A failover can lose a row the old session acknowledged, so the new one gets both.
     assert inserts == [0, 1]
     assert second.autocommit is True
+
+
+def test_partition_that_is_behind_does_not_hold_back_another():
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        behind = TopicPartition("market_trades", 1)
+        await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
+        consumer.current_partition = behind
+        await consumer.process_trade(trade_at("2020-01-01T00:00:10Z", exchange="kraken"))
+        consumer._offsets.processed = {TP: 2, behind: 1}
+        await consumer.on_batch_end()
+        assert [row["exchange"] for row in db.rows] == ["coinbase"]
+
+    asyncio.run(run())
+
+
+def test_kafka_is_asked_for_its_end_at_most_once_per_minute_when_caught_up():
+    async def run():
+        consumer = make_consumer(FakeDatabase())
+        read_everything(consumer)
+        await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
+        with patch("services.consumer.ticker_consumer.datetime") as clock:
+            for second in range(5, 60):
+                clock.now.return_value = datetime(2020, 1, 1, 0, 1, second, tzinfo=timezone.utc)
+                await consumer.on_batch_end()
+        consumer.consumer.end_offsets.assert_awaited_once()
+
+    asyncio.run(run())

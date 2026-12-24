@@ -34,7 +34,6 @@ def test_worker_checkpoints_follow_real_batch_order(monkeypatch, capsys, phase):
     db.insert_candle.side_effect = lambda row: calls.append(("write", row["vwap"]))
     kafka = Mock()
     kafka.assignment.return_value = {tp}
-    kafka.highwater.return_value = 6
     kafka.committed = AsyncMock(side_effect=lambda _: next((v for k, v in reversed(calls) if k == "commit"), 0))
     kafka.commit = AsyncMock(side_effect=lambda offsets: calls.append(("commit", offsets[tp])))
 

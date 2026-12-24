@@ -85,14 +85,20 @@ class CandleAggregator:
         buffer = self.buffers[trade.exchange, trade.product_id, minute]
         return {"timestamp": minute, **buffer.to_dict()}
 
-    def flush_ready(self, now: datetime | None = None) -> list[dict[str, object]]:
-        reference = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    def _newest_closed(self, now: datetime) -> datetime:
+        """The latest minute whose end plus the grace period has passed."""
+        return minute_bucket(now.astimezone(timezone.utc) - self.grace_period - MINUTE)
+
+    def can_seal(self, now: datetime) -> bool:
+        """True if flush_ready(now) would close another minute, even an empty one."""
+        return self._sealed_through is None or self._newest_closed(now) > self._sealed_through
+
+    def flush_ready(self, now: datetime) -> list[dict[str, object]]:
         try:
-            cutoff = reference - self.grace_period - MINUTE
+            return self._seal(self._newest_closed(now))
         except OverflowError:
             # A cutoff before datetime.min leaves every minute open.
             return []
-        return self._seal(minute_bucket(cutoff))
 
     def flush_all(self) -> list[dict[str, object]]:
         """Finish a finite replay. Live consumers must never publish partial buckets."""

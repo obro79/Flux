@@ -2,13 +2,16 @@ import asyncio
 import json
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock
 
 import aiokafka
 import pytest
 from aiokafka import ConsumerStoppedError, TopicPartition
+from aiokafka.errors import KafkaTimeoutError
 
 from services.consumer.base_consumer import BaseConsumer
 from services.consumer.metrics import dlq_messages_total, messages_consumed_total
+from services.consumer.ticker_consumer import TickerConsumer
 from services.market_data.models import MarketTradeMessage, Trade
 
 
@@ -267,34 +270,72 @@ def test_reassignment_during_sink_write_prevents_stale_commit() -> None:
     assert consumer.consumer.commits == []
 
 
-def test_ticker_restart_rebuilds_unflushed_minute_before_commit(monkeypatch):
-    from unittest.mock import AsyncMock, Mock
+def run_ticker(monkeypatch, kafka, db):
+    factory = Mock(return_value=kafka)
+    monkeypatch.setattr(aiokafka, "AIOKafkaConsumer", factory)
+    monkeypatch.setattr(aiokafka, "AIOKafkaProducer", lambda **kwargs: FakeProducer())
+    asyncio.run(TickerConsumer(db=db).run())
+    assert factory.call_args.kwargs["enable_auto_commit"] is False
 
-    from services.consumer.ticker_consumer import TickerConsumer
 
+class KafkaLog(FakeKafkaConsumer):
+    """Like aiokafka, highwater() repeats the last fetch response and end_offsets() asks the broker.
+
+    A stall is the gap between them: records reach the log while the worker is not reading.
+    """
+
+    def __init__(self, batches, end):
+        super().__init__(batches[0])
+        self.batches.extend(batches[1:])
+        self.end = end
+        self.fetched = 0
+
+    def assignment(self):
+        return {TP}
+
+    async def getmany(self, **kwargs):
+        batch = await super().getmany(**kwargs)
+        self.fetched += len(batch.get(TP, ()))
+        return batch
+
+    def highwater(self, tp):
+        return self.fetched
+
+    async def end_offsets(self, partitions):
+        return dict.fromkeys(partitions, self.end)
+
+
+def test_minute_stays_open_while_kafka_holds_unread_trades_after_a_stall(monkeypatch):
     db = Mock()
+    kafka = KafkaLog([[trade_record("first", 0)], [trade_record("second", 1)], []], end=2)
+    run_ticker(monkeypatch, kafka, db)
+    [call] = db.insert_candle.call_args_list
+    assert call.args[0]["trades"] == 2
+    assert kafka.commits == [{TP: 0}, {TP: 2}]
 
-    def run_ticker(batches):
-        kafka = FakeKafkaConsumer(batches[0])
-        kafka.batches.extend(batches[1:])
-        kafka.assignment = lambda: {TP}
-        kafka.highwater = lambda tp: 2
-        kafka.end_offsets = AsyncMock(return_value={TP: 2})
-        kafka.position = AsyncMock(return_value=2)
-        consumer_factory = Mock(return_value=kafka)
-        monkeypatch.setattr(aiokafka, "AIOKafkaConsumer", consumer_factory)
-        monkeypatch.setattr(aiokafka, "AIOKafkaProducer", lambda **kwargs: FakeProducer())
-        asyncio.run(TickerConsumer(db=db).run())
-        assert consumer_factory.call_args.kwargs["enable_auto_commit"] is False
-        return kafka.commits
 
-    first = trade_record("first", 0)
-    second = trade_record("second", 1)
-    assert run_ticker([[first]]) == [{TP: 0}]
+def test_ticker_restart_rebuilds_unflushed_minute_before_commit(monkeypatch):
+    db = Mock()
+    first, second = trade_record("first", 0), trade_record("second", 1)
+    crashed = KafkaLog([[first]], end=2)
+    run_ticker(monkeypatch, crashed, db)
+    assert crashed.commits == [{TP: 0}]
     db.insert_candle.assert_not_called()
-    assert run_ticker([[first], [second]]) == [{TP: 0}, {TP: 2}]
+    restarted = KafkaLog([[first], [second]], end=2)
+    run_ticker(monkeypatch, restarted, db)
+    assert restarted.commits == [{TP: 0}, {TP: 2}]
     db.insert_candle.assert_called_once()
     assert db.insert_candle.call_args.args[0]["trades"] == 2
+
+
+def test_unanswered_end_offset_request_leaves_the_minute_for_replay(monkeypatch):
+    db = Mock()
+    kafka = KafkaLog([[trade_record("first", 0)]], end=1)
+    kafka.end_offsets = AsyncMock(side_effect=KafkaTimeoutError)
+    with pytest.raises(KafkaTimeoutError):
+        run_ticker(monkeypatch, kafka, db)
+    db.insert_candle.assert_not_called()
+    assert kafka.commits == []
 
 
 def test_commit_failure_stops_before_next_poll():

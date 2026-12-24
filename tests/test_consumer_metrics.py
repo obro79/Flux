@@ -102,7 +102,6 @@ def test_batch_telemetry_samples_each_partition_and_releases_pins(monkeypatch):
     consumer = Buffered.__new__(Buffered)
     consumer.group_id = "sampled_batch"
     consumer.consumer = FakeKafkaConsumer()
-    consumer.consumer.highwater = lambda tp: 100
     consumer.consumer.commit = AsyncMock()
     consumer._offsets = OffsetTracker()
     first, second = sorted(consumer.consumer.assignment())

@@ -134,7 +134,6 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
         return "unknown"
 
     _record: aiokafka.ConsumerRecord | None = None
-    _caught_up = False
     _processing = False
     _revoked = False
 
@@ -144,21 +143,6 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
 
     def mark_durable(self, key: Hashable) -> None:
         self._offsets.durable(key)
-
-    def caught_up(self) -> bool:
-        """True only after processing through every assigned partition's known highwater."""
-        return self._caught_up
-
-    async def _check_highwaters(self) -> bool:
-        assignments = self.consumer.assignment()
-        for tp in assignments:
-            position = self._offsets.processed.get(tp)
-            if position is None:
-                position = await self.consumer.position(tp)
-            highwater = self.consumer.highwater(tp)
-            if highwater is None or position < highwater:
-                return False
-        return bool(assignments)
 
     async def on_batch_end(self) -> None:
         """Flush ready work before commit, including on idle polls."""
@@ -176,7 +160,6 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
         elif revoked:
             consumer_pinned_offsets.labels(self.group_id).set(0)
             self._offsets = OffsetTracker()
-            self._caught_up = False
             self.on_revoke()
 
     def on_partitions_assigned(self, assigned) -> None:
@@ -235,8 +218,6 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
                 self._offsets.processed[tp] = record.offset + 1
                 self._record = None
 
-        self._caught_up = await self._check_highwaters()
-        self._check_assignment()
         await self.on_batch_end()
         self._check_assignment()
         offsets = self._offsets.committable()

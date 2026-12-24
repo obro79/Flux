@@ -42,13 +42,25 @@ class TickerConsumer(BaseConsumer):
             self.defer_until_durable((partition, trade.exchange, trade.product_id, minute_bucket(trade.time)))
 
     async def on_batch_end(self) -> None:
-        if self.caught_up():
-            now = datetime.now(timezone.utc)
-            # An idle poll before the first record cannot seal historical data.
-            for partition in self._engines:
-                self._seal(partition, now)
+        await self._seal_quiet_minutes()
         if self._sealed:
             await self._store_sealed()
+
+    async def _seal_quiet_minutes(self) -> None:
+        """Close minutes by wall clock once every trade Kafka held at that time is processed.
+
+        Read the clock before asking Kafka. A trade missing from the answer then
+        reached Kafka after the deadline, so it really is late. consumer.highwater()
+        would not do: it repeats the last fetch, which can predate a stall.
+        """
+        now = datetime.now(timezone.utc)
+        due = [partition for partition, engine in self._engines.items() if engine.can_seal(now)]
+        if not due:
+            return
+        ends = await self.consumer.end_offsets(due)
+        for partition in due:
+            if self._offsets.processed[partition] >= ends[partition]:
+                self._seal(partition, now)
 
     async def _store_sealed(self) -> None:
         # Keep psycopg and retry sleeps off the shared consumer event loop.
