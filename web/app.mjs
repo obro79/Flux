@@ -99,7 +99,7 @@ const pool = new DepthPool({
   },
 });
 const router = new RouterView({ order, pool, params, showSheet, message, updateLink });
-let depthMarket, topQuote;
+let depthMarket, topQuote, bookStale = false;
 let frozen = null,
   tapeDirty = true,
   chartDirty = true,
@@ -145,8 +145,9 @@ function updateBook(book, state) {
     ladder.status(state);
     changed = true;
   }
-  depthChart.update(book);
+  depthChart.update(book, state);
   impact.update(book, state);
+  updateBookAge();
 }
 
 function connectDepth() {
@@ -226,7 +227,7 @@ function updateMode(panned = plot.end != null) {
   let mode = "Waiting";
   if (replay.active) mode = "Replay";
   else if (panned && $("depthChart").hidden) mode = "To latest";
-  else if (fresh) mode = "Live";
+  else if (fresh) mode = view === "depth" && bookStale ? "Stale" : "Live";
   else if (state === "offline") mode = "Offline";
   else if (cached) mode = "Cached";
   else if (price) mode = "Snapshot";
@@ -236,7 +237,7 @@ function updateMode(panned = plot.end != null) {
     $("follow").setAttribute("aria-label", mode + ". Return to latest price");
   }
   const indicator =
-    panned || replay.active ? "" : fresh ? "open" : state === "offline" ? "offline" : "retrying";
+    panned || replay.active || mode === "Stale" ? "" : fresh ? "open" : state === "offline" ? "offline" : "retrying";
   if ($("follow").dataset.state !== indicator) $("follow").dataset.state = indicator;
   updateCandleClock();
 }
@@ -815,9 +816,21 @@ function updateIntro(now) {
   if ($("introText").hidden !== silent) $("introText").hidden = silent;
 }
 
+// The levels stay on screen after an exchange goes quiet, but not as "Live".
+// The router stops using a book at the same age.
+function updateBookAge() {
+  const stale = Boolean(topQuote) && pool.snapshot()[venue]?.state === "stale";
+  if (stale === bookStale) return;
+  bookStale = stale;
+  ladder.age(stale);
+  impact.age(stale);
+  updateMode();
+}
+
 function pulse() {
   const now = Date.now();
   if (document.hidden) return;
+  updateBookAge();
   updateIntro(now);
   setText($("now"), utc(now) + " UTC");
   if ($("sheet").open) refreshSheet?.();

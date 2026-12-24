@@ -194,6 +194,12 @@ export class BookView {
     if (steps.includes(previous)) this.select.value = previous;
   }
 
+  age(stale) {
+    const title = this.root.querySelector("h2");
+    title.textContent = stale ? "Stale book" : "Order book";
+    title.title = stale ? "No update from this exchange for ten seconds" : "";
+  }
+
   status(state) {
     this.state = state;
     if (state !== "open") this.data = null;

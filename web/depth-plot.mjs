@@ -96,7 +96,8 @@ export class DepthPlot {
     this.redraw();
   }
 
-  update(book) {
+  update(book, state) {
+    this.waiting = state === "offline" ? "Order book offline" : "Waiting for order book";
     this.bids = levels(book?.bids, "Bid", bid);
     this.asks = levels(book?.asks, "Ask", ask);
     this.points = [...this.bids].reverse().concat(this.asks);
@@ -143,8 +144,8 @@ export class DepthPlot {
       c.stroke();
     };
     if (!points.length) {
-      label("Waiting for order book", w / 2, h / 2, muted, "center");
-      canvas.setAttribute("aria-label", "Waiting for order book");
+      label(this.waiting, w / 2, h / 2, muted, "center");
+      canvas.setAttribute("aria-label", this.waiting);
       return;
     }
 
