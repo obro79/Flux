@@ -3,6 +3,9 @@
 import gzip
 import json
 import random
+import signal
+import subprocess
+import sys
 import zlib
 
 import pytest
@@ -109,7 +112,7 @@ def test_coinbase(tmp_path):
         ],
     )
     assert rows == [(100.0, 100.01, 1.0, 2.0), (99.99, 100.02, 7.0, 3.0), (99.99, 100.02, 7.0, 4.0)]
-    assert not report.gaps and not report.ignored and report.messages == 6
+    assert not report.gaps and not report.no_row and report.messages == 6
 
 
 # The example book from Kraken's own guide to this checksum, with the value they publish for it.
@@ -156,7 +159,7 @@ def test_kraken_wrong_checksum_is_a_gap_until_a_snapshot(tmp_path):
     rows, report = quotes_of(tmp_path, "kraken", [good, bad, later, good])
     assert rows == [(45283.5, 45285.2, 0.1, 0.001), GAP, (45283.5, 45285.2, 0.1, 0.001)]
     assert reasons(report) == {"checksum": 1}
-    assert report.ignored["kraken", "BTC", "no snapshot yet"] == 1
+    assert report.no_row["kraken", "BTC", "no snapshot yet"] == 1
 
 
 def test_bitstamp(tmp_path):
@@ -167,11 +170,21 @@ def test_bitstamp(tmp_path):
             {"event": "bts:subscription_succeeded", "channel": "order_book_btcusd", "data": {}},
             bitstamp(1_000_000, [["100", "1.5"], ["99", "2"]], [["101", "3"]]),
             bitstamp(2_000_000, [["99", "2"]], [["101", "3"]]),  # 100 is gone without a word
-            bitstamp(1_500_000, [["50", "1"]], [["51", "1"]]),  # older than the last: left out
+            bitstamp(2_000_000, [["99", "4"]], [["101", "3"]]),  # the same time twice is no contradiction
         ],
     )
-    assert rows == [(100.0, 101.0, 1.5, 3.0), (99.0, 101.0, 2.0, 3.0)]
-    assert report.ignored["bitstamp", "BTC", "old snapshot"] == 1
+    assert rows == [(100.0, 101.0, 1.5, 3.0), (99.0, 101.0, 2.0, 3.0), (99.0, 101.0, 4.0, 3.0)]
+    assert not report.gaps
+
+
+@pytest.mark.parametrize("wrong", [9 * 10**15, 9_900_000_000_000_000])  # the second one does not fit Int64 as ns
+def test_one_wrong_bitstamp_time_does_not_freeze_the_price(tmp_path, wrong):
+    """The time is too late, so every later message looks old. The market must come back all the same."""
+    times = [1_000_000, wrong, 1_100_000, 1_200_000, 1_300_000]
+    messages = [bitstamp(t, [[str(100 + i), "1"]], [["200", "1"]]) for i, t in enumerate(times)]
+    rows, report = quotes_of(tmp_path, "bitstamp", messages)
+    assert GAP in rows and sum(report.gaps.values()) == 1
+    assert rows[-1] == (104.0, 200.0, 1.0, 1.0)
 
 
 def test_bitfinex(tmp_path):
@@ -189,7 +202,7 @@ def test_bitfinex(tmp_path):
         ],
     )
     assert rows == [(100.0, 101.0, 1.5, 3.0), (99.0, 101.0, 2.0, 3.0), (99.0, 100.5, 2.0, 0.25)]
-    assert not report.gaps and not report.ignored
+    assert not report.gaps and not report.no_row
 
 
 def test_times_come_from_the_recorder_and_the_exchange(tmp_path):
@@ -240,7 +253,7 @@ def test_nothing_is_carried_over_a_reconnect(tmp_path):
     )
     assert rows == [QUOTE, GAP, (90.0, 101.0, 1.0, 1.0)]
     assert reasons(report) == {"ConnectionClosedError": 1}
-    assert report.ignored["coinbase", "BTC", "no snapshot yet"] == 1
+    assert report.no_row["coinbase", "BTC", "no snapshot yet"] == 1
 
 
 def test_the_same_quote_after_a_gap_is_a_new_row(tmp_path):
@@ -278,6 +291,16 @@ def test_crossed_book_is_a_gap_that_the_next_message_can_end(tmp_path):
     rows, report = quotes_of(tmp_path, "bitfinex", messages)
     assert rows == [QUOTE, GAP, (101.0, 102.0, 5.0, 1.0)]
     assert reasons(report) == {"crossed": 1}
+
+
+def test_failures_inside_a_gap_are_counted_too(tmp_path):
+    """A book that is crossed for a moment and then lost for an hour must not look like a short problem."""
+    messages = [START, coinbase(1, "update", ("bid", "101", "1")), "{", "{", coinbase(2, "update", ("bid", "101", "0"))]
+    rows, report = quotes_of(tmp_path, "coinbase", messages)
+    assert rows == [QUOTE, GAP]
+    assert reasons(report) == {"crossed": 1}
+    assert report.no_row["coinbase", "BTC", "unreadable"] == 2
+    assert report.no_row["coinbase", "BTC", "no snapshot yet"] == 1
 
 
 def test_empty_side_is_a_gap(tmp_path):
@@ -324,11 +347,148 @@ def test_message_that_cannot_be_read_is_a_gap_at_its_own_time(tmp_path, message)
     assert table["t_ns"].to_list() == [1, 2, 3, 3]
 
 
+KRAKEN_START = kraken("snapshot", BIDS, ASKS, KRAKEN_CRC)
+KRAKEN_QUOTE = (45283.5, 45285.2, 0.1, 0.001)
+
+
+def kraken_update(**changes):
+    """An update as text. A key with the value `...` is left out."""
+    data = {"symbol": "BTC/USD", "bids": [{"price": 45283.5, "qty": 0.2}], "asks": [], "checksum": 1}
+    data["timestamp"] = "2026-01-02T03:04:05.123456Z"
+    data.update(changes)
+    return {"channel": "book", "type": "update", "data": [{k: v for k, v in data.items() if v is not ...}]}
+
+
+def kraken_bid(price, qty):
+    return kraken_update(bids=[{"price": price, "qty": qty}])
+
+
+KRAKEN_BROKEN = {
+    "not JSON": "{",
+    "a list": "[]",
+    "no data": {"channel": "book", "type": "update"},
+    "null data": {"channel": "book", "type": "update", "data": None},
+    "no type": {"channel": "book", "data": kraken_update()["data"]},
+    "unknown type": {**kraken_update(), "type": "patch"},
+    "no symbol": kraken_update(symbol=...),
+    "another market": kraken_update(symbol="ETH/USD"),
+    "no bids": kraken_update(bids=...),
+    "null bids": kraken_update(bids=None),
+    "null asks": kraken_update(asks=None),
+    "bids is a number": kraken_update(bids=1),
+    "row is a list": kraken_update(bids=[[45283.5, 0.2]]),
+    "no price": kraken_update(bids=[{"qty": 0.2}]),
+    "null price": kraken_bid(None, 0.2),
+    "zero price": kraken_bid(0, 0.2),
+    "negative price": kraken_bid(-1.5, 0.2),
+    "NaN price": kraken_bid(float("nan"), 0.2),
+    "negative size": kraken_bid(45283.5, -0.2),
+    "NaN size": kraken_bid(45283.5, float("nan")),
+    "no checksum": kraken_update(checksum=...),
+    "null time": kraken_update(timestamp=None),
+}
+
+
+def bitstamp_data(**changes):
+    """A snapshot newer than START. A key with the value `...` is left out."""
+    message = bitstamp(2_000_000, [["100", "2"]], [["101", "1"]])
+    message["data"].update(changes)
+    message["data"] = {k: v for k, v in message["data"].items() if v is not ...}
+    return message
+
+
+BITSTAMP_START = bitstamp(1_000_000, [["100", "1"]], [["101", "1"]])
+BITSTAMP_FRESH = bitstamp(3_000_000, [["100", "1"]], [["101", "1"]])
+BITSTAMP_BROKEN = {
+    "not JSON": "{",
+    "a list": "[]",
+    "no event": {"channel": "order_book_btcusd", "data": {}},
+    "no data": {"event": "data", "channel": "order_book_btcusd"},
+    "null data": {"event": "data", "channel": "order_book_btcusd", "data": None},
+    "another market": {**bitstamp_data(), "channel": "order_book_ethusd"},
+    "no time": bitstamp_data(microtimestamp=...),
+    "null time": bitstamp_data(microtimestamp=None),
+    "time is words": bitstamp_data(microtimestamp="soon"),
+    "zero time": bitstamp_data(microtimestamp="0"),
+    "negative time": bitstamp_data(microtimestamp="-5"),
+    "time beyond Int64": bitstamp_data(microtimestamp=str(10**18)),
+    "no bids": bitstamp_data(bids=...),
+    "null bids": bitstamp_data(bids=None),
+    "bids is a number": bitstamp_data(bids=5),
+    "row of one": bitstamp_data(bids=[["100"]]),
+    "row is a number": bitstamp_data(bids=[100]),
+    "null size": bitstamp_data(bids=[["100", None]]),
+    "zero price": bitstamp_data(bids=[["0", "1"]]),
+    "negative price": bitstamp_data(bids=[["-100", "1"]]),
+    "negative size": bitstamp_data(bids=[["100", "-1"]]),
+    "NaN price": bitstamp_data(bids=[["nan", "1"]]),
+    "infinite size": bitstamp_data(bids=[["100", "inf"]]),
+    "price twice": bitstamp_data(bids=[["100", "1"], ["100.0", "2"]]),
+}
+
+BITFINEX_SNAPSHOT = [[100, 1, 1], [101, 1, -1]]
+BITFINEX_BROKEN = {
+    "not JSON": "{",
+    "a number": 1,
+    "null": "null",
+    "empty list": [],
+    "two items": [17, [100, 1, 2]],
+    "four items": [17, [100, 1, 2], 2, 3],
+    "null data": [17, None, 2],
+    "data is a number": [17, 5, 2],
+    "data is words": [17, "cs", 2],
+    "null sequence": [17, [100, 1, 2], None],
+    "sequence is words": [17, [100, 1, 2], "2"],
+    "row of two": [17, [100, 1], 2],
+    "row of four": [17, [100, 1, 2, 3], 2],
+    "null price": [17, [None, 1, 2], 2],
+    "null count": [17, [100, None, 2], 2],
+    "null amount": [17, [100, 1, None], 2],
+    "zero price": [17, [0, 1, 2], 2],
+    "negative price": [17, [-100, 1, 2], 2],
+    "negative count": [17, [100, -1, 2], 2],
+    "NaN count": "[17,[100,NaN,2],2]",
+    "zero amount": [17, [100, 1, 0], 2],
+    "NaN price": "[17,[NaN,1,2],2]",
+    "NaN amount": "[17,[100,1,NaN],2]",
+    "infinite amount": "[17,[100,1,1e999],2]",
+    "another market": {**SUBSCRIBED, "symbol": "tETHUSD"},
+    "no chanId": {"event": "subscribed", "channel": "book", "symbol": "tBTCUSD"},
+}
+
+
+def check_one_gap(tmp_path, venue, messages, quote):
+    """`messages` ends with the broken one and a fresh snapshot."""
+    rows, report = quotes_of(tmp_path, venue, messages)
+    assert rows == [quote, GAP, quote]
+    assert sum(report.gaps.values()) == 1
+    table, _ = read_quotes(tmp_path / "a.gz")
+    assert table["t_ns"].to_list()[1] == len(messages) - 1
+
+
+@pytest.mark.parametrize("message", KRAKEN_BROKEN.values(), ids=KRAKEN_BROKEN.keys())
+def test_broken_kraken_message(tmp_path, message):
+    check_one_gap(tmp_path, "kraken", [KRAKEN_START, message, KRAKEN_START], KRAKEN_QUOTE)
+
+
+@pytest.mark.parametrize("message", BITSTAMP_BROKEN.values(), ids=BITSTAMP_BROKEN.keys())
+def test_broken_bitstamp_message(tmp_path, message):
+    check_one_gap(tmp_path, "bitstamp", [BITSTAMP_START, message, BITSTAMP_FRESH], QUOTE)
+
+
+@pytest.mark.parametrize("message", BITFINEX_BROKEN.values(), ids=BITFINEX_BROKEN.keys())
+def test_broken_bitfinex_message(tmp_path, message):
+    # The fresh snapshot has sequence 3: right if the broken message was counted, and harmless if not.
+    messages = [SUBSCRIBED, [17, BITFINEX_SNAPSHOT, 1], message, [17, BITFINEX_SNAPSHOT, 3]]
+    check_one_gap(tmp_path, "bitfinex", messages, QUOTE)
+
+
 @pytest.mark.parametrize(
     "venue, message",
     [
         ("coinbase", {"type": "error", "message": "rate limit"}),
         ("kraken", {"error": "Subscription depth not supported", "method": "subscribe", "success": False}),
+        ("kraken", {"channel": "status", "type": "update", "data": [{"system": "maintenance"}]}),
         ("bitstamp", {"event": "bts:request_reconnect", "channel": "", "data": ""}),
         ("bitfinex", {"event": "info", "code": 20051, "msg": "Stopping. Please try to reconnect"}),
         ("bitfinex", {"event": "info", "version": 2, "platform": {"status": 0}}),
@@ -379,7 +539,14 @@ def test_every_cut_of_a_file_gives_the_rows_before_the_cut(tmp_path):
 
 
 @pytest.mark.parametrize(
-    "line", ["1\tcoinbase\n", "x\tcoinbase\tBTC\tgap\t\n", "1\tnyse\tBTC\tgap\t\n", "1\tkraken\tBTC\t?\t\n"]
+    "line",
+    [
+        "1\tcoinbase\n",
+        "x\tcoinbase\tBTC\tgap\t\n",
+        "1\tnyse\tBTC\tgap\t\n",
+        "1\tkraken\tBTC\t?\t\n",
+        "1\tkraken\tB?C\tgap\t\n",
+    ],
 )
 def test_refuses_a_file_that_is_no_recording(tmp_path, line):
     path = tmp_path / "a.gz"
@@ -387,6 +554,16 @@ def test_refuses_a_file_that_is_no_recording(tmp_path, line):
     with pytest.raises(ValueError):
         read_quotes(path)
     path.write_bytes(b"plain text")
+    with pytest.raises(gzip.BadGzipFile):
+        read_quotes(path)
+
+
+def test_a_damaged_file_is_not_a_cut_file(tmp_path):
+    """After a flipped bit the lines can hold wrong prices, so nothing in the file can be used."""
+    path = write_recording(tmp_path / "a.gz", [(1, "coinbase", START)])
+    data = bytearray(path.read_bytes())
+    data[-6] ^= 1  # inside the checksum of the gzip file
+    path.write_bytes(data)
     with pytest.raises(gzip.BadGzipFile):
         read_quotes(path)
 
@@ -422,6 +599,34 @@ def test_program_refuses_to_overwrite_and_leaves_no_half_file(tmp_path, capsys):
     with pytest.raises(Exception, match="line 2"):
         write_quotes(path, tmp_path / "half.parquet")
     assert not (tmp_path / "half.parquet").exists()
+
+
+# A conversion that does not end, in a process of its own so that a real Ctrl-C can hit it.
+ENDLESS = """
+import sys, time
+from pathlib import Path
+from research import books
+real = books.read_batches
+def endless(*args):
+    yield from real(*args)
+    print("running", flush=True)
+    while True:
+        time.sleep(0.01)
+        yield books.pl.DataFrame(schema=books.SCHEMA)
+books.read_batches = endless
+books.main(sys.argv[1:])
+"""
+
+
+def test_ctrl_c_leaves_no_half_table_under_the_real_name(tmp_path):
+    path = write_recording(tmp_path / "a.gz", [(1, "coinbase", START)])
+    command = [sys.executable, "-c", ENDLESS, str(path), str(tmp_path / "q.parquet")]
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        assert process.stdout.readline() == b"running\n"
+        process.send_signal(signal.SIGINT)
+        assert process.wait(10) != 0
+    assert not (tmp_path / "q.parquet").exists()
+    assert books.main([str(path), str(tmp_path / "q.parquet")]) == 0  # and it can be run again
 
 
 # ---- Random changes against a dictionary ----
@@ -536,3 +741,67 @@ def test_random_kraken_messages_equal_a_dictionary(tmp_path, seed):
     rows, report = quotes_of(tmp_path, "kraken", messages)
     assert rows == expected and len(rows) > 5
     assert not report.gaps
+
+
+def random_bitfinex(seed):
+    """The messages, and (time, quote) for every expected row. A message None is a reconnect."""
+    rng = random.Random(seed)
+    messages, expected = [SUBSCRIBED], []
+
+    def expect(quote):
+        if not expected or expected[-1][1] != quote:
+            expected.append((len(messages) + 1, quote))
+
+    book, sequence = None, 1
+
+    def price(is_bid):
+        return rng.randint(90, 101) if is_bid else rng.randint(100, 111)
+
+    for _ in range(400):
+        event = rng.choices(["update", "snapshot", "heartbeat", "lost", "reconnect"], [80, 4, 10, 3, 3])[0]
+        if event == "reconnect":
+            expect(GAP)
+            messages += [None, SUBSCRIBED]
+            book, sequence = None, 1
+            continue
+        if event == "lost":
+            if sequence == 1:  # nothing before the first message can be missed
+                continue
+            sequence += rng.randint(1, 3)
+            book = None
+            expect(GAP)
+            event = rng.choice(["update", "snapshot", "heartbeat"])
+        if event == "heartbeat":
+            data = "hb"
+        elif event == "snapshot":
+            book, data = ({}, {}), []
+            for is_bid in (True, False):
+                for p in {price(is_bid) for _ in range(rng.randint(0, 6))}:
+                    size = rng.choice([0.5, 1, 2])
+                    book[not is_bid][p] = size
+                    data.append([p, rng.randint(1, 3), size if is_bid else -size])
+            rng.shuffle(data)
+        else:
+            is_bid = rng.random() < 0.5
+            p, count, size = price(is_bid), rng.choice([0, 0, 1, 2]), rng.choice([0.5, 1, 2])
+            data = [p, count, size if is_bid else -size]
+            if book is not None:
+                book[not is_bid].pop(p, None)
+                if count:
+                    book[not is_bid][p] = size
+        if book is not None:
+            expect(best_of({"bid": book[0], "offer": book[1]}))
+        messages.append([17, data, sequence])
+        sequence += 1
+    return messages, expected
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_random_bitfinex_messages_equal_a_dictionary(tmp_path, seed):
+    messages, expected = random_bitfinex(seed)
+    quotes_of(tmp_path, "bitfinex", messages)
+    table, report = read_quotes(tmp_path / "a.gz")
+    rows = [(row[0], row[1:]) for row in table.select("t_ns", "bid", "ask", "bid_qty", "ask_qty").rows()]
+    if report.gaps["bitfinex", "BTC", "end of file"]:
+        rows.pop()
+    assert rows == expected and len(rows) > 5

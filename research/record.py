@@ -8,6 +8,10 @@ The file is gzip text with one line for each message, in order of receive time:
 
 Nothing here parses a message. Parsing takes time, and time spent on one feed would delay
 the receive time of the next message on another. research/books.py parses the file later.
+
+Two limits to know when you use the times. A snapshot of many megabytes still holds up the other feeds
+for some milliseconds. And a connection that dies without a word is noticed only after SILENCE seconds,
+so the last price before such a gap (reason TimeoutError) can be that old.
 """
 
 import argparse
@@ -15,6 +19,7 @@ import asyncio
 import gzip
 import json
 import math
+import signal
 import sys
 import time
 from collections import Counter
@@ -43,6 +48,10 @@ class Feed(NamedTuple):
     requests: list[dict[str, Any]]
 
 
+def bitfinex_symbol(asset: str) -> str:
+    return f"t{asset}:USD" if len(asset) > 3 else f"t{asset}USD"
+
+
 def make_feed(venue: str, asset: str) -> Feed:
     match venue:
         case "coinbase":
@@ -61,8 +70,7 @@ def make_feed(venue: str, asset: str) -> Feed:
             requests = [{"event": "bts:subscribe", "data": {"channel": f"order_book_{asset.lower()}usd"}}]
         case "bitfinex":
             url = "wss://api-pub.bitfinex.com/ws/2"
-            symbol = f"t{asset}:USD" if len(asset) > 3 else f"t{asset}USD"
-            book = {"channel": "book", "symbol": symbol, "prec": "P0", "freq": "F0", "len": "25"}
+            book = {"channel": "book", "symbol": bitfinex_symbol(asset), "prec": "P0", "freq": "F0", "len": "25"}
             # Flag 65536 adds a sequence number to every message.
             requests = [{"event": "conf", "flags": 65536}, {"event": "subscribe", **book}]
         case _:
@@ -80,8 +88,10 @@ class Recording:
         self.file = file
         self.lines: list[bytes] = []
         self.counts: Counter[tuple[str, str, str]] = Counter()
+        self.error: OSError | None = None
         # The computer's clock can be set back while we record. The monotonic clock cannot, so we
         # read the first one once and count forward with the second: the file is always in order.
+        # On some systems the monotonic clock stops while the computer sleeps, so do not let it sleep.
         self.offset = time.time_ns() - time.monotonic_ns()
 
     def add(self, feed: Feed, kind: str, payload: bytes) -> None:
@@ -98,13 +108,21 @@ class Recording:
         return batch
 
     def write(self, batch: bytes) -> None:
-        self.file.write(batch)
-        self.file.flush()
+        """Runs in the worker thread. After a failure nothing more is written, so no file has a silent hole."""
+        if self.error:
+            raise self.error
+        try:
+            self.file.write(batch)
+            self.file.flush()
+        except OSError as error:
+            self.error = error
+            raise
 
 
 async def listen(feed: Feed, recording: Recording, refresh: float) -> None:
     """Record one connection for `refresh` seconds, or until it fails. Either end leaves a gap line."""
-    async with connect(feed.url, max_size=MAX_MESSAGE, close_timeout=1) as socket:
+    # Unpacking a big snapshot would hold up the receive times of the other feeds, so ask for no compression.
+    async with connect(feed.url, max_size=MAX_MESSAGE, close_timeout=1, compression=None) as socket:
         # Leaving the `with` says goodbye to the exchange, which can take a second. Mark the gap before that.
         try:
             for request in feed.requests:
@@ -127,7 +145,8 @@ async def follow(feed: Feed, recording: Recording, refresh: float) -> None:
         try:
             await listen(feed, recording, refresh)
             failed = False
-        except (OSError, WebSocketException) as error:  # TimeoutError is an OSError
+        # TimeoutError is an OSError. A redirect to a senseless address is a ValueError.
+        except (OSError, ValueError, WebSocketException) as error:
             failed = True
             print(f"{feed.venue} {feed.asset} lost: {type(error).__name__}", file=sys.stderr)
         if not failed or time.monotonic() - started > MAX_DELAY:
@@ -140,11 +159,15 @@ async def write_often(recording: Recording, pool: ThreadPoolExecutor) -> None:
     loop = asyncio.get_running_loop()
     while True:
         await asyncio.sleep(FLUSH)
-        await loop.run_in_executor(pool, recording.write, recording.take())
+        # The batch is no longer in the list. Without the shield, a stop could cancel it before it is written.
+        await asyncio.shield(loop.run_in_executor(pool, recording.write, recording.take()))
 
 
 async def record(feeds: list[Feed], file: BinaryIO, seconds: float | None, refresh: float) -> Counter:
-    """Record until `seconds` have passed or the task is cancelled. Returns the number of lines by kind."""
+    """Record until `seconds` have passed or Ctrl-C. Returns the number of lines of each kind."""
+    # Python's own Ctrl-C can interrupt any line of the program. This one waits its turn in the event loop.
+    task = asyncio.current_task()
+    asyncio.get_running_loop().add_signal_handler(signal.SIGINT, task.cancel)
     recording = Recording(file)
     # One worker keeps the batches in order. Leaving the `with` waits for its last batch.
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -153,8 +176,8 @@ async def record(feeds: list[Feed], file: BinaryIO, seconds: float | None, refre
                 group.create_task(write_often(recording, pool))
                 for feed in feeds:
                     group.create_task(follow(feed, recording, refresh))
-        except TimeoutError:
-            pass
+        except (TimeoutError, asyncio.CancelledError):
+            pass  # both are a normal end
         finally:
             pool.submit(recording.write, recording.take()).result()
     return recording.counts
@@ -185,9 +208,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with gzip.open(args.output, "xb", compresslevel=6) as file:
             counts = asyncio.run(record(feeds, file, args.seconds, args.refresh))
-    except KeyboardInterrupt:
-        print(f"Stopped. {args.output} is complete up to now.", file=sys.stderr)
-        return 130
     except FileExistsError:
         print(f"{args.output} exists already and was not touched.", file=sys.stderr)
         return 2

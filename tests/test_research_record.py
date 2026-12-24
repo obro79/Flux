@@ -2,12 +2,13 @@
 
 import asyncio
 import gzip
+import io
 import json
-import os
 import signal
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
 import pytest
@@ -32,6 +33,12 @@ def lines_of(path):
 async def fake_exchange(handler):
     async with serve(handler, "127.0.0.1", 0) as server:
         yield f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+
+async def endless_ticks(socket):
+    while True:
+        await socket.send("tick")
+        await asyncio.sleep(0.01)
 
 
 def run(path, handler, seconds, refresh=60.0, venues=("kraken",)):
@@ -187,6 +194,78 @@ def test_refuses_a_senseless_time(tmp_path, seconds):
     assert not (tmp_path / "a.gz").exists()
 
 
+class BadDisk(io.BytesIO):
+    """The second write fails, after `delay` seconds. All others work."""
+
+    def __init__(self, delay):
+        super().__init__()
+        self.delay, self.writes = delay, 0
+
+    def write(self, data):
+        self.writes += 1
+        if self.writes == 2:
+            time.sleep(self.delay)
+            raise OSError("No space left on device")
+        return super().write(data)
+
+
+@pytest.mark.parametrize("delay", [0, 0.5])  # with 0.5 the recording time ends during the failing write
+def test_a_failed_write_never_leaves_a_silent_hole(monkeypatch, delay):
+    monkeypatch.setattr(record, "FLUSH", 0.05)
+
+    async def session():
+        async with fake_exchange(endless_ticks) as url:
+            await record.record([Feed("kraken", "BTC", url, [])], BadDisk(delay), 0.4, 60)
+
+    with pytest.raises(OSError, match="No space left"):
+        asyncio.run(session())
+
+
+def test_a_stop_does_not_lose_the_batch_that_waits_for_the_disk(monkeypatch):
+    monkeypatch.setattr(record, "FLUSH", 0.01)
+
+    async def session():
+        file = io.BytesIO()
+        recording = record.Recording(file)
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(time.sleep, 0.1)  # the worker is busy, so the batch has to wait
+            recording.add(Feed("kraken", "BTC", "", []), "message", b"hello")
+            task = asyncio.create_task(record.write_often(recording, pool))
+            await asyncio.sleep(0.05)
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+        return file.getvalue()
+
+    assert b"hello" in asyncio.run(session())
+
+
+def test_a_senseless_redirect_does_not_stop_the_other_feed(tmp_path):
+    async def redirect(reader, writer):
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 302 Found\r\nLocation: ws://127.0.0.1:99999/\r\nContent-Length: 0\r\n\r\n")
+        writer.close()
+
+    async def session():
+        server = await asyncio.start_server(redirect, "127.0.0.1", 0)
+        bad = f"ws://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+        async with fake_exchange(endless_ticks) as good:
+            feeds = [Feed("kraken", "BTC", bad, []), Feed("coinbase", "BTC", good, [])]
+            return await record.record(feeds, io.BytesIO(), 0.4, 60)
+
+    assert asyncio.run(session())["coinbase", "BTC", "message"] > 10
+
+
+def test_asks_for_no_compression(tmp_path):
+    offers = []
+
+    async def handler(socket):
+        offers.append(socket.request.headers.get("Sec-WebSocket-Extensions"))
+        await socket.wait_closed()
+
+    run(tmp_path / "a.gz", handler, 0.2)
+    assert offers == [None]
+
+
 def test_a_full_disk_ends_the_recording_with_an_error(tmp_path, monkeypatch, capsys):
     async def fail(*_):
         raise OSError("No space left on device")
@@ -196,48 +275,52 @@ def test_a_full_disk_ends_the_recording_with_an_error(tmp_path, monkeypatch, cap
     assert "No space left" in capsys.readouterr().err
 
 
-# A whole recorder in a process of its own, so that a real signal can hit it.
+# A whole recorder in a process of its own, so that a real signal can hit it. Its disk can be slow.
 PROGRAM = """
-import sys
+import sys, time
 from research import record
+real = record.Recording.write
+def slow(self, batch):
+    time.sleep(float(sys.argv[3]))
+    real(self, batch)
+record.Recording.write = slow
 record.make_feed = lambda venue, asset: record.Feed(venue, asset, sys.argv[1], [])
 sys.exit(record.main([sys.argv[2], "--venue", "kraken"]))
 """
 
 
-@pytest.mark.parametrize("stop", [signal.SIGINT, signal.SIGKILL])
-def test_stopping_the_process_keeps_the_file_readable(tmp_path, stop):
-    path = tmp_path / "a.gz"
-
-    async def handler(socket):
-        while True:
-            await socket.send("tick")
-            await asyncio.sleep(0.01)
+def stop_process(path, signals, disk_delay):
+    """Start a recorder, send the signals 0.2 s apart once the file has content, and return the exit code."""
 
     async def session():
-        async with fake_exchange(handler) as url:
-            process = subprocess.Popen(
-                [sys.executable, "-c", PROGRAM, url, str(path)], env={**os.environ, "PYTHONPATH": "."}
-            )
+        async with fake_exchange(endless_ticks) as url:
+            process = subprocess.Popen([sys.executable, "-c", PROGRAM, url, str(path), str(disk_delay)])
             async with asyncio.timeout(20):
                 while not path.exists() or path.stat().st_size < 100:  # until the first batch is written
                     await asyncio.sleep(0.05)
-            process.send_signal(stop)
+            for number in signals:
+                process.send_signal(number)
+                await asyncio.sleep(0.2)
             return await asyncio.to_thread(process.wait, 10)
 
-    code = asyncio.run(session())
-    if stop == signal.SIGINT:
-        assert code == 130
-        lines = lines_of(path)
-        assert lines[-1][3:] == ("gap", b"CancelledError")
-        assert len(lines) > 10
-    else:
-        # What was flushed can be read, line by line, up to the cut.
-        lines = []
-        with gzip.open(path, "rb") as file, pytest.raises(EOFError):
-            for line in file:
-                lines.append(line)
-        assert len(lines) > 10 and all(line.endswith(b"\ttick\n") for line in lines)
+    return asyncio.run(session())
+
+
+@pytest.mark.parametrize("presses, disk_delay", [(1, 0), (4, 0.7)])  # someone impatient, with a slow disk
+def test_ctrl_c_completes_the_file(tmp_path, presses, disk_delay):
+    assert stop_process(tmp_path / "a.gz", [signal.SIGINT] * presses, disk_delay) == 0
+    lines = lines_of(tmp_path / "a.gz")
+    assert lines[-1][3:] == ("gap", b"CancelledError")
+    assert len(lines) > 10
+
+
+def test_a_killed_recorder_leaves_what_was_written(tmp_path):
+    stop_process(tmp_path / "a.gz", [signal.SIGKILL], 0)
+    lines = []
+    with gzip.open(tmp_path / "a.gz", "rb") as file, pytest.raises(EOFError):
+        for line in file:
+            lines.append(line)
+    assert len(lines) > 10 and all(line.endswith(b"\ttick\n") for line in lines)
 
 
 def test_real_feeds_ask_for_the_right_market():
