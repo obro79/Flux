@@ -2,9 +2,9 @@
 
 [![CI](https://github.com/obro79/Flux/actions/workflows/ci.yml/badge.svg)](https://github.com/obro79/Flux/actions/workflows/ci.yml)
 
-A live market data pipeline in Python, and research on the data it carries. Trades from four crypto exchanges go through Kafka and become candles in PostgreSQL and live prices in Redis.
+A live market data pipeline in Python. It collects trades from four crypto exchanges, sends them through Kafka, and turns them into one-minute candles in PostgreSQL and live prices in Redis. Next to it are two studies of prices on different exchanges.
 
-**[Open the live site](https://flux-markets.vercel.app/)** · [Architecture](docs/ARCHITECTURE.md) · [Research](research/README.md) · [Tour](docs/TOUR.md)
+**[How a crash is survived](docs/ARCHITECTURE.md#the-offset-rule)** (five minutes) · [Research](research/README.md) · [Live site](https://flux-markets.vercel.app/) · [All documents](docs/TOUR.md)
 
 ```mermaid
 flowchart LR
@@ -17,42 +17,42 @@ flowchart LR
     A --> W[REST and WebSockets]
 ```
 
-**The hard part is a crash in the middle of a minute.** A candle is only written when its minute is over, so the trades of an open minute are only in memory. Each worker therefore holds back its Kafka offset until every earlier minute is in the database. After a crash it reads those trades again, and a unique key in the database stops the same candle from being stored twice.
+**The hard part is a crash in the middle of a minute.** A candle is written a few seconds after its minute ends, so until then its trades are not in the database. The candle worker therefore never moves its Kafka offset past the first trade of a candle that is not stored. After a restart it reads those trades again, and a unique key in the database stops the same candle from being stored twice.
 
 | What was checked | Result |
 |---|---|
-| Worker killed before it stored a minute, and again after storing it but before telling Kafka | Six records read again, [one correct candle](docs/RECOVERY.md) |
-| Candle engine alone, one thread | [987,000 trades a second](docs/BENCHMARK.md), half of the updates in 0.9 µs, 99% in 4.1 µs |
-| Its candles against a separate, slower calculation | 600 of 600 the same in each run |
-| One price update to 1,000 WebSocket clients | [All 1,000 got it](docs/WEBSOCKETS.md), from one read loop |
+| Candle worker killed before it stored a minute, and again after storing it but before telling Kafka | [One correct candle](docs/RECOVERY.md), nothing lost or doubled. Six made-up trades in one market. CI repeats it with a real Kafka and PostgreSQL |
+| Candle engine alone, one thread, made-up trades | [987,000 trades a second](docs/BENCHMARK.md), 99% of updates within 4.1 µs |
+| Its candles against a separate, simpler calculation | [600 of 600 match](docs/BENCHMARK.md) |
+| One price update to 1,000 WebSocket clients on the same machine | [All 1,000 got it](docs/WEBSOCKETS.md), from one loop that reads Redis |
 
-These ran on one laptop. The candle engine's speed leaves out Kafka, the network and the database, and none of it is proof of what the whole pipeline carries.
+The engine's speed leaves out decoding messages, Kafka, the network and the database. It is not the speed of the whole pipeline.
+
+**What can still be lost:** trades that an exchange sends while its connection is down, and trades that arrive after their minute is closed. All exchanges share one clock, so a slow one can lose trades because a fast one has moved on. The candle is not marked as incomplete. [More on the limits](docs/ARCHITECTURE.md#what-this-does-not-protect)
 
 ## Run it
 
-```sh
-make demo                 # replay in one HTML file, no services needed. Needs uv
-```
+`make demo` needs only [uv](https://docs.astral.sh/uv/). It writes a replay of made-up trades to `flux-replay.html`, which opens in a browser without a server. Delete the file before you run it again.
 
-For the whole pipeline, with Docker:
+The whole pipeline needs Docker, uv, a C compiler and the PostgreSQL headers (`libpq-dev` on Ubuntu):
 
 ```sh
 cp .env.example .env
-docker compose up -d
-uv sync --frozen && uv run run.py     # API docs at http://localhost:8000/docs
+docker compose up -d --wait postgres redis kafka
+uv sync --frozen && uv run run.py     # REST docs at http://localhost:8000/docs
 ```
 
 ## Research
 
-- **[Which exchange moves first?](research/README.md)** An estimator for delays between exchanges whose prices change at different moments, tested on made-up data with a known answer.
-- **[Is a split order still cheaper when it arrives?](docs/ROUTING-BENCHMARK.md)** In two simulations of about 33,000 orders each, a more careful router lost to the best single exchange less often (677 → 504 and 1,744 → 981). It could not lose more often, because it falls back to that exchange. There is no sign that it saved more on average.
+- **[Which exchange moves first?](research/README.md)** The same coin trades on several exchanges, and their prices do not change at the same moment.
+- **[When should a router give up a split order?](docs/ROUTING-BENCHMARK.md)** A split over several exchanges can look cheaper and stop being so before it arrives. A more careful rule was compared with the plain one in two short recordings of order books, about 2,120 moments each and 16 simulated orders a moment. It did worse than the best single exchange less often (677 → 504 and 1,744 → 981 orders), which it could only do, because it falls back to that exchange. It also **saved less on average** in both: 0.15¢ an order (95% range 0.02¢ to 0.29¢ less) and 1.43¢ (9.8¢ less to 7.7¢ more). The rules are JavaScript, the checks are Python. No orders were sent.
 
-No orders were ever sent, and nothing here has made or lost money.
+## Live site
 
 [![The Flux site: BTC prices, exchange spreads, the order book and the trade tape](web/preview.png)](https://flux-markets.vercel.app/?asset=BTC&venue=coinbase&minutes=5&studies=ema,volume,spread)
 
-The site connects your browser straight to the exchanges. The pipeline is separate, and its [page](https://flux-markets.vercel.app/pipeline.html) can start a three-minute live run. The [tour](docs/TOUR.md) shows the rest.
+[The site](https://flux-markets.vercel.app/) is separate from the pipeline: its live trades and order books go straight from the exchanges to your browser. Its [Pipeline page](https://flux-markets.vercel.app/pipeline.html) shows a recorded run of the Python pipeline and can start a live one of three minutes, within a daily limit.
 
-There is also a C++ project that grew out of this one: [flux-engine](https://github.com/obro79/flux-engine), order books and a small exchange that survive crashes.
+A C++ project grew out of this one: [flux-engine](https://github.com/obro79/flux-engine), order books and a small exchange that survive crashes.
 
 [Owen Fisher](https://github.com/obro79) · [MIT](LICENSE)
