@@ -271,7 +271,7 @@ export class RouterView {
     set(
       $("routeGross"),
       custom && this.frame.grossSavings != null
-        ? "Zero-fee optimum " + savingLabel(this.frame.grossSavings)
+        ? "Zero-fee savings " + savingLabel(this.frame.grossSavings)
         : "",
     );
     $("routeLatency").disabled = !fees || !this.enabled || !this.frame.quantity;
