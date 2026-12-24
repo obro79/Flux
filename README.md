@@ -184,7 +184,7 @@ History supports `1m`, `5m`, `15m` and `1h` in UTC. Pass the oldest returned tim
 
 ## C++ engine
 
-[engine/](engine/README.md) is a separate C++20 project with no libraries: a market data engine and a small exchange, both rebuilt from a numbered log after a crash. Its tests kill, cut, freeze and damage the real programs. It runs on one machine and is not part of the live site. The [design notes](engine/DESIGN.md) say what was chosen, what was rejected and what each choice costs.
+[engine/](engine/README.md) is a separate C++20 project with no libraries: a market data engine and a small exchange, both rebuilt from a numbered log after a crash. The exchange can run on two machines, and the second takes over when the first dies. Its tests kill, cut, freeze and damage the real programs. All of it has run on one computer at a time, and it is not part of the live site. The [design notes](engine/DESIGN.md) say what was chosen, what was rejected and what each choice costs.
 
 ## Verification
 
