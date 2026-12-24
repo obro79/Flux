@@ -26,8 +26,10 @@ def test_worker_checkpoints_follow_real_batch_order(monkeypatch, capsys, phase):
         ("d", 50, 110, 2),
         ("next", 66, 999, 1),
     ]
+    sent = int((start + timedelta(seconds=66)).timestamp() * 1000)
     records = [
-        SimpleNamespace(topic=topic, offset=i, value=smoke.payload(start, *trade)) for i, trade in enumerate(trades)
+        SimpleNamespace(topic=topic, offset=i, timestamp=sent, value=smoke.payload(start, *trade))
+        for i, trade in enumerate(trades)
     ]
     calls = []
     db = Mock()

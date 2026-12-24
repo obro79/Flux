@@ -154,8 +154,10 @@ async def exercise(name, server, dsn, cursor, producer, *, after_write=False):
     start = datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=3)
     a = payload(start, "a", 10, 100, 2)
     b = payload(start, "b", 30, 120, 1)
+    # A trade cannot move the clock past its Kafka timestamp, so stamp the records ahead too.
+    sent = int((start + timedelta(seconds=66)).timestamp() * 1000)
     for value in (a, b):
-        await producer.send_and_wait(name, value, key=KEY)
+        await producer.send_and_wait(name, value, key=KEY, timestamp_ms=sent)
 
     initial = [2, 0, ["a", "b"]]
     async with launch(name, server, dsn) as first:
@@ -175,7 +177,7 @@ async def exercise(name, server, dsn, cursor, producer, *, after_write=False):
             payload(start, "d", 50, 110, 2),
             payload(start, "next", 66, 999, 1),
         ):
-            await producer.send_and_wait(name, value, key=KEY)
+            await producer.send_and_wait(name, value, key=KEY, timestamp_ms=sent)
         second.stdin.write(b"resume\n")
         await second.stdin.drain()
         if after_write:

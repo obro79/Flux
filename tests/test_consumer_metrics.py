@@ -93,7 +93,9 @@ def test_batch_telemetry_samples_each_partition_and_releases_pins(monkeypatch):
             time=datetime.fromtimestamp(timestamp, UTC),
         )
         msg = MarketTradeMessage.from_trades(exchange="coinbase", trades=[trade, trade])
-        return SimpleNamespace(value=msg.model_dump_json().encode(), offset=offset, topic="market_trades")
+        return SimpleNamespace(
+            value=msg.model_dump_json().encode(), offset=offset, topic="market_trades", timestamp=None
+        )
 
     class Buffered(DummyConsumer):
         async def process_trade(self, trade):

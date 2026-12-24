@@ -67,7 +67,7 @@ def test_production_snapshot_batches_with_in_memory_transport(monkeypatch):
 
     async def send(name, value, key):
         assert name == topic and key == b"demo:UNIQUE"
-        message = SimpleNamespace(topic=topic, value=value, offset=len(sent))
+        message = SimpleNamespace(topic=topic, value=value, offset=len(sent), timestamp=None)
         sent.append(value)
         for worker in workers.values():
             await worker._process_batch({tp: [message]})

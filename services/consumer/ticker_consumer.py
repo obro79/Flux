@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 from aiokafka import TopicPartition
 
-from services.consumer.base_consumer import BaseConsumer
+from services.consumer.base_consumer import BaseConsumer, record_time
 from services.consumer.metrics import candle_flushes_total, candle_trades_total
 from services.database.database import Database
 from services.market_data.candles import CandleAggregator, minute_bucket
@@ -35,7 +35,8 @@ class TickerConsumer(BaseConsumer):
         partition = self.current_partition
         # Seal in partition order, before the next trade can change a closed
         # candle. Poll boundaries control I/O only during a backlog.
-        self._seal(partition, trade.time)
+        # A venue whose clock runs ahead must not close the minute for the others.
+        self._seal(partition, min(trade.time, record_time(self._record.timestamp)))
         result = self._engines[partition].add_trade(trade)
         candle_trades_total.labels(result=result).inc()
         if result == "accepted":

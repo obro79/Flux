@@ -28,7 +28,7 @@ def make_trade(trade_id: str, price: float) -> Trade:
 
 
 def kafka_message(value: bytes | None, offset: int) -> SimpleNamespace:
-    return SimpleNamespace(topic="market_trades", partition=0, offset=offset, value=value)
+    return SimpleNamespace(topic="market_trades", partition=0, offset=offset, value=value, timestamp=None)
 
 
 class FakeKafkaConsumer:
@@ -326,6 +326,40 @@ def test_ticker_restart_rebuilds_unflushed_minute_before_commit(monkeypatch):
     assert restarted.commits == [{TP: 0}, {TP: 2}]
     db.insert_candle.assert_called_once()
     assert db.insert_candle.call_args.args[0]["trades"] == 2
+
+
+def feed_record(offset, seconds, exchange="coinbase", sent=None):
+    trade = make_trade(str(offset), 2.0).model_copy(update={"exchange": exchange})
+    trade.time += timedelta(seconds=seconds)
+    message = MarketTradeMessage.from_trades(exchange=exchange, trades=[trade])
+    record = kafka_message(message.model_dump_json().encode(), offset)
+    if sent is not None:
+        record.timestamp = int(make_trade("0", 1).time.timestamp() + sent) * 1000
+    return record
+
+
+def test_one_fast_venue_clock_does_not_close_the_minute_for_the_others(monkeypatch):
+    db = Mock()
+    records = [
+        feed_record(0, 0, sent=0),
+        feed_record(1, 91, exchange="kraken", sent=1),  # Stamped 90 s ahead, within the allowed skew.
+        feed_record(2, 2, sent=2),
+        feed_record(3, 70, sent=70),
+    ]
+    run_ticker(monkeypatch, KafkaLog([records], end=5), db)
+    [call] = db.insert_candle.call_args_list
+    assert call.args[0]["exchange"] == "coinbase"
+    assert call.args[0]["trades"] == 2
+
+
+@pytest.mark.parametrize("timestamp", [None, -1])
+def test_event_time_closes_minutes_when_kafka_has_no_timestamp(monkeypatch, timestamp):
+    db = Mock()
+    records = [feed_record(0, 0), feed_record(1, 70)]
+    for record in records:
+        record.timestamp = timestamp
+    run_ticker(monkeypatch, KafkaLog([records], end=3), db)
+    db.insert_candle.assert_called_once()
 
 
 def test_unanswered_end_offset_request_leaves_the_minute_for_replay(monkeypatch):

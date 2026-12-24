@@ -118,7 +118,11 @@ def batch():
     for offset, exchange in enumerate(("coinbase", "kraken")):
         trades = [trade(exchange, 100.0 + 50 * offset + i) for i in range(40)]
         message = MarketTradeMessage.from_trades(exchange=exchange, trades=trades)
-        records.append(SimpleNamespace(topic="market_trades", offset=offset, value=message.model_dump_json().encode()))
+        records.append(
+            SimpleNamespace(
+                topic="market_trades", offset=offset, timestamp=None, value=message.model_dump_json().encode()
+            )
+        )
     return {TopicPartition("market_trades", 0): records}
 
 
@@ -179,7 +183,9 @@ def test_duplicate_and_conflicting_trades_do_not_advance_indicator_windows():
 
     def apply(offset, trades):
         message = MarketTradeMessage.from_trades(exchange="coinbase", trades=trades)
-        record = SimpleNamespace(topic=tp.topic, offset=offset, value=message.model_dump_json().encode())
+        record = SimpleNamespace(
+            topic=tp.topic, offset=offset, timestamp=None, value=message.model_dump_json().encode()
+        )
         asyncio.run(engine._process_batch({tp: [record]}))
 
     apply(0, [first, second])

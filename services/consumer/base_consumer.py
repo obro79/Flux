@@ -30,18 +30,20 @@ METRIC_EXCHANGES = frozenset(supported_exchanges())
 MAX_TRADE_SKEW = timedelta(minutes=5)
 
 
-def validate_record_times(msg: MarketTradeMessage, timestamp_ms: int | None) -> None:
-    """Use Kafka's original timestamp so backlog replay applies the same cutoff."""
+def record_time(timestamp_ms: int | None) -> datetime:
+    """When Flux sent the record. Kafka stores it, so a replay sees the same value."""
     if timestamp_ms is None or timestamp_ms < 0:
-        reference = datetime.now(UTC)
-    else:
-        reference = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=timestamp_ms)
+        return datetime.now(UTC)
+    return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=timestamp_ms)
 
+
+def validate_record_times(msg: MarketTradeMessage, timestamp_ms: int | None) -> None:
+    sent = record_time(timestamp_ms)
     # Validate the entire envelope before a single trade can move a partition watermark.
     msg.timestamp.astimezone(UTC)
     for event in msg.events:
         for trade in event.trades:
-            if trade.time.astimezone(UTC) - reference > MAX_TRADE_SKEW:
+            if trade.time.astimezone(UTC) - sent > MAX_TRADE_SKEW:
                 raise ValueError("Trade time exceeds the five-minute clock skew allowance")
 
 
@@ -177,7 +179,7 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
         try:
             payload = self.decode_message_value(message.value)
             msg = MarketTradeMessage.model_validate(payload)
-            validate_record_times(msg, getattr(message, "timestamp", None))
+            validate_record_times(msg, message.timestamp)
         except (ValueError, RecursionError, OverflowError) as exc:
             exchange = self.extract_exchange(message.value)
             await publish_to_dlq(self.dlq_producer, message, exc, exchange=exchange)
