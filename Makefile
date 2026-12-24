@@ -73,3 +73,9 @@ benchmark:
 capture:
 	uv run python -m scripts.capture --seconds 60 --output trades.csv
 	uv run python -m scripts.replay_report trades.csv -o captured.html
+
+.PHONY: research
+
+# Which exchange moves first? On made-up quotes, with the truth beside each estimate. See research/README.md
+research:
+	uv run --group research python -m research.study

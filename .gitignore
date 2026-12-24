@@ -9,6 +9,7 @@ CLAUDE.md
 /trades.csv
 /candles.csv
 /rejected.csv
+/research/out/
 
 /native/target/
 
