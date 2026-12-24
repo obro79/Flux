@@ -4,6 +4,7 @@ import shutil
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -95,8 +96,10 @@ def test_redis_delay_counts_from_the_planned_send_time():
 
 def test_a_late_generator_shows_in_the_delay():
     schedule = load.Schedule(0, 4, 10)
-    handed, acknowledged = load.send_delays([(1, 1_000_000, 2_000_000), (4, 700_000_000, 710_000_000)], schedule, 0)
-    assert handed == {"samples": 4, "p50": 400.0, "p99": 600.0, "max": 600.0}
+    began, acknowledged = load.send_delays(
+        [(0, 1, 1_000_000, 2_000_000), (1, 4, 700_000_000, 710_000_000)], schedule, 0
+    )
+    assert began == {"samples": 4, "p50": 400.0, "p99": 600.0, "max": 600.0}
     assert acknowledged["max"] == 610.0
 
 
@@ -113,11 +116,45 @@ def test_seconds_behind_uses_the_first_unprocessed_message():
         ["--bootstrap-server", "broker:9092"],
         ["--redis-url", "redis://cache:6379"],
         ["--rate", "5", "--trades-per-message", "2"],
+        ["--roles", "quotes", "--kill", "candles"],
     ],
 )
 def test_rejects_other_machines_and_uneven_rates(arguments):
     with pytest.raises((ValueError, SystemExit)):
         load.parse(["--database-url", "postgresql://127.0.0.1/db", *arguments])
+
+
+def sample(at, consumed, asked=None):
+    return {"at": int(at * 1e9), "asked": int((at if asked is None else asked) * 1e9), "consumed": consumed}
+
+
+def test_recovery_ignores_a_restarted_worker_that_has_not_read_yet():
+    run = object.__new__(load.Run)
+    run.args = load.parse(["--database-url", "postgresql://127.0.0.1/db"])
+    run.schedule, run.shift_ms = load.Schedule(0, 10_000, 100), 0
+    run.kills = [{"role": "quotes", "at": 10 * 10**9, "dead": 10 * 10**9 + 5_000_000, "base": 990}]
+    samples = [
+        sample(9.8, 980),
+        sample(10.01, 1000, asked=9.99),  # The dead worker's last answer must not count for the new one.
+        sample(10.3, 0),  # Up, and by its committed offset almost level, but reading nothing.
+        sample(20, 100),
+        sample(22, 1200),
+    ]
+    run.scraper = SimpleNamespace(samples={"quotes": samples})
+    assert list(run.positions("quotes")) == [
+        (9_800_000_000, 980),
+        (10_300_000_000, 990),
+        (20_000_000_000, 1090),
+        (22_000_000_000, 2190),
+    ]
+    found = run.recovery(run.kills[0])
+    assert (found["reading_after_s"], found["caught_up_after_s"]) == (10.0, 12.0)
+
+
+def test_profile_shares_use_the_innermost_known_stage(tmp_path):
+    path = tmp_path / "stacks"
+    path.write_text("run (a.py:1);_process_batch (b.py:2);model_validate (c.py:3) 3\n_run_once (d.py:4) 1\n")
+    assert load.stages(path) == {"Pydantic validation": 75.0, "Kafka fetch and event loop": 25.0}
 
 
 def kafka():
@@ -144,5 +181,5 @@ def test_real_workers_survive_a_kill_at_a_low_rate(capsys, tmp_path):
     assert status == 0, result["problems"]
     assert result["candles"]["correct"] == result["candles"]["expected"] == load.MARKETS
     assert result["kills"][0]["role"] == "candles"
-    assert result["kills"][0]["trades_read_again"] > 0
+    assert result["kills"][0]["trades_read_again_at_least"] > 0
     assert json.loads(output.read_text())["runs"] == [result]
