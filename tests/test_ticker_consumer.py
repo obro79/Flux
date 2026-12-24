@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 import psycopg2
@@ -7,9 +8,13 @@ import pytest
 from aiokafka import TopicPartition
 from tenacity import RetryError, stop_after_attempt, wait_none
 
-from services.consumer.ticker_consumer import CandleAggregator, TickerConsumer, minute_bucket
+from services.consumer.offsets import OffsetTracker
+from services.consumer.ticker_consumer import TickerConsumer
 from services.database.database import Database
+from services.market_data.candles import CandleAggregator, minute_bucket
 from services.market_data.models import Trade
+
+TP = TopicPartition("market_trades", 0)
 
 
 def trade_at(
@@ -112,29 +117,28 @@ def test_flush_ready_waits_for_grace_period() -> None:
     assert candles[0]["timestamp"] == datetime(2026, 4, 13, 22, 39, tzinfo=timezone.utc)
 
 
-def test_late_trade_after_flush_is_rejected_before_persistence() -> None:
-    db = FakeDatabase()
-    with patch("services.consumer.ticker_consumer.BaseConsumer.__init__", return_value=None):
-        consumer = TickerConsumer(db=db, flush_grace_period=timedelta(seconds=5))
-
-    consumer.aggregator.add_trade(trade_at("2026-04-13T22:39:10Z", trade_id="1", price=100, size=1))
-    consumer.flush_ready_candles(now=datetime(2026, 4, 13, 22, 40, 5, tzinfo=timezone.utc))
-
-    assert consumer.aggregator.add_trade(trade_at("2026-04-13T22:39:20Z", trade_id="2", price=101, size=2)) == "late"
-    assert not consumer.aggregator.buffers
-    consumer.flush_ready_candles(now=datetime(2026, 4, 13, 22, 41, 5, tzinfo=timezone.utc))
-
-    assert len(db.rows) == 1
-    candle = db.rows[0]
-    assert candle["exchange"] == "coinbase"
-    assert candle["open"] == 100
-    assert candle["close"] == 100
-    assert candle["volume"] == 1
-
-
 def make_consumer(db):
     with patch("services.consumer.ticker_consumer.BaseConsumer.__init__", return_value=None):
-        return TickerConsumer(db=db)
+        consumer = TickerConsumer(db=db)
+    consumer._offsets = OffsetTracker()
+    consumer._record = SimpleNamespace(offset=0, timestamp=None)
+    consumer.current_partition = TP
+    return consumer
+
+
+def test_late_trade_after_flush_is_rejected_before_persistence() -> None:
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        await consumer.process_trade(trade_at("2026-04-13T22:39:10Z", trade_id="1", price=100, size=1))
+        await consumer.process_trade(trade_at("2026-04-13T22:40:05Z", product_id="ETH-USD"))
+        await consumer.process_trade(trade_at("2026-04-13T22:39:20Z", trade_id="2", price=101, size=2))
+        await consumer.process_trade(trade_at("2026-04-13T22:41:05Z", product_id="ETH-USD"))
+        await consumer.on_batch_end()
+        [candle] = [row for row in db.rows if row["product_id"] == "BTC-USD"]
+        assert (candle["open"], candle["close"], candle["volume"]) == (100, 100, 1)
+
+    asyncio.run(run())
 
 
 def test_backlog_uses_event_time_until_caught_up():
@@ -166,10 +170,10 @@ def test_failed_write_preserves_sealed_rows_and_offsets(monkeypatch):
         consumer = make_consumer(db)
         consumer.defer_until_durable = Mock()
         consumer.mark_durable = Mock()
-        monkeypatch.setattr(consumer._persist_pending.retry, "wait", wait_none())
-        monkeypatch.setattr(consumer._persist_pending.retry, "stop", stop_after_attempt(2))
+        monkeypatch.setattr(consumer._insert_sealed.retry, "wait", wait_none())
+        monkeypatch.setattr(consumer._insert_sealed.retry, "stop", stop_after_attempt(2))
         first = trade_at("2020-01-01T00:00:00Z")
-        key = (None, "coinbase", "BTC-USD", first.time)
+        key = (TP, "coinbase", "BTC-USD", first.time)
         await consumer.process_trade(first)
         await consumer.process_trade(first)
         consumer.defer_until_durable.assert_called_once_with(key)
@@ -194,7 +198,7 @@ def test_revoke_resets_clock_and_shutdown_leaves_partial_minute_for_replay():
         consumer.mark_durable = Mock()
         await consumer.process_trade(trade_at("2020-01-01T00:00:00Z"))
         consumer.on_revoke()
-        assert not consumer.aggregator.buffers
+        assert not consumer._engines
         await consumer.process_trade(trade_at("2019-01-01T00:00:00Z"))
         await consumer.on_batch_end()
         await consumer.on_stop()
@@ -209,7 +213,6 @@ def test_uneven_partition_backlogs_have_independent_watermarks():
     async def run():
         db = FakeDatabase()
         consumer = make_consumer(db)
-        consumer.current_partition = TopicPartition("market_trades", 0)
         await consumer.process_trade(trade_at("2024-01-01T00:00:00Z"))
         consumer.current_partition = TopicPartition("market_trades", 1)
         await consumer.process_trade(trade_at("2020-01-01T00:00:00Z", exchange="kraken"))
@@ -264,7 +267,7 @@ def test_failed_batch_is_resent_from_its_first_row(monkeypatch):
         db.insert_candle.side_effect = [None, OSError, None, None]
         consumer = make_consumer(db)
         consumer.mark_durable = Mock()
-        monkeypatch.setattr(consumer._persist_pending.retry, "stop", stop_after_attempt(1))
+        monkeypatch.setattr(consumer._insert_sealed.retry, "stop", stop_after_attempt(1))
         for minute in range(3):
             await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:10Z"))
         db.insert_candle.assert_not_called()
@@ -305,7 +308,7 @@ def test_lost_database_session_is_reopened_and_the_whole_batch_sent_again(monkey
     async def run():
         consumer = make_consumer(Database())
         consumer.mark_durable = Mock()
-        monkeypatch.setattr(consumer._persist_pending.retry, "wait", wait_none())
+        monkeypatch.setattr(consumer._insert_sealed.retry, "wait", wait_none())
         for minute in range(3):
             await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:10Z"))
         await consumer.on_batch_end()

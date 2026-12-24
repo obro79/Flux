@@ -139,12 +139,11 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
     _revoked = False
 
     def defer_until_durable(self, key: Hashable) -> None:
-        if self._record is not None:
-            self._offsets.defer(key, self.current_partition, self._record.offset)
+        """Hold back this partition's commits to the current record until mark_durable(key)."""
+        self._offsets.defer(key, self.current_partition, self._record.offset)
 
     def mark_durable(self, key: Hashable) -> None:
-        if hasattr(self, "_offsets"):
-            self._offsets.durable(key)
+        self._offsets.durable(key)
 
     def caught_up(self) -> bool:
         """True only after processing through every assigned partition's known highwater."""
