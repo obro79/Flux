@@ -381,12 +381,50 @@ dd {
   height: 19px;
 }
 
+/* One line that says what the project is. It becomes the notice when no exchange answers. */
+.intro {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 24px;
+  min-height: 33px;
+  padding: 5px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--chrome);
+  color: var(--soft);
+  font-size: 13px;
+}
+.intro b {
+  color: var(--ink);
+  font-weight: 545;
+}
+.intro nav {
+  display: flex;
+  gap: 18px;
+  white-space: nowrap;
+}
+.intro a {
+  color: var(--line);
+}
+@media (max-width: 1099px) {
+  .intro {
+    padding-inline: var(--pad);
+    font-size: 12px;
+  }
+}
+@media (max-width: 655px) {
+  .intro {
+    display: grid;
+    padding-block: 9px;
+  }
+}
+
 /* The chart, depth and tape share one row. The lower tables never resize on a tick. */
 .desk {
   display: grid;
   grid-template-areas: "chart book tape" "venues watch watch";
   grid-template-columns: minmax(0, 1fr) clamp(250px, 19.6vw, 375px) clamp(276px, 21vw, 410px);
-  grid-template-rows: minmax(var(--chart-min, 425px), calc(100dvh - 72px - 205px - 32px - 1px)) 205px;
+  grid-template-rows: minmax(var(--chart-min, 425px), calc(100dvh - 72px - 33px - 205px - 32px - 1px)) 205px;
 }
 .desk > section {
   min-width: 0;

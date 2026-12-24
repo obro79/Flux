@@ -603,7 +603,7 @@ function bindActions() {
     btn.setAttribute("aria-label", btn.title);
     btn.setAttribute("aria-pressed", chartFocused);
     document.body.style.overflow = chartFocused ? "hidden" : "";
-    for (const el of all("header, .overview, .mobile-views, .watch, .venues, .tape, .book, footer"))
+    for (const el of all("header, .overview, .intro, .mobile-views, .watch, .venues, .tape, .book, footer"))
       el.inert = chartFocused;
   };
   const drawToggle = $("drawToggle");
@@ -797,9 +797,22 @@ function paint() {
   }
 }
 
+// Dashes and "Retrying" do not say that the page has nothing to show. After a
+// few seconds without any price, say so and point at the recorded pages.
+let silentSince = Date.now();
+function updateIntro(now) {
+  const open = [...status.values()].includes("open");
+  const heard = data.quoteTime || meter.read().total;
+  if (displayedQuote.price != null || topQuote || (open && heard)) silentSince = now;
+  const silent = now - silentSince > 8000;
+  if ($("introSilent").hidden === silent) $("introSilent").hidden = !silent;
+  if ($("introText").hidden !== silent) $("introText").hidden = silent;
+}
+
 function pulse() {
   const now = Date.now();
   if (document.hidden) return;
+  updateIntro(now);
   setText($("now"), utc(now) + " UTC");
   if ($("sheet").open) refreshSheet?.();
   changed = true;
