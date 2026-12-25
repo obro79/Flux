@@ -26,14 +26,14 @@ def validate_targets(server, url):
             raise ValueError(f"Expected {prefix}127.0.0.1:port")
 
 
-async def create_topic(server, topic):
+async def create_topic(server, topic, partitions=1):
     admin = AIOKafkaAdminClient(bootstrap_servers=server)
     try:
         await admin.start()
         brokers = (await admin.describe_cluster())["brokers"]
         if not brokers or any(b["host"] not in ("127.0.0.1", "localhost", "::1") for b in brokers):
             raise ValueError("Kafka must advertise loopback listeners")
-        response = await admin.create_topics([NewTopic(topic, 1, 1)])
+        response = await admin.create_topics([NewTopic(topic, partitions, 1)])
         if any(error[1] for error in response.topic_errors):
             raise RuntimeError(f"Cannot create isolated topic: {response.topic_errors}")
     finally:

@@ -2,6 +2,7 @@
 
 import argparse
 import asyncio
+import base64
 import gc
 import json
 import os
@@ -17,7 +18,7 @@ import threading
 import time
 import urllib.request
 from array import array
-from contextlib import closing, suppress
+from contextlib import closing, contextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
 from functools import partial
@@ -31,6 +32,8 @@ import psycopg2
 import redis
 from aiokafka import AIOKafkaProducer
 from aiokafka.admin import AIOKafkaAdminClient
+from aiokafka.errors import KafkaError
+from aiokafka.partitioner import DefaultPartitioner
 
 from scripts.benchmark import machine as system
 from scripts.recovery_smoke import local_dsn
@@ -49,13 +52,141 @@ SAMPLE = 0.5
 BEHIND_LIMIT = 1.0
 GENERATOR_LIMIT_MS = 10
 GRACE = 5
+QUIET = 20  # A burst starts from and ends in a twentieth of the rate.
 PACIFIC = ZoneInfo("America/Los_Angeles")
+
+
+# Services, for a machine without Docker.
+
+
+def free_ports(count):
+    """Ports that nothing uses now. All are held until the last is found, so they differ."""
+    probes = [socket.socket() for _ in range(count)]
+    try:
+        for probe in probes:
+            probe.bind(("127.0.0.1", 0))
+        return [probe.getsockname()[1] for probe in probes]
+    finally:
+        for probe in probes:
+            probe.close()
+
+
+def program(*names):
+    """The first of these programs that is installed. Homebrew and the Apache archive name Kafka's differently."""
+    for name in names:
+        if path := shutil.which(name):
+            return path
+    raise RuntimeError(f"--native needs {names[0]} on the PATH")
+
+
+@contextmanager
+def native_services(parent=None):
+    """Start an empty Kafka, PostgreSQL and Redis on free local ports, and remove them with their data."""
+    root = Path(tempfile.mkdtemp(prefix="flux-native-", dir=parent))
+    kafka_port, controller_port, postgres_port, redis_port = free_ports(4)
+    config = root / "server.properties"
+    config.write_text(f"""process.roles=broker,controller
+node.id=1
+controller.quorum.bootstrap.servers=127.0.0.1:{controller_port}
+listeners=PLAINTEXT://127.0.0.1:{kafka_port},CONTROLLER://127.0.0.1:{controller_port}
+advertised.listeners=PLAINTEXT://127.0.0.1:{kafka_port}
+controller.listener.names=CONTROLLER
+listener.security.protocol.map=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+log.dirs={root}/kafka
+offsets.topic.num.partitions=1
+offsets.topic.replication.factor=1
+transaction.state.log.replication.factor=1
+transaction.state.log.min.isr=1
+file.delete.delay.ms=1000
+""")
+    environment = dict(os.environ, LOG_DIR=str(root / "kafka-logs"))
+    cluster = base64.urlsafe_b64encode(uuid4().bytes).decode().rstrip("=")
+    children = {}
+
+    def finish(*command):
+        done = subprocess.run(command, env=environment, capture_output=True, text=True)
+        if done.returncode:
+            raise RuntimeError(f"{command[0]} failed: {done.stdout[-1000:]}{done.stderr[-1000:]}")
+
+    def start(name, *command):
+        with (root / f"{name}.log").open("wb") as log:
+            children[name] = subprocess.Popen(
+                [str(part) for part in command],
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=log,
+                # Ctrl-C must reach only this program, which then stops them in order.
+                start_new_session=True,
+            )
+
+    try:
+        finish(program("initdb"), "-D", str(root / "pg"), "-U", "flux", "-A", "trust", "--locale=C", "-E", "UTF8")
+        storage = program("kafka-storage", "kafka-storage.sh")
+        finish(storage, "format", "--standalone", "-t", cluster, "-c", str(config))
+        start("kafka", program("kafka-server-start", "kafka-server-start.sh"), config)
+        start("postgres", program("postgres"), "-D", root / "pg", "-h", "127.0.0.1", "-k", "", "-p", postgres_port)
+        start(
+            *("redis", program("redis-server"), "--bind", "127.0.0.1", "--port", redis_port, "--dir", root),
+            *("--save", "", "--appendonly", "no"),
+        )
+        urls = {
+            "bootstrap_server": f"127.0.0.1:{kafka_port}",
+            "database_url": f"postgresql://flux@127.0.0.1:{postgres_port}/postgres",
+            "redis_url": f"redis://127.0.0.1:{redis_port}",
+        }
+        wait_for_services(children, urls)
+        yield {**urls, "service_pids": {name: child.pid for name, child in children.items()}}
+    finally:
+        for name, child in children.items():
+            # SIGINT is PostgreSQL's fast shutdown. SIGTERM would wait for its clients.
+            child.send_signal(signal.SIGINT if name == "postgres" else signal.SIGTERM)
+        for child in children.values():
+            try:
+                child.wait(20)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                child.wait()
+        shutil.rmtree(root)
+
+
+def wait_for_services(children, urls):
+    async def kafka():
+        # The client logs every refused connection, so try the port by itself first.
+        socket.create_connection(urls["bootstrap_server"].split(":"), 2).close()
+        async with asyncio.timeout(5):
+            admin = AIOKafkaAdminClient(bootstrap_servers=urls["bootstrap_server"])
+            try:
+                await admin.start()
+                await admin.list_topics()
+            finally:
+                await admin.close()
+
+    def postgres():
+        psycopg2.connect(urls["database_url"], connect_timeout=2).close()
+
+    def cache():
+        with redis.Redis.from_url(urls["redis_url"], socket_timeout=2) as client:
+            client.ping()
+
+    deadline = time.monotonic() + 60
+    for name, check in (("redis", cache), ("postgres", postgres), ("kafka", lambda: asyncio.run(kafka()))):
+        while True:
+            if children[name].poll() is not None:
+                raise RuntimeError(f"{name} stopped while starting")
+            try:
+                check()
+                break
+            except (OSError, KafkaError, psycopg2.OperationalError, redis.RedisError):
+                if time.monotonic() > deadline:
+                    raise
+                time.sleep(0.2)
 
 
 # Workload. The generator and the checker each call messages() with the same seed.
 
 
-def messages(seed, count, per_message, rate, start_ms, shift_ms=0):
+def messages(seed, count, per_message, rate, start_ms, shift_ms=0, shape="steady"):
     """Yield (market, trades, repeated) in send order. A trade is (id, ms, cents, units, side).
 
     The size carries the trade's position within its market in the last eight
@@ -64,14 +195,14 @@ def messages(seed, count, per_message, rate, start_ms, shift_ms=0):
     rng = random.Random(seed)
     cents = [rng.randrange(10_000, 5_000_000) for _ in range(MARKETS)]
     position = [0] * MARKETS
-    interval = 1000 * per_message / rate
+    schedule = Schedule(start_ms * 1_000_000, count, rate // per_message, shape)
     number = 0
     previous = None
     for index in range(count):
         if previous and index % REPEAT_EVERY == REPEAT_EVERY - 1:
             yield *previous, True
             continue
-        due = start_ms + shift_ms + int(index * interval)
+        due = schedule.due(index) // 1_000_000 + shift_ms
         market = rng.randrange(MARKETS)
         trades = []
         for _ in range(per_message):
@@ -94,6 +225,11 @@ def venues(name):
 
 def markets(name):
     return [(venue, product) for venue in venues(name) for product in PRODUCTS]
+
+
+def partition_of(market, count):
+    """The partition a keyed message goes to. All publishers use the client's default rule."""
+    return DefaultPartitioner()(market_key(*market), range(count), None)
 
 
 def encoder(names):
@@ -163,14 +299,15 @@ async def ready(plan, producer):
 def stamp(plan):
     """The time to put on a record. A worker does not believe a trade from after its record was
     sent, so when the trades are stamped ahead the records have to be too."""
-    return time.time_ns() // 1_000_000 + plan["workload"][-1]
+    return time.time_ns() // 1_000_000 + plan["shift_ms"]
 
 
 async def send_batched(plan, names, workload, log):
-    """Put all messages that are due into one Kafka batch. Cheap enough to outrun every worker."""
+    """Put all messages that are due into one Kafka batch per partition. Cheap enough to outrun every worker."""
     encode = encoder(names)
-    payloads = [(market_key(*names[market]), encode(market, trades)) for market, trades, _ in workload]
-    start, per_second = plan["start_ns"], plan["messages_per_second"]
+    places = [(partition_of(name, plan["partitions"]), market_key(*name)) for name in names]
+    payloads = [(*places[market], encode(market, trades)) for market, trades, _ in workload]
+    schedule = Schedule(*plan["schedule"])
     acknowledgements = []
     async with AIOKafkaProducer(
         bootstrap_servers=plan["server"], enable_idempotence=True, max_batch_size=900_000
@@ -179,29 +316,40 @@ async def send_batched(plan, names, workload, log):
         sent = 0
         while sent < len(payloads):
             now = time.time_ns()
-            due = min(len(payloads), (now - start) * per_second // 1_000_000_000 + 1)
+            due = schedule.passed(now)
             if due <= sent:
-                await asyncio.sleep(max(TICK, (start - now) / 1e9))
+                await asyncio.sleep(max(TICK, (schedule.start_ns - now) / 1e9))
                 continue
-            batch = producer.create_batch()
+            batches = {}
             entry = [sent, sent, 0, 0]
+            stamped = stamp(plan)
             while sent < due:
-                key, value = payloads[sent]
-                if batch.append(key=key, value=value, timestamp=stamp(plan)) is None:
+                partition, key, value = payloads[sent]
+                if (batch := batches.get(partition)) is None:
+                    batch = batches[partition] = producer.create_batch()
+                if batch.append(key=key, value=value, timestamp=stamped) is None:
                     break
                 sent += 1
             entry[1] = sent
             log.append(entry)
-            acknowledged = await producer.send_batch(batch, plan["name"], partition=0)
-            entry[2] = time.time_ns()
-            acknowledged.add_done_callback(lambda _, entry=entry: entry.__setitem__(3, time.time_ns()))
-            acknowledgements.append(acknowledged)
+            for partition, batch in batches.items():
+                acknowledged = await producer.send_batch(batch, plan["name"], partition=partition)
+                entry[2] = time.time_ns()
+                # The last of its partitions to answer sets the time.
+                acknowledged.add_done_callback(lambda _, entry=entry: entry.__setitem__(3, time.time_ns()))
+                acknowledgements.append(acknowledged)
         await asyncio.gather(*acknowledgements)  # Raises if Kafka refused a batch.
         await asyncio.sleep(0)
 
 
+def connection_of(market, connections):
+    """Every connection carries one exchange. With more, they share out its products."""
+    exchange, product = divmod(market, len(PRODUCTS))
+    return exchange + VENUES * (product % (connections // VENUES))
+
+
 async def send_as_ingestion(plan, names, workload, log):
-    """Use the production publish(): one connection per exchange, one unacknowledged message on each."""
+    """Use the production publish() on several connections, each with its own producer as in production."""
     from services.ingestion.exchanges.base import BaseExchange
 
     class Venue(BaseExchange):
@@ -224,7 +372,7 @@ async def send_as_ingestion(plan, names, workload, log):
         async def send(self, _, value, key):
             return await self.producer.send(plan["name"], value, key=key, timestamp_ms=stamp(plan))
 
-    queues = {venue: [] for venue in venues(plan["name"])}
+    queues = [[] for _ in range(plan["connections"])]
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
     for index, (market, trades, _) in enumerate(workload):
         venue, product = names[market]
@@ -240,8 +388,10 @@ async def send_as_ingestion(plan, names, workload, log):
             )
             for tid, ms, cents, units, side in trades
         ]
-        queues[venue].append((index, MarketTradeMessage.from_trades(exchange=venue, trades=models)))
-    schedule = Schedule(plan["start_ns"], 0, plan["messages_per_second"])
+        queues[connection_of(market, len(queues))].append(
+            (index, MarketTradeMessage.from_trades(exchange=venue, trades=models))
+        )
+    schedule = Schedule(*plan["schedule"])
 
     async def run(venue, queue):
         adapter = Venue(venue)
@@ -255,8 +405,8 @@ async def send_as_ingestion(plan, names, workload, log):
                 log.append((index, index + 1, began, time.time_ns()))
 
     async with asyncio.TaskGroup() as group:
-        for venue, queue in queues.items():
-            group.create_task(run(venue, queue))
+        for connection, queue in enumerate(queues):
+            group.create_task(run(venues(plan["name"])[connection % VENUES], queue))
 
 
 def observe(plan):
@@ -308,15 +458,17 @@ class Scraper(threading.Thread):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.ports[role]}/metrics", timeout=5) as response:
             text = response.read().decode()
         now = time.time_ns()
-        totals = {}
+        totals, partitions = {}, []
         for name, labels, value in self.METRIC.findall(text):
+            if name == "consumer_lag":
+                partitions.append(int(re.search(r'partition="(\d+)"', labels)[1]))
             if 'result="late"' in (labels or ""):
                 name += "_late"
             totals[name] = totals.get(name, 0) + float(value)
         return {
             "asked": asked,
             "at": now,
-            "assigned": "consumer_lag" in totals,
+            "partitions": partitions,
             "consumed": int(totals.get("messages_consumed_total", 0)),
             "late": int(totals.get("candle_trades_total_late", 0)),
             "dead_letters": int(totals.get("dlq_messages_total", 0)),
@@ -358,6 +510,45 @@ def spawn(name, plan, **options):
         f"r=t.{name}(json.loads(sys.argv[1])); asyncio.iscoroutine(r) and asyncio.run(r)"
     )
     return subprocess.Popen([sys.executable, "-c", code, json.dumps(plan)], cwd=ROOT, **options)
+
+
+def worker_names(roles, workers):
+    """The first copy of a worker carries the name of its role, the next are called candles-2 and so on."""
+    return [role if copy == 1 else f"{role}-{copy}" for role in roles for copy in range(1, workers + 1)]
+
+
+def role_of(name):
+    return name.split("-")[0]
+
+
+def copies(names, role):
+    return [name for name in names if role_of(name) == role]
+
+
+def wait_for_partitions(workers, scraper, count):
+    """Return {worker: its partitions} once each group has shared out all of them.
+
+    Kafka moves partitions while a group is still filling up, so wait until every
+    copy that can have one has one.
+    """
+    deadline = time.monotonic() + 60
+    held = {}
+    waiting = {role_of(name) for name in workers}
+    while waiting:
+        for role in list(waiting):
+            group = copies(workers, role)
+            for name in group:
+                if workers[name].poll() is not None:
+                    raise RuntimeError(f"{name} exited while starting")
+                with suppress(OSError, HTTPException):
+                    held[name] = scraper.read(name)["partitions"]
+            shares = [held.get(name, []) for name in group]
+            if sorted(sum(shares, [])) == list(range(count)) and sum(map(bool, shares)) == min(len(group), count):
+                waiting.discard(role)
+        if time.monotonic() > deadline:
+            raise RuntimeError(f"Partitions not shared out in {sorted(waiting)}")
+        time.sleep(0.1)
+    return held
 
 
 async def committed(server, group):
@@ -431,8 +622,10 @@ def compare(expected, rows):
     missing = set(expected)
     repeated, unexpected, wrong = [], [], []
     seen = set()
+    stored = 0
     for *key, opened, high, low, close, volume, trades, vwap in rows:
         key = tuple(key)
+        stored += 1
         if key in seen:
             repeated.append(key)
         elif key not in expected:
@@ -446,8 +639,8 @@ def compare(expected, rows):
         missing.discard(key)
     return {
         "expected": len(expected),
-        "stored": len(rows),
-        "correct": len(rows) - len(repeated) - len(unexpected) - len(wrong),
+        "stored": stored,
+        "correct": stored - len(repeated) - len(unexpected) - len(wrong),
         "missing": len(missing),
         "twice": len(repeated),
         "unexpected": len(unexpected),
@@ -456,14 +649,33 @@ def compare(expected, rows):
 
 
 class Schedule:
-    """Planned send times. A worker's delay is measured against these, not against actual sends."""
+    """Planned send times. A worker's delay is measured against these, not against actual sends.
 
-    def __init__(self, start_ns, count, messages_per_second):
-        self.start_ns, self.count, self.rate = start_ns, count, messages_per_second
+    A burst is quiet for a third of the time, sends at the full rate for the next third and is
+    quiet again, so that it also shows how long the pipeline needs to catch up.
+    """
+
+    def __init__(self, start_ns, count, messages_per_second, shape="steady"):
+        self.start_ns, self.count = start_ns, count
+        self.steps = [(0, start_ns, messages_per_second)]  # (First message, its time, rate), newest first.
+        if shape == "burst":
+            quiet, slow = count // (QUIET + 2), messages_per_second // QUIET
+            self.steps[0] = (0, start_ns, slow)
+            for first, rate in ((quiet, messages_per_second), (count - quiet, slow)):
+                self.steps.insert(0, (first, self.due(first), rate))
         self.end_ns = self.due(count)
 
     def due(self, index):
-        return self.start_ns + index * 1_000_000_000 // self.rate
+        for first, at, rate in self.steps:
+            if index >= first:
+                return at + (index - first) * 1_000_000_000 // rate
+
+    def passed(self, now):
+        """How many messages are due by now."""
+        for first, at, rate in self.steps:
+            if now >= at:
+                return min(self.count, first + (now - at) * rate // 1_000_000_000 + 1)
+        return 0
 
     def behind(self, at, position):
         """Seconds since the first unprocessed message was due."""
@@ -512,14 +724,25 @@ def cpu_times():
     return None
 
 
+def cpu_seconds(pids):
+    """CPU seconds used so far by each process and its direct children, which PostgreSQL has one of per client."""
+    used = dict.fromkeys(pids, 0.0)
+    listing = subprocess.run(["ps", "-ax", "-o", "pid=,ppid=,time="], capture_output=True, text=True, check=True)
+    for line in listing.stdout.splitlines():
+        pid, parent, clock = line.split()
+        seconds = 0.0
+        for part in clock.replace("-", ":").split(":"):
+            seconds = seconds * 60 + float(part)
+        for owner in {int(pid), int(parent)} & used.keys():
+            used[owner] += seconds
+    return used
+
+
 def machine(args):
     from services.consumer.indicators import MOMENTS_BACKEND
 
     info = dict(system(), indicator_backend=MOMENTS_BACKEND)
-    with suppress(OSError):
-        info["memory_gib"] = round(
-            int(re.search(r"MemTotal:\s+(\d+)", Path("/proc/meminfo").read_text())[1]) / 2**20, 1
-        )
+    info["memory_gib"] = round(os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 2**30, 1)
     with closing(psycopg2.connect(args.database_url)) as connection:
         info["postgresql"] = connection.get_parameter_status("server_version")
     with redis.Redis.from_url(args.redis_url) as client:
@@ -573,11 +796,14 @@ class Run:
         self.seed = args.seed + number
         self.dsn = local_dsn(args.bootstrap_server, args.database_url, self.name)
         per_second = args.rate // args.trades_per_message
-        count = int(per_second * args.seconds)
+        # A burst sends for a third of the time, and a twentieth as fast for the other two.
+        share = 1 if args.shape == "steady" else (1 + 2 / QUIET) / 3
+        count = int(per_second * args.seconds * share)
         # Messages carry their planned time, so choose the start before the generator builds them.
-        self.build_seconds = 4 + count * args.trades_per_message * (50e-6 if args.publisher == "real" else 15e-6)
+        self.build_seconds = 4 + count * args.trades_per_message * (60e-6 if args.publisher == "real" else 25e-6)
         self.per_second, self.count = per_second, count
-        self.ports = {role: args.metrics_port + index for index, role in enumerate(args.roles)}
+        names = worker_names(args.roles, args.workers)
+        self.ports = {name: args.metrics_port + index for index, name in enumerate(names)}
         self.workers, self.children, self.kills, self.threads = {}, [], [], []
         self.shift_ms = 0
         self.folder = Path(tempfile.mkdtemp(prefix="flux-load-"))
@@ -588,7 +814,7 @@ class Run:
             with socket.socket() as probe:
                 if probe.connect_ex(("127.0.0.1", port)) == 0:
                     raise RuntimeError(f"Port {port} is in use. Choose another --metrics-port")
-        asyncio.run(create_topic(self.args.bootstrap_server, self.name))
+        asyncio.run(create_topic(self.args.bootstrap_server, self.name, self.args.partitions))
         with closing(psycopg2.connect(self.dsn)) as connection, connection.cursor() as cursor:
             connection.autocommit = True
             cursor.execute(f"CREATE SCHEMA {self.name}")
@@ -615,7 +841,7 @@ class Run:
             asyncio.run(remove_kafka_names(self.args.bootstrap_server, self.name))
         shutil.rmtree(self.folder)
 
-    def start_worker(self, role):
+    def start_worker(self, name):
         env = dict(
             os.environ,
             DATABASE_URL=self.dsn,
@@ -623,21 +849,23 @@ class Run:
             KAFKA_BOOTSTRAP_SERVERS=self.args.bootstrap_server,
             SUPPORTED_EXCHANGES=",".join(venues(self.name)),
         )
-        self.workers[role] = spawn("worker", dict(name=self.name, role=role, port=self.ports[role]), env=env)
+        plan = dict(name=self.name, role=role_of(name), port=self.ports[name])
+        self.workers[name] = spawn("worker", plan, env=env)
 
     def wait_for_workers(self):
-        deadline = time.monotonic() + 45
-        waiting = set(self.ports)
-        while waiting:
-            for role in list(waiting):
-                if self.workers[role].poll() is not None:
-                    raise RuntimeError(f"{role} exited while starting")
-                with suppress(OSError):
-                    if self.scraper.read(role)["assigned"]:
-                        waiting.discard(role)
-            if time.monotonic() > deadline:
-                raise RuntimeError(f"No partition assigned to {sorted(waiting)}")
-            time.sleep(0.1)
+        self.partitions = wait_for_partitions(self.workers, self.scraper, self.args.partitions)
+
+    def copies(self, role):
+        return copies(self.ports, role)
+
+    def share(self, name):
+        """The numbers of the messages this worker reads: those in its partitions, in send order.
+
+        Its nth message was due at the time of the nth number, so a worker that
+        falls behind is not hidden by faster ones on the other partitions.
+        """
+        mine = set(self.partitions[name])
+        return array("q", (index for index, partition in enumerate(self.placed) if partition in mine))
 
     def kill(self, role, cursor):
         """SIGKILL a worker and start another at once, as a supervisor without a delay would."""
@@ -718,7 +946,9 @@ class Run:
                 yield sample["at"], base + sample["consumed"]
 
     def finished(self, role):
-        return next((at for at, place in self.positions(role) if place >= self.count), None)
+        """The copies of a worker have read every message between them."""
+        places = [[place for _, place in self.positions(name)][-1:] for name in self.copies(role)]
+        return sum(sum(places, [])) >= self.count
 
     def measure(self, cursor):
         args = self.args
@@ -735,17 +965,21 @@ class Run:
         start_ms = int((time.time() + self.build_seconds) * 1000)
         if args.boundary_after:
             self.shift_ms = -(start_ms + int(args.boundary_after * 1000)) % 60_000
-        self.schedule = schedule = Schedule(start_ms * 1_000_000, self.count, self.per_second)
-        workload = (self.seed, self.count, args.trades_per_message, args.rate, start_ms, self.shift_ms)
+        timetable = (start_ms * 1_000_000, self.count, self.per_second, args.shape)
+        self.schedule = schedule = Schedule(*timetable)
+        workload = (self.seed, self.count, args.trades_per_message, args.rate, start_ms, self.shift_ms, args.shape)
         plan = dict(
             name=self.name,
             server=args.bootstrap_server,
             redis=args.redis_url,
             poll_ms=args.redis_poll_ms,
             publisher=args.publisher,
+            connections=args.connections,
+            partitions=args.partitions,
             workload=workload,
+            shift_ms=self.shift_ms,
+            schedule=timetable,
             start_ns=schedule.start_ns,
-            messages_per_second=self.per_second,
         )
         sent_file, seen_file = self.folder / "sent.json", self.folder / "seen.bin"
         self.generator = spawn("generate", {**plan, "output": str(sent_file)})
@@ -756,28 +990,39 @@ class Run:
         warm_ns = schedule.start_ns + int(args.warmup * 1e9)
         while time.time_ns() < warm_ns:
             time.sleep(0.05)
+        load_average = os.getloadavg()[0]
+        pids = {**args.service_pids, **{name: process.pid for name, process in self.workers.items()}}
+        used_before = cpu_seconds(pids.values())
         cpu_before = cpu_times()
         profilers = self.profile() if args.profile else {}
         self.load(cursor)
-        cpu_after = cpu_times()
+        cpu_after, window = cpu_times(), (time.time_ns() - warm_ns) / 1e9
+        used = cpu_seconds(pids.values())
         drain_until = time.monotonic() + args.drain
         if self.generator.wait(args.drain):
             raise RuntimeError("Generator failed")
-        while time.monotonic() < drain_until and not all(self.finished(role) for role in self.ports):
+        while time.monotonic() < drain_until and not all(self.finished(role) for role in args.roles):
             self.check_alive()
             time.sleep(0.2)
 
         names = markets(self.name)
         result = {
             "rate": args.rate,
+            "shape": args.shape,
             "publisher": args.publisher,
+            "partitions": args.partitions,
+            "workers_per_group": args.workers,
             "trades_per_message": args.trades_per_message,
             "seconds": args.seconds,
             "warmup_seconds": args.warmup,
             "seed": self.seed,
             "started": datetime.fromtimestamp(start_ms / 1000, PACIFIC).isoformat(timespec="seconds"),
             "trades_sent": self.count * args.trades_per_message,
+            # What else the machine was doing, together with the start of this run.
+            "load_average_at_start": round(load_average, 1),
         }
+        if args.publisher == "real":
+            result["connections"] = args.connections
         if "candles" in self.ports:
             result.update(self.check_candles(cursor, names, workload, start_ms))
         result["final_redis_values"] = self.check_redis(names, workload)
@@ -803,12 +1048,15 @@ class Run:
             "acknowledged_ms": acknowledged,
             "cpu_cores": round(sent["cpu_seconds"] / args.seconds, 2),
         }
-        result["workers"] = {role: self.describe(role, warm_ns) for role in self.ports}
+        result["workers"] = {role: self.describe(role, warm_ns) for role in args.roles}
         if not self.kills:
             result["kept_up"] = all(entry["kept_up"] for entry in result["workers"].values())
         result["clock_step_ms"] = round(clock, 3)
+        if not self.kills:
+            result["cpu_cores"] = {
+                name: round((used[pid] - used_before[pid]) / window, 2) for name, pid in pids.items()
+            }
         if cpu_before and cpu_after:
-            window = args.seconds - args.warmup
             result["machine_cpu_cores"] = round((cpu_after[0] - cpu_before[0]) / window, 2)
             result["stolen_cpu_cores"] = round((cpu_after[1] - cpu_before[1]) / window, 3)
         if self.kills:
@@ -854,7 +1102,10 @@ class Run:
     def check_redis(self, names, workload):
         """Compare the final value of every market with the workload: last trade, and the mean of the last five."""
         last = {}
+        where = [partition_of(name, self.args.partitions) for name in names]
+        self.placed = array("H")
         for market, trades, repeated in messages(*workload):
+            self.placed.append(where[market])
             if not repeated:
                 last[market] = [*last.get(market, []), *trades][-5:]
         fields = []
@@ -893,14 +1144,42 @@ class Run:
         return {"redis_delay_ms": delays, "messages_never_readable": unread}
 
     def describe(self, role, warm_ns):
+        """One group of workers. It has kept up only if each of its workers has."""
+        parts = [self.describe_copy(name, warm_ns) for name in self.copies(role)]
+        parts = [part for part in parts if part]  # A copy without a partition has nothing to do.
+        finished = [part["seconds_to_finish_after_load"] for part in parts]
+        result = {
+            "kept_up": all(part["kept_up"] for part in parts),
+            "most_seconds_behind": max(part["most_seconds_behind"] for part in parts),
+            "seconds_to_finish_after_load": None if None in finished else max(finished),
+        }
+        for field in ("late_trades", "dead_letters", "candle_writes_at_least", "trades_per_second"):
+            if field in parts[0]:
+                result[field] = sum(part[field] for part in parts)
+        if "level_after_jump_s" in parts[0]:
+            level = [part["level_after_jump_s"] for part in parts]
+            result["level_after_jump_s"] = None if None in level else max(level)
+        for field in ("cpu_cores", "memory_mib"):
+            if found := [part[field] for part in parts if field in part]:
+                result[field] = found[0] if len(found) == 1 else found
+        return result
+
+    def describe_copy(self, role, warm_ns):
+        """One worker process, measured against the messages of its own partitions."""
         end_ns = self.schedule.end_ns
+        share = self.share(role)
+        if not share:
+            return None
+        count = len(share)
+        share.append(self.count)
+        positions = [(at, min(place, count)) for at, place in self.positions(role)]
         samples = self.scraper.samples[role]
-        window = [(at, place) for at, place in self.positions(role) if warm_ns <= at <= end_ns]
+        window = [(at, place) for at, place in positions if warm_ns <= at <= end_ns]
         inside = [sample for sample in samples if warm_ns <= sample["at"] <= end_ns]
-        behind = [self.schedule.behind(at, place) for at, place in window]
+        behind = [self.schedule.behind(at, share[place]) for at, place in window]
         halves = [sorted(part) for part in (behind[: len(behind) // 2], behind[len(behind) // 2 :])]
         growth = percentile(halves[1], 0.5) - percentile(halves[0], 0.5)
-        finished = self.finished(role)
+        finished = next((at for at, place in positions if place >= count), None)
         result = {
             # Never a second behind, and not falling further behind as the run goes on.
             "kept_up": max(behind) <= BEHIND_LIMIT and growth <= BEHIND_LIMIT / 4,
@@ -909,7 +1188,14 @@ class Run:
             "late_trades": max(sample["late"] for sample in samples),
             "dead_letters": max(sample["dead_letters"] for sample in samples),
         }
-        if role == "candles":
+        if self.args.shape == "burst":  # The jump is where the warm-up ends.
+            after = [(at, self.schedule.behind(at, share[place])) for at, place in positions if at > warm_ns]
+            still = [at for at, seconds in after if seconds > BEHIND_LIMIT / 2]
+            level = next((at for at, _ in after if not still or at > still[-1]), None)
+            result["level_after_jump_s"] = round((level - warm_ns) / 1e9, 1) if still and level else 0.0
+            if still and not level:
+                result["level_after_jump_s"] = None
+        if role.startswith("candles"):
             # Lost with each killed process: writes after its last scrape. So this is a lower bound.
             writes = [sample["candle_writes"] for sample in samples]
             falls = [a for a, b in zip(writes, writes[1:], strict=False) if b < a]
@@ -984,17 +1270,32 @@ def warnings(result):
 def parse(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap-server", default="127.0.0.1:9092")
-    parser.add_argument("--database-url", required=True)
+    parser.add_argument("--database-url")
     parser.add_argument("--redis-url", default="redis://127.0.0.1:6379")
-    parser.add_argument("--metrics-port", type=int, default=18100, help="first of three free ports")
-    parser.add_argument("--rate", type=int, default=1000, help="trades a second")
+    parser.add_argument(
+        "--native", action="store_true", help="start Kafka, PostgreSQL and Redis for this test and remove them after it"
+    )
+    parser.add_argument("--native-folder", type=Path, help="where their temporary folder goes")
+    parser.add_argument("--metrics-port", type=int, default=18100, help="first of the free ports, one for each worker")
+    parser.add_argument(
+        "--rate", type=int, nargs="+", default=[1000], help="trades a second. With several, the rates take turns"
+    )
+    parser.add_argument(
+        "--shape",
+        choices=("steady", "burst"),
+        default="steady",
+        help="burst: a third of the time at a twentieth of the rate, then a jump to all of it, then quiet again",
+    )
+    parser.add_argument("--partitions", type=int, default=1)
+    parser.add_argument("--workers", type=int, default=1, help="processes in each group, which share the partitions")
     parser.add_argument("--trades-per-message", type=int, default=1)
     parser.add_argument(
         "--publisher",
         choices=("batched", "real"),
         default="batched",
-        help="batched outruns the workers. real uses the production publish(), one message at a time per exchange",
+        help="batched outruns the workers. real uses the production publish()",
     )
+    parser.add_argument("--connections", type=int, default=VENUES, help="for the real publisher, over four exchanges")
     parser.add_argument("--roles", nargs="+", choices=list(ROLES), default=list(ROLES), help="workers to run")
     parser.add_argument("--seconds", type=float, default=140)
     parser.add_argument("--warmup", type=float, default=10, help="seconds left out of the timings")
@@ -1018,26 +1319,48 @@ def parse(argv=None):
     parser.add_argument("--output", type=Path, help="add the runs to this JSON file")
     parser.add_argument("--section", default="runs", help="list in the output file that receives the runs")
     args = parser.parse_args(argv)
-    validate_targets(args.bootstrap_server, args.redis_url)
-    if args.rate % args.trades_per_message:
-        parser.error("--rate must be a multiple of --trades-per-message")
+    if args.native == bool(args.database_url):
+        parser.error("Give either --native or --database-url")
+    args.service_pids = {}
+    if not args.native:
+        validate_targets(args.bootstrap_server, args.redis_url)
+    for rate in args.rate:
+        if rate % args.trades_per_message or (args.shape == "burst" and rate % (QUIET * args.trades_per_message)):
+            parser.error(f"--rate must be a multiple of --trades-per-message, and of {QUIET} times that for a burst")
     if not set(args.kill) <= set(args.roles):
         parser.error("--kill needs a role that runs")
+    if args.kill and (args.partitions, args.workers, args.shape) != (1, 1, "steady"):
+        parser.error("--kill works with one partition, one worker for each group and a steady load")
+    if args.connections < VENUES or args.connections % VENUES or args.connections > MARKETS:
+        parser.error(f"--connections must be a multiple of {VENUES}, up to {MARKETS}")
+    if args.shape == "burst":
+        args.warmup = args.seconds / 3  # Measure from the jump.
     return args
 
 
 def main(argv=None):
     args = parse(argv)
+    if not args.native:
+        return run_all(args)
+    # A plain "kill" must still stop the services.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    with native_services(args.native_folder) as services:
+        vars(args).update(services)
+        return run_all(args)
+
+
+def run_all(args):
     failed = False
     for number in range(args.runs):
-        result = Run(args, number).execute()
-        result["problems"], result["warnings"] = problems(result), warnings(result)
-        failed |= bool(result["problems"])
-        print(json.dumps(result), flush=True)
-        if args.output:
-            report = json.loads(args.output.read_text()) if args.output.exists() else {"machine": machine(args)}
-            report.setdefault(args.section, []).append(result)
-            args.output.write_text(json.dumps(report, indent=1) + "\n")
+        for rate in args.rate:
+            result = Run(argparse.Namespace(**{**vars(args), "rate": rate}), number).execute()
+            result["problems"], result["warnings"] = problems(result), warnings(result)
+            failed |= bool(result["problems"])
+            print(json.dumps(result), flush=True)
+            if args.output:
+                report = json.loads(args.output.read_text()) if args.output.exists() else {"machine": machine(args)}
+                report.setdefault(args.section, []).append(result)
+                args.output.write_text(json.dumps(report, indent=1) + "\n")
     return int(failed)
 
 
