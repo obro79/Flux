@@ -11,7 +11,7 @@ Open **Pipeline Overview** in Grafana. Start with Service Health and check the t
 
 ## Snapshot decisions
 
-`raw_consumer` and `indicator_engine` read the same stream and keep separate histories. **Read one group at a time**: one repeated input can count as a duplicate in both.
+`raw_consumer` and `indicator_engine` read the same stream and keep separate histories. **Read one group at a time, and add up its workers**: one repeated input can count as a duplicate in both.
 
 Each process keeps up to **65,536 unique keys** per group, shared across its markets. A key is exchange, product, UTC event minute and trade ID.
 

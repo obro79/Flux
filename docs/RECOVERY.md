@@ -46,4 +46,4 @@ Without `--after-write` it does only the first kill. It allows two minutes in al
 
 ## What it does not test
 
-A Kafka or database failure, two workers sharing the work, more than one market, or the exchange connections. The tests for a partition that moves to another worker use a [fake Kafka](../tests/test_base_consumer_run.py).
+A Kafka or database failure, or the exchange connections. [Another test](../tests/test_worker_group.py) covers two and three workers sharing 48 markets on a real Kafka while one joins, two are killed and one is stopped.

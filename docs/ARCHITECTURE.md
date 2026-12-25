@@ -41,10 +41,10 @@ The last row is why the insert is `ON CONFLICT DO NOTHING` and not an update. An
 ## What this does not protect
 
 - **Trades that never reached Kafka.** After a lost connection the feed starts again from the present. The missed trades are not fetched later, and the candle for that minute is not marked as incomplete. Nothing can correct a candle once it is stored.
-- **A slow exchange next to a fast one.** All markets in a partition share one clock, the latest trade time seen, and there is one partition by default. A trade stamped 12:01:05 on one exchange closes 12:00 for all of them, and a 12:00 trade that comes later from another is dropped and counted as late. Trades stamped up to five minutes ahead are accepted, so one wrong clock can close several minutes for every market, and their trades are dropped until real time catches up. There is no alert for this. The [recorded live run](results/kafka-live.json) had no late trades among 3,642, but it lasted under three minutes.
+- **A slow exchange next to a fast one.** All markets in a partition share one clock, the latest trade time seen. A new topic has eight partitions, so about an eighth of the markets share each clock. A trade stamped 12:01:05 on one exchange closes 12:00 for all markets of its partition, and a 12:00 trade that comes later from another is dropped and counted as late. Trades stamped up to five minutes ahead are accepted, so one wrong clock can close several minutes for every market of its partition, and their trades are dropped until real time catches up. There is no alert for this. The [recorded live run](results/kafka-live.json) had no late trades among 3,642, but it lasted under three minutes.
 - **The same decision about late trades after a crash.** The time up to which minutes are closed is not saved. If a minute was closed by the real clock, a trade that was dropped as late can be accepted when it is read again. If that market had no candle for the minute, it now gets one from that trade alone.
 - **A write to Kafka that fails, or a restart of the ingestion process.** The message in hand is dropped.
-- **A minute split over two partitions.** Changing the number of partitions while minutes are open can split a candle between two workers.
+- **A minute split over two partitions.** Changing the number of partitions while minutes are open can split a candle between two workers. Flux never changes it by itself. [How to do it by hand](OPERATIONS.md#more-partitions).
 - **Expired data.** Kafka must still hold the offsets that the worker goes back to.
 
 Delivery is at least once. Kafka and PostgreSQL do not share a transaction.
@@ -80,9 +80,19 @@ Each exchange has an [adapter](../services/ingestion/exchanges/base.py) that rec
 | A good record | Processes every trade in it. |
 | A record that is not valid, or a trade more than five minutes ahead of its Kafka timestamp | Sends it to the dead-letter topic, waits for the confirmation, moves on. |
 | A database, Redis or commit error | Stops. The next start reads again from the last commit. |
-| The partition is taken away while a batch is running | Stops without committing. |
+| Another worker joins or leaves while a batch is running | Finishes the batch and commits it, then lets go of its partitions. After 20 seconds it gives up and stops without committing. |
 
 A failed candle write is tried five times on the same database connection. If the connection itself is lost, the tries fail and the worker stops. Production Compose starts it again. `run.py` does not: it stops all its processes.
+
+### Several workers
+
+Each group can have several workers. Kafka gives every partition to exactly one of them, and a market's key always leads to the same partition, so **one worker sees all trades of a market**. `run.py` starts two copies of the workers (`WORKER_COPIES`), and production Compose runs two containers for each group. Copies beyond the number of partitions stand by.
+
+**Each copy has a fixed name**, `WORKER_NAME`. A worker that is killed and started again under its name gets its partitions back at once, and the others notice nothing. Without a name Kafka waits ten seconds to be sure that the old one is dead. It still waits that long when a worker does not come back, or was stopped for good.
+
+Two workers with one name would push each other out for ever. The first one therefore stops, and its error names the group and the setting. If something restarts it, it takes the name back and the other one stops, so the logs keep repeating the error until the names differ.
+
+When a worker joins or leaves for good, Kafka shares out all partitions again. Every worker finishes its batch, forgets its open minutes and reads them again from the last commit, like after a restart. Indicators [warm up again](INDICATORS.md) in every market. [A test](../tests/test_worker_group.py) changes the group five times during 30 minutes of made-up trades and compares every candle.
 
 ### Candles
 
