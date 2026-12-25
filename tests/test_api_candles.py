@@ -10,7 +10,7 @@ from fastapi import FastAPI
 from services.api.routes.candles import router
 
 
-def request(query="", resolution="1m"):
+def request(query="", resolution="1m", product="BTC-USD"):
     app = FastAPI()
     app.include_router(router, prefix="/candles")
     main_thread = get_ident()
@@ -45,7 +45,7 @@ def request(query="", resolution="1m"):
     scope = {
         "type": "http",
         "method": "GET",
-        "path": f"/candles/BTC-USD/{resolution}",
+        "path": f"/candles/{product}/{resolution}",
         "query_string": query.encode(),
         "headers": [],
     }
@@ -90,4 +90,12 @@ def test_invalid_request(query):
 def test_get_candles_rejects_unsupported_resolution():
     status, _, read = request(resolution="2m")
     assert status == 400
+    read.assert_not_called()
+
+
+@pytest.mark.parametrize("market", [{"product": "BTC\0"}, {"query": "exchange=a%00"}])
+def test_nul_byte_in_a_market_name_is_a_client_error(market):
+    # psycopg2 raises a plain ValueError for NUL, which used to escape as a 500.
+    status, _, read = request(**market)
+    assert status == 422
     read.assert_not_called()

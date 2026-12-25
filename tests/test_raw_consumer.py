@@ -24,7 +24,6 @@ def test_coalesces_snapshots_across_markets_before_commit():
     async def run():
         with patch("services.consumer.base_consumer.BaseConsumer.__init__", return_value=None):
             worker = RawConsumer()
-        worker._processing = True
         worker.group_id = "raw_consumer"
         worker.redis = AsyncMock()
         for price in range(1, 500):
@@ -61,6 +60,7 @@ def test_repeated_id_cannot_replace_latest_raw_snapshot():
     first, second = sample(100), sample(200)
     for update in (first, second, first, first.model_copy(update={"price": 900})):
         asyncio.run(worker.process_trade(update))
+        asyncio.run(worker.on_batch_end())
     assert worker.redis.mset.await_count == 2
     worker.redis.mset.assert_awaited_with(
         {
@@ -70,4 +70,5 @@ def test_repeated_id_cannot_replace_latest_raw_snapshot():
     )
     worker.on_revoke()
     asyncio.run(worker.process_trade(first))
+    asyncio.run(worker.on_batch_end())
     assert worker.redis.mset.await_count == 3

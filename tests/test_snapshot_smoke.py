@@ -48,7 +48,6 @@ def test_production_snapshot_batches_with_in_memory_transport(monkeypatch):
         worker._offsets = OffsetTracker()
         worker.consumer = Mock()
         worker.consumer.assignment.return_value = {tp}
-        worker.consumer.highwater.return_value = 5
         worker.consumer.commit = AsyncMock()
         worker.consumer.committed = AsyncMock(
             side_effect=lambda partition: worker.consumer.commit.call_args.args[0][partition]
@@ -62,13 +61,13 @@ def test_production_snapshot_batches_with_in_memory_transport(monkeypatch):
     monkeypatch.setattr(smoke.IndicatorEngineConsumer, "publish_to_redis", save)
     workers = {
         "raw": smoke.RawConsumer(group_id=topic + "_raw"),
-        "indicator": smoke.IndicatorEngineConsumer(group_id=topic + "_indicator", use_catalog=True),
+        "indicator": smoke.IndicatorEngineConsumer(group_id=topic + "_indicator"),
     }
     sent = []
 
     async def send(name, value, key):
         assert name == topic and key == b"demo:UNIQUE"
-        message = SimpleNamespace(topic=topic, value=value, offset=len(sent))
+        message = SimpleNamespace(topic=topic, value=value, offset=len(sent), timestamp=None)
         sent.append(value)
         for worker in workers.values():
             await worker._process_batch({tp: [message]})

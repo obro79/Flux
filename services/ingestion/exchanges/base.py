@@ -22,6 +22,7 @@ from services.ingestion import metrics
 from services.market_data.models import MarketTradeMessage, Trade, market_key
 
 logger = logging.getLogger(__name__)
+PRODUCER_STOP_SECONDS = 5
 
 
 def live_trades(message: MarketTradeMessage) -> Iterator[Trade]:
@@ -134,7 +135,9 @@ class BaseExchange(ABC):
                             await self.publish(producer, message)
                             delay = 1
                 finally:
-                    await producer.stop()
+                    # stop() waits for Kafka to take the batch in hand, for ever if the broker is down.
+                    # Closing the socket can take 10 s more, and Docker kills the process after 20 s.
+                    await asyncio.wait([asyncio.create_task(producer.stop())], timeout=PRODUCER_STOP_SECONDS)
             except (OSError, KafkaError, WebSocketException) as error:
                 logger.warning("%s disconnected (%s), retry in %ds", self.name, error, delay)
             metrics.reconnects.labels(self.name).inc()

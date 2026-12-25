@@ -1,22 +1,20 @@
 import asyncio
+from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from aiokafka import TopicPartition
 
-from services.consumer.base_consumer import BaseConsumer
+from services.consumer.base_consumer import BaseConsumer, record_time
 from services.consumer.metrics import candle_flushes_total, candle_trades_total
 from services.database.database import Database
 from services.market_data.candles import CandleAggregator, minute_bucket
 from services.market_data.models import Trade
 from services.utils import retry_policy
 
-__all__ = ["CandleAggregator", "TickerConsumer", "minute_bucket"]
-
-
-type Partition = TopicPartition | None
-
 
 class TickerConsumer(BaseConsumer):
+    """Build one-minute candles. A minute's Kafka offset is released only once its row is stored."""
+
     def __init__(
         self,
         db: Database | None = None,
@@ -25,84 +23,70 @@ class TickerConsumer(BaseConsumer):
         group_id: str = "candle_builder",
     ) -> None:
         super().__init__(group_id=group_id)
-        self.aggregator = CandleAggregator(grace_period=flush_grace_period)
         self.db = db or Database()
-        # The default engine supports direct, non-Kafka callers.
-        self._engines: dict[Partition, CandleAggregator] = {None: self.aggregator}
-        self._active: set[Partition] = set()
-        self._written = 0
-        self._pending: list[tuple[Partition, dict[str, object]]] = []
+        # Partitions replay independently, so each one has its own clock.
+        self._engines = defaultdict(lambda: CandleAggregator(flush_grace_period))
+        self._sealed: list[tuple[TopicPartition, dict[str, object]]] = []  # Waiting to be stored.
 
-    @retry_policy
-    def _persist_pending(self) -> None:
-        # Resume at the first unconfirmed write. Keep every offset pinned
-        # until the entire batch is durable.
-        while self._written < len(self._pending):
-            _, candle = self._pending[self._written]
-            self.db.insert_candle(candle)
-            self._written += 1
-
-    def _acknowledge(self) -> None:
-        for partition, candle in self._pending:
-            self.mark_durable((partition, candle["exchange"], candle["product_id"], candle["timestamp"]))
-        candle_flushes_total.inc(len(self._pending))
-        self._pending.clear()
-        self._written = 0
-
-    def flush_ready_candles(self, now: datetime | None = None) -> None:
-        """Synchronous entry point for explicitly clocked callers."""
-        for partition, engine in self._engines.items():
-            self._pending.extend((partition, row) for row in engine.flush_ready(now))
-        self._persist_pending()
-        self._acknowledge()
+    def _seal(self, partition: TopicPartition, now: datetime) -> None:
+        self._sealed.extend((partition, row) for row in self._engines[partition].flush_ready(now))
 
     async def process_trade(self, trade: Trade) -> None:
-        partition = getattr(self, "current_partition", None)
-        if partition not in self._engines:
-            self._engines[partition] = CandleAggregator(self.aggregator.grace_period)
-        self._active.add(partition)
-        engine = self._engines[partition]
-        # Seal in partition order, before the next trade can change a closed
-        # candle. Poll boundaries control I/O only during a backlog.
-        for row in engine.flush_ready(trade.time):
-            self._pending.append((partition, row))
-        result = engine.add_trade(trade)
+        partition = self.current_partition
+        # Seal on every trade, not once per poll, so which trades count as late
+        # never depends on where a poll happened to end.
+        # A venue whose clock runs ahead must not close the minute for the others.
+        self._seal(partition, min(trade.time, record_time(self._record.timestamp)))
+        result = self._engines[partition].add_trade(trade)
         candle_trades_total.labels(result=result).inc()
         if result == "accepted":
             self.defer_until_durable((partition, trade.exchange, trade.product_id, minute_bucket(trade.time)))
 
     async def on_batch_end(self) -> None:
-        if self.caught_up():
-            now = datetime.now(timezone.utc)
-            # An idle poll before the first record cannot seal historical data.
-            for partition in self._active:
-                for row in self._engines[partition].flush_ready(now):
-                    self._pending.append((partition, row))
-        if self._pending:
-            # Keep psycopg and retry sleeps off the shared consumer event loop.
-            write = asyncio.create_task(asyncio.to_thread(self._persist_pending))
-            try:
-                await asyncio.shield(write)
-            except asyncio.CancelledError:
-                await write  # Finish before disconnecting. Uncommitted offsets replay safely.
-                raise
-            self._acknowledge()
+        await self._seal_quiet_minutes()
+        if self._sealed:
+            await self._store_sealed()
+
+    async def _seal_quiet_minutes(self) -> None:
+        """Close minutes by wall clock once every trade Kafka held at that time is processed.
+
+        Read the clock before asking Kafka. A trade missing from the answer then
+        reached Kafka after the deadline, so it really is late. consumer.highwater()
+        would not do: it repeats the last fetch, which can predate a stall.
+        """
+        now = datetime.now(timezone.utc)
+        due = [partition for partition, engine in self._engines.items() if engine.can_seal(now)]
+        if not due:
+            return
+        ends = await self.consumer.end_offsets(due)
+        for partition in due:
+            if self._offsets.processed[partition] >= ends[partition]:
+                self._seal(partition, now)
+
+    async def _store_sealed(self) -> None:
+        # Keep psycopg and retry sleeps off the shared consumer event loop.
+        write = asyncio.create_task(asyncio.to_thread(self._insert_sealed))
+        try:
+            await asyncio.shield(write)
+        except asyncio.CancelledError:
+            await write  # Finish before disconnecting. Uncommitted offsets replay safely.
+            raise
+        for partition, candle in self._sealed:
+            self.mark_durable((partition, candle["exchange"], candle["product_id"], candle["timestamp"]))
+        candle_flushes_total.inc(len(self._sealed))
+        self._sealed.clear()
+
+    @retry_policy
+    def _insert_sealed(self) -> None:
+        # Every try sends the whole batch, because a failover can lose rows that
+        # the old server acknowledged. Rows already stored stay unchanged.
+        for _, candle in self._sealed:
+            self.db.insert_candle(candle)
 
     def on_revoke(self) -> None:
-        self.aggregator = CandleAggregator(grace_period=self.aggregator.grace_period)
-        self._engines = {None: self.aggregator}
-        self._active.clear()
-        self._pending.clear()
-        self._written = 0
+        self._engines.clear()
+        self._sealed.clear()
 
     async def on_stop(self) -> None:
         # Unfinished minutes keep their Kafka offsets pinned for replay.
         self.db.disconnect()
-
-
-async def main() -> None:
-    await TickerConsumer().run()
-
-
-if __name__ == "__main__":
-    asyncio.run(main())

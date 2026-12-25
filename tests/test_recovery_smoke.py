@@ -26,15 +26,16 @@ def test_worker_checkpoints_follow_real_batch_order(monkeypatch, capsys, phase):
         ("d", 50, 110, 2),
         ("next", 66, 999, 1),
     ]
+    sent = int((start + timedelta(seconds=66)).timestamp() * 1000)
     records = [
-        SimpleNamespace(topic=topic, offset=i, value=smoke.payload(start, *trade)) for i, trade in enumerate(trades)
+        SimpleNamespace(topic=topic, offset=i, timestamp=sent, value=smoke.payload(start, *trade))
+        for i, trade in enumerate(trades)
     ]
     calls = []
     db = Mock()
     db.insert_candle.side_effect = lambda row: calls.append(("write", row["vwap"]))
     kafka = Mock()
     kafka.assignment.return_value = {tp}
-    kafka.highwater.return_value = 6
     kafka.committed = AsyncMock(side_effect=lambda _: next((v for k, v in reversed(calls) if k == "commit"), 0))
     kafka.commit = AsyncMock(side_effect=lambda offsets: calls.append(("commit", offsets[tp])))
 

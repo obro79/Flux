@@ -7,6 +7,7 @@ from pydantic import AwareDatetime, BaseModel
 from starlette.concurrency import run_in_threadpool
 
 from services.database.database import MAX_CANDLES, RESOLUTIONS
+from services.market_data.models import Identifier
 
 router = APIRouter()
 
@@ -31,9 +32,9 @@ class Candle(BaseModel):
 )
 async def get_candles(
     request: Request,
-    product_id: str,
+    product_id: Identifier,
     resolution: str,
-    exchange: Annotated[str, Query(min_length=1)] = "coinbase",
+    exchange: Identifier = "coinbase",
     limit: Annotated[int, Query(ge=1, le=MAX_CANDLES)] = 100,
     before: Annotated[
         AwareDatetime | None,

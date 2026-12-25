@@ -108,7 +108,7 @@ def isolated_workers(topic, server, url):
         os.environ.update(settings)
         return {
             "raw": RawConsumer(group_id=topic + "_raw"),
-            "indicator": IndicatorEngineConsumer(group_id=topic + "_indicator", use_catalog=True),
+            "indicator": IndicatorEngineConsumer(group_id=topic + "_indicator"),
         }
     finally:
         for key, value in previous.items():

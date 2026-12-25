@@ -7,7 +7,7 @@ import pytest
 from services.ingestion.exchanges import base
 from services.ingestion.exchanges.coinbase import CoinbaseExchange
 from services.ingestion.exchanges.kraken import KrakenExchange
-from services.market_data.models import MarketTradeMessage
+from services.market_data.models import MarketTradeMessage, Trade
 
 
 def test_market_keys_preserve_trade_order_and_exclude_snapshots():
@@ -115,3 +115,42 @@ def test_topic_failure_after_concurrent_creation_reaches_retry_loop(monkeypatch,
     with pytest.raises(base.KafkaError, match="market_trades.dlq"):
         asyncio.run(KrakenExchange().ensure_topics(["market_trades", "market_trades.dlq"]))
     admin.close.assert_awaited_once()
+
+
+def test_shutdown_ends_while_kafka_is_down(monkeypatch):
+    # An idempotent aiokafka producer retries its batch until the broker returns,
+    # and stop() waits for that batch.
+    monkeypatch.setattr(base, "PRODUCER_STOP_SECONDS", 0.01)
+    exchange = KrakenExchange()
+    monkeypatch.setattr(exchange, "ensure_topics", AsyncMock())
+
+    async def run():
+        sending, broker_back = asyncio.Event(), asyncio.Event()
+
+        async def send(*args, **kwargs):
+            sending.set()
+            await broker_back.wait()
+
+        async def one_trade():
+            trade = Trade(
+                exchange="kraken",
+                product_id="BTC-USD",
+                trade_id="1",
+                price=1,
+                size=1,
+                side="BUY",
+                time="2026-01-01T00:00:00Z",
+            )
+            yield None, MarketTradeMessage.from_trades(exchange="kraken", trades=[trade])
+
+        producer = AsyncMock(send_and_wait=send, stop=broker_back.wait)
+        monkeypatch.setattr(base, "AIOKafkaProducer", MagicMock(return_value=producer))
+        monkeypatch.setattr(exchange, "messages", one_trade)
+        adapter = asyncio.create_task(exchange.run())
+        await sending.wait()
+        adapter.cancel()
+        done, _ = await asyncio.wait([adapter], timeout=1)
+        broker_back.set()
+        assert done and adapter.cancelled()
+
+    asyncio.run(run())
