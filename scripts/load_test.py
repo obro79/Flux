@@ -160,6 +160,12 @@ async def ready(plan, producer):
     plan["cpu"] = time.process_time()
 
 
+def stamp(plan):
+    """The time to put on a record. A worker does not believe a trade from after its record was
+    sent, so when the trades are stamped ahead the records have to be too."""
+    return time.time_ns() // 1_000_000 + plan["workload"][-1]
+
+
 async def send_batched(plan, names, workload, log):
     """Put all messages that are due into one Kafka batch. Cheap enough to outrun every worker."""
     encode = encoder(names)
@@ -181,7 +187,7 @@ async def send_batched(plan, names, workload, log):
             entry = [sent, sent, 0, 0]
             while sent < due:
                 key, value = payloads[sent]
-                if batch.append(key=key, value=value, timestamp=now // 1_000_000 + plan["shift_ms"]) is None:
+                if batch.append(key=key, value=value, timestamp=stamp(plan)) is None:
                     break
                 sent += 1
             entry[1] = sent
@@ -213,14 +219,10 @@ async def send_as_ingestion(plan, names, workload, log):
             self.producer = producer
 
         async def send_and_wait(self, _, value, key):
-            return await self.producer.send_and_wait(plan["name"], value, key=key, timestamp_ms=self.now())
+            return await self.producer.send_and_wait(plan["name"], value, key=key, timestamp_ms=stamp(plan))
 
         async def send(self, _, value, key):
-            return await self.producer.send(plan["name"], value, key=key, timestamp_ms=self.now())
-
-        @staticmethod
-        def now():
-            return time.time_ns() // 1_000_000 + plan["shift_ms"]
+            return await self.producer.send(plan["name"], value, key=key, timestamp_ms=stamp(plan))
 
     queues = {venue: [] for venue in venues(plan["name"])}
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
@@ -744,7 +746,6 @@ class Run:
             workload=workload,
             start_ns=schedule.start_ns,
             messages_per_second=self.per_second,
-            shift_ms=self.shift_ms,  # Kafka's record time has to move with the trades.
         )
         sent_file, seen_file = self.folder / "sent.json", self.folder / "seen.bin"
         self.generator = spawn("generate", {**plan, "output": str(sent_file)})
