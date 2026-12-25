@@ -2,6 +2,7 @@
 
 import subprocess
 import sys
+from dataclasses import replace
 
 import pytest
 
@@ -134,7 +135,9 @@ def test_an_exchange_that_requotes_only_after_large_moves_is_not_judged():
     fine = Venue("a", per_second=10)
     for coarse in (Venue("b", per_second=50, tick=20.0), Venue("b", per_second=50, requote_bps=1.0)):
         assert "steps too coarse" in pair_of(fine, coarse).why_not
-        assert "steps too coarse" in pair_of(coarse, fine).why_not
+        assert "steps too coarse" in pair_of(replace(coarse, name="a"), replace(fine, name="b")).why_not
+    late_and_coarse = pair_of(fine, Venue("b", per_second=50, tick=20.0, delay_ms=300))
+    assert late_and_coarse.follower == "b" and "steps too coarse" in late_and_coarse.why_not
     assert pair_of(fine, Venue("b", per_second=50, tick=1.0)).received
     assert pair_of(fine, Venue("b", per_second=0.5)).received  # large steps because it is slow, which is harmless
 
@@ -143,8 +146,9 @@ def test_what_the_last_part_looks_like_does_not_decide_who_is_judged():
     venues = [Venue("a", per_second=10), Venue("b", per_second=10)]
     fine, coarse = quotes(venues, 1800, 1), quotes([venues[0], Venue("b", per_second=10, tick=20.0)], 1800, 1)
     last = pl.col("t_ns") >= split_time(fine) + SECOND
-    (pair,) = compare(pl.concat([fine.filter(~last), coarse.filter(last)]))
-    assert pair.received is not None
+    (fine_first,) = compare(pl.concat([fine.filter(~last), coarse.filter(last)]))
+    (coarse_first,) = compare(pl.concat([coarse.filter(~last), fine.filter(last)]))
+    assert fine_first.received is not None and coarse_first.received is None
 
 
 def test_one_odd_row_does_not_make_a_coarse_exchange_look_fine():
@@ -168,7 +172,7 @@ def test_a_pair_that_cannot_be_judged_is_refused_with_a_reason():
     fine = Venue("a", per_second=10)
     assert pair_of(fine, Venue("b"), seconds=300).why_not == "too few quotes"
     assert pair_of(fine, Venue("b", delay_ms=800)).why_not == "delay longer than any tried"
-    assert pair_of(Venue("b", delay_ms=800), fine).why_not == "delay longer than any tried"
+    assert pair_of(Venue("a", delay_ms=800), Venue("b")).why_not == "delay longer than any tried"
 
 
 def test_the_last_part_has_no_say_in_the_choice_and_the_first_none_in_the_judgement():
@@ -383,9 +387,9 @@ def test_a_last_part_that_is_mostly_missing_is_not_judged():
     assert pair.received is None
 
 
-def test_exchange_time_in_whole_seconds_is_not_used():
+def test_exchange_time_cut_to_a_tenth_of_a_second_is_not_used():
     rows = quotes([Venue("a", per_second=10), Venue("b", per_second=10)], 1800, seed=1)
-    whole = rows.with_columns(pl.col("sent_ns") // SECOND * SECOND)
+    whole = rows.with_columns(pl.col("sent_ns") // (100 * MS) * (100 * MS))
     odd = whole.with_columns(sent_ns=pl.col("sent_ns") + (pl.int_range(pl.len()) % 1000 == 7))  # a few stamps 1 ns off
     for cut in (whole, odd):
         for venue in ("a", "b"):  # one of the two clocks is enough
