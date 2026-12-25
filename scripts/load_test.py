@@ -213,7 +213,10 @@ async def send_as_ingestion(plan, names, workload, log):
             self.producer = producer
 
         async def send_and_wait(self, _, value, key):
-            await self.producer.send_and_wait(plan["name"], value, key=key)
+            return await self.producer.send_and_wait(plan["name"], value, key=key)
+
+        async def send(self, _, value, key):
+            return await self.producer.send(plan["name"], value, key=key)
 
     queues = {venue: [] for venue in venues(plan["name"])}
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
@@ -911,11 +914,9 @@ class Run:
             result["trades_per_second"] = round((high - low) * self.args.trades_per_message / seconds)
             if inside[0]["cpu"] is not None:
                 result["cpu_cores"] = round((inside[-1]["cpu"] - inside[0]["cpu"]) / seconds, 2)
-        if samples[0]["memory"] is not None:
-            result["memory_mib"] = {
-                "start": round(samples[0]["memory"] / 2**20),
-                "peak": round(max(sample["memory"] for sample in samples) / 2**20),
-            }
+        # Missing on macOS, and in an answer from a process that is being killed.
+        if memory := [sample["memory"] for sample in samples if sample["memory"]]:
+            result["memory_mib"] = {"start": round(memory[0] / 2**20), "peak": round(max(memory) / 2**20)}
         return result
 
     def recovery(self, kill):
