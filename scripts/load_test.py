@@ -181,7 +181,7 @@ async def send_batched(plan, names, workload, log):
             entry = [sent, sent, 0, 0]
             while sent < due:
                 key, value = payloads[sent]
-                if batch.append(key=key, value=value, timestamp=now // 1_000_000) is None:
+                if batch.append(key=key, value=value, timestamp=now // 1_000_000 + plan["shift_ms"]) is None:
                     break
                 sent += 1
             entry[1] = sent
@@ -213,10 +213,14 @@ async def send_as_ingestion(plan, names, workload, log):
             self.producer = producer
 
         async def send_and_wait(self, _, value, key):
-            return await self.producer.send_and_wait(plan["name"], value, key=key)
+            return await self.producer.send_and_wait(plan["name"], value, key=key, timestamp_ms=self.now())
 
         async def send(self, _, value, key):
-            return await self.producer.send(plan["name"], value, key=key)
+            return await self.producer.send(plan["name"], value, key=key, timestamp_ms=self.now())
+
+        @staticmethod
+        def now():
+            return time.time_ns() // 1_000_000 + plan["shift_ms"]
 
     queues = {venue: [] for venue in venues(plan["name"])}
     epoch = datetime(1970, 1, 1, tzinfo=UTC)
@@ -529,18 +533,18 @@ def count_candles(cursor):
 # Where a sampled stack was. The first match from the innermost frame outward wins.
 STAGES = (
     ("metrics endpoint", ("generate_latest", "ThreadingWSGIServer", "process_request_thread")),
-    ("Kafka commit", ("commit", "commit_offsets")),
+    ("Kafka commit", ("commit", "_commit_safe_offsets")),
     ("Redis write", ("publish_to_redis",)),
-    ("PostgreSQL write", ("_persist_pending",)),
-    ("JSON decoding", ("decode_message_value",)),
+    ("PostgreSQL write", ("_insert_sealed",)),
+    ("JSON decoding", ("loads",)),
     ("Pydantic validation", ("model_validate",)),
-    ("trade time check", ("validate_record_times",)),
+    ("trade time check", ("validate_record_times", "record_time")),
     ("duplicate check", ("observe",)),
     ("indicator arithmetic", ("snapshot",)),
-    ("candle arithmetic", ("add_trade", "flush_ready", "minute_bucket")),
+    ("candle arithmetic", ("add_trade", "flush_ready", "can_seal", "minute_bucket")),
     ("metric counters", ("inc", "labels", "_report_decisions")),
     ("offset tracking", ("defer_until_durable", "committable", "defer")),
-    ("other work per trade", ("process_trade", "_handle_record", "_process_batch")),
+    ("other work per trade", ("process_trade", "_parse", "_process_partition", "_process_batch")),
     ("Kafka fetch and event loop", ("_run_once", "run_forever")),
 )
 
@@ -740,6 +744,7 @@ class Run:
             workload=workload,
             start_ns=schedule.start_ns,
             messages_per_second=self.per_second,
+            shift_ms=self.shift_ms,  # Kafka's record time has to move with the trades.
         )
         sent_file, seen_file = self.folder / "sent.json", self.folder / "seen.bin"
         self.generator = spawn("generate", {**plan, "output": str(sent_file)})
