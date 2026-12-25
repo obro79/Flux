@@ -44,10 +44,11 @@ All settings are constants that were fixed before any real data was seen.
 | Tails and jumps | 96.5% | 29.7% | 1 of 200 |
 | One exchange requotes only after 0.5 bps | **57.7%** | 44.3% | 1 of 200 |
 
-The ranges are a little too wide in ordinary markets, and **too narrow or off to one side when an exchange requotes
-because its price moved**. That rarely makes a false leader, because leads up to 20 ms are not claimed, but the delay is
-then not to be trusted. An exchange with a tick of 3 bps, or one that requotes after 1 bps, was always refused. Many true
-leads are missed in 30 minutes: "no lead shown" is weak evidence. A recording must last at least 25 minutes.
+The ranges are a little too wide in ordinary markets, and **wrong when an exchange requotes because its price moved**. The
+last line hides how wrong: it includes the pair without that exchange. In the 242 judged pairs with it, the range held
+the true delay in 24%, and the exchange looked 19 ms too early in the middle case. False leaders stay rare, because leads
+up to 20 ms are not claimed. An exchange with a tick of 3 bps, or one that requotes after 1 bps, was always refused. Many
+true leads are missed in 30 minutes, so "no lead shown" is weak evidence. A recording must last at least 25 minutes.
 
 ## What it cannot say
 
