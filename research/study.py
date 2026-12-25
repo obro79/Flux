@@ -24,6 +24,7 @@ from research.leadlag import (
     LEVEL,
     MS,
     SECOND,
+    SHORTEST_LEAD,
     Pair,
     chance_not_positive,
     compare,
@@ -37,7 +38,9 @@ MADE_UP = "FAKE-"  # every made-up asset starts with this, so a file of made-up 
 
 # The trading rule. Fixed in advance, like the settings in leadlag.py.
 SIGNAL_BPS = 2.0  # the leader's move that sets off a trade
-REACTION = 50 * MS  # from the moment we see the move until our order is filled, the way there included
+# From the leader's row to the follower's row that shows the prices we get. Our order needs time to reach the follower,
+# and the quotes it meets there need time to come back to us, so this has to cover the whole round trip.
+REACTION = 200 * MS
 HOLD = 1 * SECOND
 FEE_BPS = 10.0  # for each of the two trades. An assumption, not the price list of any exchange
 FEWEST_TRADES = 20
@@ -124,7 +127,9 @@ class Row(NamedTuple):
 
     @property
     def pays(self) -> bool:
-        return self.trades is not None and self.trades.count >= FEWEST_TRADES and self.p_trades < LEVEL
+        """The lead was confirmed, and following it made money after fees, corrected for the number of pairs."""
+        enough = self.trades is not None and self.trades.count >= FEWEST_TRADES
+        return self.pair.seen_first and enough and self.p_trades < LEVEL
 
 
 def study(table: pl.DataFrame, fee_bps: float) -> list[Row]:
@@ -143,16 +148,22 @@ def study(table: pl.DataFrame, fee_bps: float) -> list[Row]:
 
 
 def read_quotes(path: Path) -> pl.DataFrame:
-    """Read and check a quotes file. A row without both prices is a gap."""
+    """Read and check a quotes file. A row without both prices, or with a bid above the ask, becomes a gap."""
     table = pl.read_parquet(path)
     if missing := set(COLUMNS) - set(table.columns):
         raise ValueError(f"{path} has no column {', '.join(sorted(missing))}")
     table = table.select(COLUMNS).with_columns(pl.col("bid", "ask").cast(pl.Float64).fill_nan(None))
-    if table.is_empty() or table["t_ns"].null_count():
-        raise ValueError(f"{path} has no rows, or rows without a receive time")
+    if table.is_empty() or table["t_ns", "asset", "venue"].null_count().sum_horizontal().item():
+        raise ValueError(f"{path} has no rows, or rows without a receive time, asset or venue")
+    if not table["t_ns"].dtype.is_integer() or table["sent_ns"].dtype not in (pl.Int64, pl.Null):
+        raise ValueError(f"{path} must have times in whole nanoseconds")
     if table.select((pl.min_horizontal("bid", "ask") <= 0).any()).item():
         raise ValueError(f"{path} has a price that is not above zero")
-    return table.sort("t_ns", maintain_order=True)
+    if crossed := table.filter(pl.col("bid") > pl.col("ask")).height:
+        print(f"{crossed} rows with a bid above the ask are treated as gaps")  # a broken book, not free money
+    usable = pl.col("bid") <= pl.col("ask")  # null if either price is
+    prices = [pl.when(usable).then(side).alias(side) for side in ("bid", "ask")]
+    return table.with_columns(pl.col("sent_ns").cast(pl.Int64), *prices).sort("t_ns", maintain_order=True)
 
 
 # Two made-up coins. On the first one coinbase really moves first. On the second all move together and coinbase is only
@@ -176,10 +187,10 @@ def made_up_quotes() -> pl.DataFrame:
 
 
 def true_delay(pair: Pair, clock: str) -> float | None:
-    """The true delay of a pair of `made_up_quotes`, in ms. None for any other pair, and without a clock."""
-    venues = {venue.name: venue for venue in MADE_UP_MARKETS.get(pair.asset, [])}
-    if not venues or (clock == "sent_ns" and pair.sent is None):
+    """The true delay of a pair of `made_up_quotes`, in ms. None without a clock."""
+    if clock == "sent_ns" and pair.sent is None:
         return None
+    venues = {venue.name: venue for venue in MADE_UP_MARKETS[pair.asset]}
     return true_delay_ms(venues[pair.leader], venues[pair.follower], clock)
 
 
@@ -219,13 +230,13 @@ def finding(rows: list[Row], fee_bps: float) -> str:
     led = [row for row in judged if row.pair.seen_first]
     if not led:
         return (
-            f"Nothing found: in {len(judged)} comparisons no exchange was reliably ahead of another, which does not "
-            "show that they move together, only that this data cannot tell them apart."
+            f"Nothing found: no exchange was reliably ahead of another (pairs judged: {len(judged)} of {len(rows)}), "
+            "which does not show that they move together, only that this data cannot tell them apart."
         )
     pair = clearest(led)
     lead = pair.received
     if pair.moved_first:
-        where = "and it was also first by the exchanges' own clocks"
+        where = f"and it was also first by the exchanges' own clocks if these agree to {pair.sent.low / MS:.0f} ms"
     else:
         where = "but that may only mean that it is nearer to us"
     if any(row.pays for row in rows):
@@ -235,7 +246,7 @@ def finding(rows: list[Row], fee_bps: float) -> str:
     return (
         f"On {pair.asset}, {pair.leader}'s moves reached us about {lead.delay / MS:.0f} ms before {pair.follower}'s "
         f"(95% range {lead.low / MS:.0f} to {lead.high / MS:.0f} ms), {where}; {len(led)} of {len(judged)} comparisons "
-        f"showed a lead, where markets without any would show one less than {LEVEL:.0%} of the time, and {money}."
+        f"showed a lead at the {LEVEL:.0%} level, corrected for their number, and {money}."
     )
 
 
@@ -374,7 +385,7 @@ def html_table(header: list[str], lines: list[list[str]]) -> str:
     return f'<div class="wide"><table>{cells("th", header)}{"".join(cells("td", line) for line in lines)}</table></div>'
 
 
-def page(table: pl.DataFrame, rows: list[Row], fee_bps: float) -> str:
+def page(table: pl.DataFrame, rows: list[Row], fee_bps: float, show_truth: bool = False) -> str:
     """The whole result as one HTML file that needs no network."""
     made_up = table["asset"].str.starts_with(MADE_UP).any()
     judged = [row for row in rows if row.pair.received]
@@ -409,7 +420,7 @@ def page(table: pl.DataFrame, rows: list[Row], fee_bps: float) -> str:
         lines = []
         for row in judged:
             pair = row.pair
-            truth = [true_delay(pair, "t_ns"), true_delay(pair, "sent_ns")]
+            truth = [true_delay(pair, clock) if show_truth else None for clock in ("t_ns", "sent_ns")]
             label = f"{pair.asset.removeprefix(MADE_UP)}  {pair.leader} → {pair.follower}"
             lines.append((label, [bar_of(pair.received), bar_of(pair.sent)], truth))
         body.append(range_chart(lines, ["by receive time", "by the exchanges' clocks"], "ms behind, with 95% range"))
@@ -418,7 +429,8 @@ def page(table: pl.DataFrame, rows: list[Row], fee_bps: float) -> str:
         body.append("<h2>What following the leader would have earned</h2>")
         body.append(
             f'<p class="soft">Each time the leader moved by {SIGNAL_BPS:g} bps within the delay, trade the other '
-            f"exchange at its bid or ask {REACTION // MS} ms later and close after {HOLD / SECOND:g} s. The fee of "
+            f"exchange at the bid or ask we see {REACTION // MS} ms later, and close after {HOLD / SECOND:g} s. If the "
+            "round trip to that exchange takes longer, the result is too good. The fee of "
             f"{fee_bps:g} bps for each of the two trades is an assumption. One bps is 0.01%.</p>"
         )
         if traded:
@@ -437,6 +449,8 @@ def page(table: pl.DataFrame, rows: list[Row], fee_bps: float) -> str:
     for row in rows:
         pair, trades = row.pair, row.trades
         earned = f"{trades.net:.1f} ({trades.count} trades)" if trades and trades.count else "none"
+        if trades and trades.unclosed:
+            earned += f", {trades.unclosed} more ended in a gap"
         lines.append(
             [pair.asset, f"{pair.leader} → {pair.follower}", ms(pair.received), ms(pair.sent), earned, row.verdict]
         )
@@ -447,8 +461,13 @@ def page(table: pl.DataFrame, rows: list[Row], fee_bps: float) -> str:
         "<li>Being first at our machine is not being first to move. The path from each exchange is part of the delay."
         "</li>"
         "<li>The exchanges' own clocks remove the path but not their own errors. A lead shorter than the error of two "
-        "clocks proves nothing, and we do not know that error.</li>"
+        "clocks proves nothing, and we do not know that error. Nor do we know that each stamps the same event.</li>"
+        f"<li>Leads below {SHORTEST_LEAD // MS} ms are not claimed. An exchange that requotes only after a large move "
+        "can look that early without being first, and now and then more.</li>"
         "<li>A market that is late only because it updates seldom is not counted as late.</li>"
+        "<li>The delay is where the moves match best. If the other exchange catches up bit by bit, its average delay "
+        "can lie outside the range.</li>"
+        "<li>This is one recording from one place. Another day, a calmer market or another machine can differ.</li>"
         "<li>Each range is a 95% range for one pair. Only the verdicts are corrected for the number of pairs.</li>"
         "<li>A lead is not a cause. All of them may follow something that is not in this data.</li>"
         "<li>The trades assume that the quote on show was still there and large enough for us.</li></ul>"
@@ -489,7 +508,9 @@ def main() -> None:
     rows = study(table, args.fee_bps)
     args.out.mkdir(parents=True, exist_ok=True)
     result_table(rows, show_truth=not args.quotes).write_csv(args.out / "leadlag.csv")
-    (args.out / "leadlag.html").write_text(page(table, rows, args.fee_bps), encoding="utf-8")
+    (args.out / "leadlag.html").write_text(
+        page(table, rows, args.fee_bps, show_truth=not args.quotes), encoding="utf-8"
+    )
     if not args.quotes:
         print("MADE-UP DATA. Truth beside estimate, in ms (95% range):\n")
         print_truth(rows)

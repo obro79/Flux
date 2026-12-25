@@ -9,13 +9,15 @@ np = pytest.importorskip("numpy", reason="needs the research group: uv sync --gr
 pl = pytest.importorskip("polars", reason="needs the research group: uv sync --group research")
 
 from research import study  # noqa: E402
-from research.fake import START_NS, Price, Venue, quotes, true_delay_ms  # noqa: E402
+from research.fake import START_NS, Price, Score, Venue, quotes, score, true_delay_ms  # noqa: E402
 from research.leadlag import (  # noqa: E402
     BLOCK,
     DELAYS,
     MS,
     SECOND,
+    Lead,
     Moves,
+    Pair,
     best_delay,
     chance_not_positive,
     compare,
@@ -24,7 +26,7 @@ from research.leadlag import (  # noqa: E402
     moves,
     products,
     split_time,
-    tick_bps,
+    usual_step,
 )
 
 
@@ -123,6 +125,20 @@ def test_no_leader_when_there_is_none(price):
         assert pair.received is not None and not pair.seen_first
 
 
+def test_an_exchange_that_requotes_only_after_large_moves_is_not_judged():
+    fine = Venue("a", per_second=10)
+    for coarse in (Venue("b", per_second=50, tick=20.0), Venue("b", per_second=50, requote_bps=1.0)):
+        assert "steps too coarse" in pair_of(fine, coarse).why_not
+    assert pair_of(fine, Venue("b", per_second=50, tick=1.0)).received
+    assert pair_of(fine, Venue("b", per_second=0.5)).received  # large steps because it is slow, which is harmless
+
+
+def test_one_odd_row_does_not_make_a_coarse_exchange_look_fine():
+    coarse = table([(t, 100 + t % 7, 101 + t % 7) for t in range(100)])
+    odd = coarse.with_columns(bid=pl.when(pl.col("t_ns") == 50 * SECOND).then(100.0001).otherwise("bid"))
+    assert usual_step(coarse) > 0.009 and usual_step(odd) > 0.009
+
+
 def test_a_nearer_exchange_is_first_here_but_not_by_its_clock():
     pair = pair_of(Venue("near", path_ms=10, per_second=10), Venue("far", path_ms=150, per_second=10))
     assert pair.leader == "near" and pair.seen_first and not pair.moved_first
@@ -135,8 +151,7 @@ def test_without_the_exchange_clock_only_the_receive_time_is_judged():
 
 
 def test_a_pair_that_cannot_be_judged_is_refused_with_a_reason():
-    fine, coarse = Venue("a", per_second=10), Venue("b", per_second=10, tick=20.0)
-    assert pair_of(fine, coarse).why_not == "price steps too coarse"
+    fine = Venue("a", per_second=10)
     assert pair_of(fine, Venue("b"), seconds=300).why_not == "too few quotes"
     assert pair_of(fine, Venue("b", delay_ms=800)).why_not == "delay longer than any tried"
 
@@ -161,19 +176,13 @@ def test_the_last_part_has_no_say_in_the_choice_and_the_first_none_in_the_judgem
     assert not np.array_equal(whole.curve, new_end.curve)
 
 
-def test_the_tick_is_the_smallest_step_of_the_bid():
-    assert tick_bps(table([(0, 100, 101), (1, 100.5, 101), (2, 102, 103), (3, None, None)])) == pytest.approx(
-        0.5 / 100.5 * 1e4
-    )
-
-
 LEADER = table([(0, 100, 100), (10, 101, 101), (20, 101, 101)])
 WINDOW = 9 * SECOND
 
 
 def test_a_trade_buys_at_the_ask_and_sells_at_the_bid_after_the_reaction():
-    # The signal is at 10 s, we are filled at 10.05 s and close at 11.05 s. The quotes at 10.04 and 11.04 s count.
-    follower = [(0, 50, 51), (10.04, 100, 101), (10.06, 1, 2), (11.04, 103, 104), (11.06, 1, 2), (30, 1, 2)]
+    # The signal is at 10 s, we are filled at 10.2 s and close at 11.2 s. The quotes at 10.19 and 11.19 s count.
+    follower = [(0, 50, 51), (10.19, 100, 101), (10.21, 1, 2), (11.19, 103, 104), (11.21, 1, 2), (30, 1, 2)]
     trades = study.follow(LEADER, table(follower), window=WINDOW, fee_bps=10, seed=0)
     assert (trades.count, trades.unclosed) == (1, 0)
     assert trades.gross == pytest.approx((103 / 101 - 1) * 1e4)
@@ -221,7 +230,7 @@ def nothing():
 def test_the_page_says_when_nothing_was_found(nothing):
     rows, result = nothing
     html = study.page(rows, result, fee_bps=10)
-    assert "Nothing found: in 1 comparisons" in html
+    assert "Nothing found: no exchange was reliably ahead of another (pairs judged: 1 of 1)" in html
     assert "MADE UP" not in html
     assert "<script" not in html
     assert not study.finding([], 10).startswith("On")
@@ -255,3 +264,138 @@ def test_a_bad_file_is_refused(tmp_path):
 
 def test_the_blocks_are_much_longer_than_the_delays():
     assert BLOCK >= 50 * DELAYS[-1]
+
+
+# ---- How the parts are joined, on results made by hand. ----
+
+
+def a_lead(low=50, high=70, delay=60, chosen=60, p=0.0001, peak=0.9):
+    return Lead(chosen * MS, delay * MS, low * MS, high * MS, p, np.full(len(DELAYS), peak))
+
+
+def a_row(received=None, sent=None, trades=None, p_received=0.01, p_sent=0.01, p_trades=1.0, names=("a", "b")):
+    return study.Row(Pair("REAL", *names, received, sent, "", p_received, p_sent), trades, p_trades)
+
+
+def test_a_lead_needs_both_a_small_p_value_and_a_range_above_zero():
+    assert a_row(a_lead()).pair.seen_first
+    assert not a_row(a_lead(low=20)).pair.seen_first  # not above the shortest lead that is claimed
+    assert not a_row(a_lead(), p_received=0.06).pair.seen_first
+    assert not a_row(None).pair.seen_first
+
+
+def test_moving_first_also_needs_the_exchange_clocks():
+    assert a_row(a_lead(), a_lead()).pair.moved_first
+    assert not a_row(a_lead(), None).pair.moved_first
+    assert not a_row(a_lead(), a_lead(low=-5)).pair.moved_first
+    assert not a_row(a_lead(), a_lead(), p_sent=0.06).pair.moved_first
+    assert not a_row(a_lead(low=-5), a_lead()).pair.moved_first
+
+
+def test_paying_needs_a_confirmed_lead_enough_trades_and_a_small_p_value():
+    good = study.Trades(20, 0, gross=25, net=5, low=1, high=9, p=0.001)
+    assert a_row(a_lead(), trades=good, p_trades=0.04).pays
+    assert not a_row(a_lead(), trades=good, p_trades=0.06).pays
+    assert not a_row(a_lead(), trades=good._replace(count=19), p_trades=0.04).pays
+    assert not a_row(a_lead(low=-5), trades=good, p_trades=0.04).pays
+
+
+def test_the_finding_says_no_more_than_the_verdicts():
+    nearer, first = a_row(a_lead(peak=0.99), None), a_row(a_lead(), a_lead(), names=("c", "d"))
+    words = study.finding([nearer], 10)
+    assert "about 60 ms before b's (95% range 50 to 70 ms)" in words
+    assert "only mean that it is nearer to us" in words and "no lead was shown to pay" in words
+    assert "own clocks if these agree to 50 ms" in study.finding([nearer, first], 10) and "c's moves" in study.finding(
+        [nearer, first], 10
+    )
+    paying = first._replace(trades=study.Trades(20, 0, 25, 5, 1, 9, 0.001), p_trades=0.01)
+    assert "made money here" in study.finding([paying], 10)
+    assert study.finding([a_row(None)], 10).startswith("Nothing found")
+
+
+@pytest.fixture(scope="module")
+def three_venues():
+    delays = {"a": 0, "b": 0, "c": 100}
+    rows = quotes([Venue(name, delay_ms=d, per_second=8) for name, d in delays.items()], 1800, 2, price=Price(tails=3))
+    return rows, study.study(rows, fee_bps=1)
+
+
+def test_every_p_value_is_corrected_for_the_number_of_pairs(three_venues):
+    pairs, trades = [row.pair for row in three_venues[1]], [row.trades for row in three_venues[1]]
+    assert len(pairs) == 3
+    assert [pair.p_received for pair in pairs] == holm([pair.received.p for pair in pairs])
+    assert [pair.p_sent for pair in pairs] == holm([pair.sent.p for pair in pairs])
+    assert [row.p_trades for row in three_venues[1]] == holm([one.p if one else 1.0 for one in trades])
+
+
+def test_trades_follow_the_leader_on_the_last_part_only(three_venues):
+    rows, result = three_venues
+    last = rows.filter(pl.col("t_ns") >= split_time(rows))
+    row = next(row for row in result if row.pair.follower == "c")
+    sides = [last.filter(pl.col("venue") == venue) for venue in (row.pair.leader, "c")]
+    assert row.trades.count > 0
+    assert row.trades == study.follow(*sides, window=row.pair.received.chosen, fee_bps=1, seed=0)
+
+
+def test_the_range_and_p_value_of_the_trades_are_after_fees():
+    # The leader rises by 1% every 30 seconds and the follower gives the same 100 bps each time, so every block of 30
+    # seconds holds one identical trade, every draw has the same mean, and the range is a single number.
+    leader = table([(0, 100, 100), *((30 * k + 15, 100 * 1.01**k, 100 * 1.01**k) for k in range(1, 11))])
+    pattern = [(30 * k + s, price, price) for k in range(1, 11) for s, price in ((0, 100), (15.5, 101))]
+    trades = study.follow(leader, table(pattern), 10 * SECOND, fee_bps=10, seed=0)
+    assert trades.count == 9  # the last trade would close after the data ends
+    assert trades.low == pytest.approx(trades.net) and trades.net == pytest.approx(100 - 20)
+    assert trades.p < 0.01
+
+
+def test_too_little_exchange_time_is_not_judged():
+    rows = quotes([Venue("near", path_ms=0, per_second=10), Venue("far", path_ms=150, per_second=10)], 1800, seed=1)
+    until = split_time(rows) + 25 * SECOND  # less than one block of the last part
+    few = pl.when(pl.col("t_ns") < until).then("sent_ns").alias("sent_ns")
+    (pair,) = compare(rows.with_columns(few))
+    assert pair.seen_first and pair.sent is None
+
+
+def test_a_last_part_that_is_mostly_missing_is_not_judged():
+    rows = quotes([Venue("a", per_second=10), Venue("b", per_second=10)], 1800, seed=1)
+    kept = pl.col("t_ns") - START_NS
+    (pair,) = compare(rows.filter((kept < 1000 * SECOND) | (kept > 1775 * SECOND)))
+    assert pair.received is None
+
+
+def test_exchange_time_in_whole_seconds_is_not_used():
+    rows = quotes([Venue("a", per_second=10), Venue("b", per_second=10)], 1800, seed=1)
+    (pair,) = compare(rows.with_columns(pl.col("sent_ns") // SECOND * SECOND))
+    assert pair.received is not None and pair.sent is None
+
+
+def test_an_exchange_delay_longer_than_any_tried_is_not_a_result():
+    (pair,) = compare(quotes([Venue("a", path_ms=700), Venue("b", delay_ms=700, path_ms=0)], 1800, seed=1))
+    assert pair.received is not None and pair.sent is None
+
+
+def test_the_score_behind_the_published_numbers():
+    assert score(a_row(a_lead()).pair, 60) == Score(True, covered=True, right=True, wrong=False, width_ms=20)
+    assert score(a_row(a_lead()).pair, 0) == Score(True, covered=False, right=False, wrong=True, width_ms=20)
+    assert score(a_row(a_lead()).pair, -60)[1:4] == (False, False, True)
+    assert score(a_row(a_lead(low=-5)).pair, 0)[1:4] == (True, False, False)
+    assert score(a_row(None).pair, 60) == Score(judged=False)
+
+
+def test_the_true_delay_by_both_clocks():
+    x, y = Venue("x", delay_ms=10, path_ms=20, clock_ms=3), Venue("y", delay_ms=50, path_ms=5, clock_ms=-4)
+    assert (true_delay_ms(x, y), true_delay_ms(x, y, "sent_ns")) == (25, 33)
+
+
+def test_a_broken_book_is_a_gap_and_not_free_money(tmp_path):
+    path = tmp_path / "quotes.parquet"
+    table([(0, 100, 101), (1, 102, 101), (2, 100, None), (3, 100, 100)]).write_parquet(path)
+    assert study.read_quotes(path)["bid", "ask"].rows() == [(100, 101), (None, None), (None, None), (100, 100)]
+
+
+@pytest.mark.parametrize("column", ["t_ns", "asset", "venue"])
+def test_a_file_with_missing_names_or_times_is_refused(tmp_path, column):
+    path = tmp_path / "quotes.parquet"
+    table([(0, 100, 101)]).with_columns(pl.lit(None).alias(column)).write_parquet(path)
+    with pytest.raises(ValueError, match="without a receive time, asset or venue"):
+        study.read_quotes(path)

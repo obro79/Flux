@@ -21,10 +21,12 @@ The sum is largest when Y is moved one second earlier, so Y follows X by one sec
 That is the estimator of Hoffmann, Rosenbaum and Yoshida (2013): try many delays, keep the one with the largest sum.
 A delay is always "how long Y is behind X". Positive means X leads, negative means Y leads.
 
-What it assumes. The moments at which a price is seen must not depend on the price. Quotes break this, because a row is
-written when the price changes. With a fine tick that is harmless. With a coarse one it makes the coarse market look
-early, so `compare` refuses to judge such pairs. And a quote that stays silent counts as "not seen", not as "unchanged",
-so a market that is late only because it updates seldom is not called late.
+What it assumes. The moments at which a price is seen must not depend on the price. Quotes bend this rule, because a row
+is written when the price changes. A market that only requotes after a large enough move, by habit or because of a
+coarse tick, then looks early, because its rows come exactly when the news does. Two rules keep this small: a market
+whose usual step is coarse is not judged, and a lead below SHORTEST_LEAD is not claimed. `python -m research.fake`
+measures what is left. Also, a silent quote counts as "not seen" and not as "unchanged", so a market that is late only
+because it updates seldom is not called late.
 """
 
 from itertools import combinations
@@ -37,13 +39,15 @@ MS = 1_000_000  # nanoseconds
 SECOND = 1000 * MS
 
 # Fixed before any real data was looked at. Changing them after seeing a result would make its p-values worthless.
-DELAYS = np.arange(-500, 501, 10) * MS
+STEP = 10 * MS
+DELAYS = np.arange(-500 * MS, 501 * MS, STEP)
 BLOCK = 30 * SECOND  # the unit of the bootstrap: far longer than any delay, short enough to have many
 DRAWS = 2000
 FIRST_SHARE = 0.6  # of the time: choose the delay here, judge it on the rest
 LEVEL = 0.05
 FEWEST_BLOCKS = 20  # in the last part. With fewer, a bootstrap says little
-COARSEST_TICK = 0.5  # of a typical one-second move of the price that both markets share
+SHORTEST_LEAD = 20 * MS  # quoting habits alone can look like a lead of about this size
+COARSEST_STEP = 0.5  # of a typical one-second move of the price that both markets share
 
 
 class Moves(NamedTuple):
@@ -108,7 +112,8 @@ def chance_not_positive(totals: np.ndarray) -> float:
 
 
 def holm(p_values: list[float]) -> list[float]:
-    """Holm's correction for testing many things: with it, the chance of even one false find stays below the level.
+    """Holm's correction for testing many things. If each p-value is right by itself, then the chance of even one false
+    find among all of them stays below the level.
 
     The smallest of m p-values is multiplied by m, the next by m - 1 and so on, and no result may be smaller than the
     one before it.
@@ -124,8 +129,8 @@ class Lead(NamedTuple):
     """What the last part of the data says about "Y is `chosen` ns behind X". Delays in ns."""
 
     chosen: int  # from the first part
-    delay: int  # estimated afresh on the last part
-    low: int  # 95% range of `delay`
+    delay: int  # where the last part matches best
+    low: int  # range of `delay`
     high: int
     p: float  # chance of so clear a lead if there is none
     curve: np.ndarray  # correlation at each of DELAYS
@@ -138,28 +143,55 @@ def sums_by_block(x: Moves, y: Moves) -> np.ndarray:
     return covariance_by_block(x, y, DELAYS, np.append(start + BLOCK * np.arange(whole), end))
 
 
-def judge(x: Moves, y: Moves, chosen: int, seed: int) -> Lead:
-    """Test on fresh data that Y is `chosen` behind X, and estimate the delay again with a range.
+def choose(x: Moves, y: Moves) -> int:
+    return int(best_delay(sums_by_block(x, y).sum(axis=0), DELAYS))
+
+
+def judge(x: Moves, y: Moves, chosen: int, seed: int) -> Lead | None:
+    """Test on fresh data that Y is `chosen` behind X, and estimate the delay again with a 95% range.
 
     If X really leads by d, then moving Y back by d fits better than moving it forward by d. Without a lead both fit
     equally well. The p-value is the share of bootstrap draws in which the mirrored delay fits at least as well. Whole
     blocks of time are drawn, because moves within seconds of each other are not independent.
+
+    No theorem promises that a bootstrap works for the place of a maximum. `python -m research.fake` measures it.
+
+    None if fewer than FEWEST_BLOCKS blocks hold any data: drawing the same few again and again would look certain.
     """
     covariance = sums_by_block(x, y)
+    if np.count_nonzero(covariance.any(axis=1)) < FEWEST_BLOCKS:
+        return None
     curve = covariance.sum(axis=0) / np.sqrt(np.sum(x.size**2) * np.sum(y.size**2))
     drawn = resample_counts(len(covariance), DRAWS, np.random.default_rng(seed)) @ covariance
     low, high = np.quantile(best_delay(drawn, DELAYS), [0.025, 0.975])
-    half_step = (DELAYS[1] - DELAYS[0]) // 2  # the grid of delays cannot see anything finer
     here, mirrored = np.searchsorted(DELAYS, [chosen, -chosen])
     p = chance_not_positive(drawn[:, here] - drawn[:, mirrored]) if chosen > 0 else 1.0
-    return Lead(chosen, int(best_delay(curve, DELAYS)), int(low) - half_step, int(high) + half_step, p, curve)
+    # Half a step wider on both sides, because the grid of delays cannot see anything finer.
+    return Lead(chosen, int(best_delay(curve, DELAYS)), int(low) - STEP // 2, int(high) + STEP // 2, p, curve)
 
 
-def tick_bps(quotes: pl.DataFrame) -> float:
-    """The smallest change of the best bid that was seen, in hundredths of a percent of the price."""
-    step = quotes["bid"].drop_nulls().diff().abs()
-    price = quotes["bid"].median()
-    return (step.filter(step > 1e-9 * price).min() or 0.0) / price * 1e4
+def judge_last(first: list[Moves], last: list[Moves], seed: int) -> Lead | None:
+    """Choose the delay on the first part and judge it on the last. None if there is too little data."""
+    if min(len(moves.size) for moves in (*first, *last)) < 2:
+        return None
+    return judge(*last, choose(*first), seed)
+
+
+def usual_step(quotes: pl.DataFrame) -> float:
+    """The size of a small but usual change of the bid, as a share of the price: nine out of ten are larger."""
+    step = quotes["bid"].drop_nulls().log().diff().abs()
+    return step.filter(step > 1e-9).quantile(0.1) or 0.0
+
+
+def one_second_move(x: Moves, y: Moves) -> float:
+    """The typical move in one second of the price that both share. Noise that only one of them has cancels out."""
+    seconds = (max(x.end[-1], y.end[-1]) - min(x.start[0], y.start[0])) / SECOND
+    return float(np.sqrt(max(0.0, sums_by_block(x, y).sum(axis=0).max()) / seconds))
+
+
+def clock_step(quotes: pl.DataFrame) -> int:
+    """The unit an exchange rounds its time to, in ns: the largest number that divides every one of its stamps."""
+    return int(np.gcd.reduce(quotes["sent_ns"].drop_nulls().to_numpy(), initial=0))
 
 
 class Pair(NamedTuple):
@@ -176,13 +208,13 @@ class Pair(NamedTuple):
 
     @property
     def seen_first(self) -> bool:
-        """The leader's moves reached us first: a corrected p-value below the level, and a range that is above zero."""
-        return self.received is not None and self.p_received < LEVEL and self.received.low > 0
+        """The leader's moves reached us first: small corrected p-value, and the whole range above SHORTEST_LEAD."""
+        return self.received is not None and self.p_received < LEVEL and self.received.low > SHORTEST_LEAD
 
     @property
     def moved_first(self) -> bool:
         """It was also first by the exchanges' own clocks, so the length of the path to us cannot be the reason."""
-        return self.seen_first and self.sent is not None and self.p_sent < LEVEL and self.sent.low > 0
+        return self.seen_first and self.sent is not None and self.p_sent < LEVEL and self.sent.low > SHORTEST_LEAD
 
 
 def split_time(quotes: pl.DataFrame) -> int:
@@ -192,32 +224,30 @@ def split_time(quotes: pl.DataFrame) -> int:
 
 def compare_pair(asset: str, a: pl.DataFrame, b: pl.DataFrame, split: int, seed: int) -> Pair:
     """Choose leader and delay on the quotes before `split`, then judge them on the quotes after it."""
-    names = [a["venue"][0], b["venue"][0]]
-    first, last = (pl.col("t_ns") < split), (pl.col("t_ns") >= split)
-    x, y = moves(a.filter(first)), moves(b.filter(first))
-    if min(len(x.size), len(y.size)) < 2:
-        return Pair(asset, *names, None, None, "too few quotes")
-    covariance = sums_by_block(x, y).sum(axis=0)
-    chosen = int(best_delay(covariance, DELAYS))
+    first, last = pl.col("t_ns") < split, pl.col("t_ns") >= split
+
+    def both(part: pl.Expr, clock: str) -> list[Moves]:
+        return [moves(quotes.filter(part), clock) for quotes in (a, b)]
+
+    x, y = both(first, "t_ns")
+    chosen = choose(x, y) if len(x.size) and len(y.size) else 0
     if chosen < 0:
-        a, b, names, chosen = b, a, names[::-1], -chosen
-
-    seconds = (split - min(x.start[0], y.start[0])) / SECOND
-    shared_bps = np.sqrt(max(covariance.max(), 0) / seconds) * 1e4  # noise of either venue alone cancels out here
-    x, y = moves(a.filter(last)), moves(b.filter(last))
-    if min(len(x.size), len(y.size)) < 2 or min(x.end[-1], y.end[-1]) - split < FEWEST_BLOCKS * BLOCK:
-        return Pair(asset, *names, None, None, "too few quotes")
-    if max(tick_bps(a), tick_bps(b)) > COARSEST_TICK * shared_bps:
-        return Pair(asset, *names, None, None, "price steps too coarse")
-    if chosen == DELAYS[-1]:
+        a, b = b, a
+    names = a["venue"][0], b["venue"][0]
+    if abs(chosen) == DELAYS[-1]:
         return Pair(asset, *names, None, None, "delay longer than any tried")
-    received = judge(x, y, chosen, seed)
+    received = judge_last(both(first, "t_ns"), both(last, "t_ns"), seed)
+    if received is None:
+        return Pair(asset, *names, None, None, "too few quotes")
+    if max(usual_step(quotes.filter(first)) for quotes in (a, b)) > COARSEST_STEP * one_second_move(x, y):
+        return Pair(asset, *names, None, None, "quotes change in steps too coarse for the moves they share")
 
-    clocks = [moves(quotes.filter(part), "sent_ns") for part in (first, last) for quotes in (a, b)]
-    if min(len(clock.size) for clock in clocks) < 2:
-        return Pair(asset, *names, received, None)
-    chosen_sent = int(best_delay(sums_by_block(*clocks[:2]).sum(axis=0), DELAYS))
-    return Pair(asset, *names, received, judge(*clocks[2:], chosen_sent, seed))
+    sent = None
+    if max(clock_step(a), clock_step(b)) <= STEP:  # a stamp cut to whole seconds would make its exchange look early
+        sent = judge_last(both(first, "sent_ns"), both(last, "sent_ns"), seed)
+    if sent and abs(sent.chosen) == DELAYS[-1]:
+        sent = None
+    return Pair(asset, *names, received, sent)
 
 
 def compare(quotes: pl.DataFrame, seed: int = 0) -> list[Pair]:

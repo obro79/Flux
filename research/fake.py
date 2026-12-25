@@ -13,11 +13,12 @@ import multiprocessing
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, replace
 from functools import partial
+from typing import NamedTuple
 
 import numpy as np
 import polars as pl
 
-from research.leadlag import MS, compare
+from research.leadlag import MS, Pair, compare
 
 START_NS = 1_700_000_000 * 1_000_000_000
 STEP_NS = 1_000_000  # the hidden price moves once a millisecond
@@ -34,6 +35,7 @@ class Venue:
     spread_bps: float = 1.0
     tick: float = 0.01
     noise_bps: float = 0.2
+    requote_bps: float = 0.0  # it keeps its old quote until its price is off by this much
     gap_at: float | None = None  # seconds after the start at which we lose it for 20 seconds
 
 
@@ -68,10 +70,20 @@ class Price:
 
 def venue_quotes(venue: Venue, log_price: np.ndarray, asset: str, rng: np.random.Generator) -> pl.DataFrame:
     """What we would have recorded from one venue: a row for each change of its best bid or ask."""
+    if not 0 <= venue.delay_ms <= 1000:
+        raise ValueError("delay_ms must be from 0 to 1000: the first second of the hidden price is kept for it")
     span = len(log_price) * STEP_NS
     looks = np.sort(rng.integers(1_000_000_000, span, rng.poisson(venue.per_second * span / 1e9)))
     seen = log_price[(looks - round(venue.delay_ms * 1e6)) // STEP_NS]
-    middle = np.exp(seen + rng.normal(0, venue.noise_bps / 1e4, len(looks)))
+    seen = seen + rng.normal(0, venue.noise_bps / 1e4, len(looks))
+    if venue.requote_bps:
+        kept, shown = [], -np.inf
+        for i, price in enumerate(seen.tolist()):
+            if abs(price - shown) >= venue.requote_bps / 1e4:
+                kept.append(i)
+                shown = price
+        looks, seen = looks[kept], seen[kept]
+    middle = np.exp(seen)
     half = middle * venue.spread_bps / 2e4
     bid = np.floor((middle - half) / venue.tick) * venue.tick
     ask = np.ceil((middle + half) / venue.tick) * venue.tick
@@ -122,26 +134,39 @@ MARKETS = {
     "fat tails": (UNEVEN, Price(tails=3)),
     "a jump each minute": (UNEVEN, Price(jumps_per_minute=1)),
     "tails and jumps": (UNEVEN, WILD),
-    "one coarse tick": ([*UNEVEN[:2], replace(UNEVEN[2], tick=20.0)], PLAIN),
+    "one tick of 3 bps": ([*UNEVEN[:2], replace(UNEVEN[2], tick=20.0)], PLAIN),
+    "one requotes after 0.5 bps": ([*UNEVEN[:2], replace(UNEVEN[2], per_second=100.0, requote_bps=0.5)], PLAIN),
+    "one requotes after 1 bps": ([*UNEVEN[:2], replace(UNEVEN[2], per_second=100.0, requote_bps=1.0)], PLAIN),
 }
 
 
-def try_seed(market: str, with_lead: bool, seconds: int, seed: int) -> list[tuple[bool, bool, bool, bool, float]]:
-    """For each pair of one made-up table: was it judged, is the truth in its range, was a lead claimed, and rightly?"""
+class Score(NamedTuple):
+    """One comparison held against the truth."""
+
+    judged: bool
+    covered: bool = False  # the true delay lies in the range
+    right: bool = False  # a lead was claimed, and that venue does lead
+    wrong: bool = False  # a lead was claimed, but there is none or it is the other way round
+    width_ms: float = 0.0
+
+
+def score(pair: Pair, true_ms: float) -> Score:
+    if pair.received is None:
+        return Score(judged=False)
+    low, high = pair.received.low / MS, pair.received.high / MS
+    claimed = pair.seen_first
+    return Score(True, low <= true_ms <= high, claimed and true_ms > 0, claimed and true_ms <= 0, high - low)
+
+
+def try_seed(market: str, with_lead: bool, seconds: int, seed: int) -> list[Score]:
+    """Make one table of three venues, compare its three pairs and score them."""
     venues, price = MARKETS[market]
     if with_lead:  # each venue gets its own delay, up to 150 ms and not on the grid that is searched
         delays = np.random.default_rng([seed, 1]).uniform(0, 150, len(venues))
         venues = [replace(venue, delay_ms=delay) for venue, delay in zip(venues, delays, strict=True)]
     by_name = {venue.name: venue for venue in venues}
-    results = []
-    for pair in compare(quotes(venues, seconds, seed, price=price), seed):
-        if pair.received is None:
-            results.append((False, False, False, False, 0.0))
-            continue
-        true = true_delay_ms(by_name[pair.leader], by_name[pair.follower])
-        low, high = pair.received.low / MS, pair.received.high / MS
-        results.append((True, low <= true <= high, pair.seen_first, pair.seen_first and true > 0, high - low))
-    return results
+    pairs = compare(quotes(venues, seconds, seed, price=price), seed)
+    return [score(pair, true_delay_ms(by_name[pair.leader], by_name[pair.follower])) for pair in pairs]
 
 
 def main() -> None:
@@ -160,8 +185,7 @@ def main() -> None:
             for with_lead in (True, False):
                 work = partial(try_seed, market, with_lead, args.minutes * 60)
                 table = np.array(list(pool.map(work, seeds, chunksize=5)), dtype=float)
-                judged, covered, claimed, right, width = np.moveaxis(table, 2, 0)
-                wrong = claimed - right
+                judged, covered, right, wrong, width = np.moveaxis(table, 2, 0)
                 line = f"{market:28}{'yes' if with_lead else 'none':6}{judged.mean():8.1%}"
                 if judged.any():
                     line += f"{covered.sum() / judged.sum():16.1%}{np.median(width[judged > 0]):11.0f}"

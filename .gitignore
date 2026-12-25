@@ -10,6 +10,7 @@ CLAUDE.md
 /candles.csv
 /rejected.csv
 /research/out/
+*.parquet
 
 /native/target/
 
