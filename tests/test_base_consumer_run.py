@@ -90,6 +90,9 @@ class RecordingConsumer(BaseConsumer):
         self.started_hook = False
         self.stopped_hook = False
 
+    async def name_is_taken(self) -> bool:
+        return False  # No Kafka to ask.
+
     async def process_trade(self, trade: Trade) -> None:
         self.trades.append(trade)
 
@@ -263,7 +266,7 @@ def test_reassignment_during_sink_write_prevents_stale_commit() -> None:
     class Revoked(RecordingConsumer):
         async def process_trade(self, trade):
             await super().process_trade(trade)
-            self.consumer.listener.on_partitions_revoked({TP})
+            self.on_partitions_revoked({TP})
 
     consumer = Revoked([trade_record("1", 0), trade_record("2", 1)], "revoked")
     with pytest.raises(RuntimeError, match="assignment changed"):
@@ -276,6 +279,7 @@ def run_ticker(monkeypatch, kafka, db):
     factory = Mock(return_value=kafka)
     monkeypatch.setattr(aiokafka, "AIOKafkaConsumer", factory)
     monkeypatch.setattr(aiokafka, "AIOKafkaProducer", lambda **kwargs: FakeProducer())
+    monkeypatch.setattr(TickerConsumer, "name_is_taken", AsyncMock(return_value=False))
     asyncio.run(TickerConsumer(db=db).run())
     assert factory.call_args.kwargs["enable_auto_commit"] is False
 
@@ -393,7 +397,7 @@ def test_idle_revoke_drops_uncommitted_frontier():
     class ReassigningKafka(FakeKafkaConsumer):
         async def getmany(self, **kwargs):
             if len(self.batches) == 1:
-                self.listener.on_partitions_revoked({TP})
+                await self.listener.on_partitions_revoked({TP})
                 self.listener.on_partitions_assigned({TP})
             return await super().getmany(**kwargs)
 

@@ -135,3 +135,25 @@ def test_insert_after_a_dropped_session_reconnects_and_commits(database, monkeyp
     writer.insert_candle(candle)
     writer.disconnect()
     assert len(database.get_candles("ETH-USD", exchange="demo")) == 1
+
+
+def test_several_writers_can_create_the_schema_at_once(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    url = os.getenv("FLUX_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set FLUX_TEST_DATABASE_URL for the PostgreSQL integration test")
+    connection = psycopg2.connect(url)
+    connection.autocommit = True
+    with connection.cursor() as cursor, ThreadPoolExecutor(6) as pool:
+        for _ in range(10):
+            name = "flux_test_" + uuid4().hex
+            cursor.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
+            try:
+                dsn = psycopg2.extensions.make_dsn(url, options=f"-c search_path={name}")
+                monkeypatch.setenv("DATABASE_URL", dsn)
+                for database in pool.map(lambda _: Database(), range(6)):
+                    database.disconnect()
+            finally:
+                cursor.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+    connection.close()

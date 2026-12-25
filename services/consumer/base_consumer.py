@@ -5,12 +5,16 @@ from abc import abstractmethod
 from collections.abc import Hashable
 from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime, timedelta
-from time import perf_counter, time
+from functools import cache
+from time import monotonic, perf_counter, time
 
 import aiokafka
 import redis.asyncio as aioredis
+from aiokafka.admin import AIOKafkaAdminClient
+from aiokafka.errors import KafkaError
+from pydantic import ValidationError
 
-from services.config import kafka_bootstrap_servers, supported_exchanges
+from services.config import kafka_bootstrap_servers, supported_exchanges, worker_name
 from services.consumer.dead_letter_queue import publish_to_dlq
 from services.consumer.metrics import (
     consumer_batch_duration_seconds,
@@ -28,26 +32,62 @@ from services.market_data.models import MarketTradeMessage, Trade
 logger = logging.getLogger(__name__)
 METRIC_EXCHANGES = frozenset(supported_exchanges())
 MAX_TRADE_SKEW = timedelta(minutes=5)
+EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+# Kafka gives up on a silent worker after SESSION and on one that will not let go of its partitions
+# after REBALANCE. Stop waiting for a batch before that.
+SESSION_SECONDS = 10
+REBALANCE_SECONDS = 30
+FINISH_BATCH_SECONDS = 20
 
 
 def record_time(timestamp_ms: int | None) -> datetime:
     """When Flux sent the record. Kafka stores it, so a replay sees the same value."""
     if timestamp_ms is None or timestamp_ms < 0:
         return datetime.now(UTC)
-    return datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=timestamp_ms)
+    return EPOCH + timedelta(milliseconds=timestamp_ms)
 
 
 def validate_record_times(msg: MarketTradeMessage, timestamp_ms: int | None) -> None:
-    sent = record_time(timestamp_ms)
+    latest = record_time(timestamp_ms) + MAX_TRADE_SKEW
     # Validate the entire envelope before a single trade can move a partition watermark.
     msg.timestamp.astimezone(UTC)
     for event in msg.events:
         for trade in event.trades:
-            if trade.time.astimezone(UTC) - sent > MAX_TRADE_SKEW:
+            if trade.time.astimezone(UTC) > latest:
                 raise ValueError("Trade time exceeds the five-minute clock skew allowance")
 
 
-class BaseConsumer(aiokafka.ConsumerRebalanceListener):
+@cache
+def consumed_counter(group_id: str, topic: str, exchange: str):
+    """Finding a counter by its labels costs more than adding to it. The labels are few, so keep each one."""
+    return messages_consumed_total.labels(group_id, topic, exchange)
+
+
+class NameTaken(RuntimeError):
+    """Another worker joined the group under this worker's name."""
+
+
+class RebalanceListener(aiokafka.ConsumerRebalanceListener):
+    """Let a worker finish its batch before Kafka hands its partitions to another one."""
+
+    def __init__(self, worker: "BaseConsumer") -> None:
+        self.worker = worker
+
+    async def on_partitions_revoked(self, revoked) -> None:
+        # Kafka waits for this. Afterwards the batch is stored and committed, so the next owner continues from there.
+        await self.worker.finish_batch()
+        self.worker.on_partitions_revoked(revoked)
+        if revoked and await self.worker.name_is_taken():
+            # aiokafka would join again under the same name and push the other worker out in turn, for ever.
+            # Cancellation is the only exception it lets through.
+            self.worker.stop_reading()
+            raise asyncio.CancelledError
+
+    def on_partitions_assigned(self, assigned) -> None:
+        self.worker.on_partitions_assigned(assigned)
+
+
+class BaseConsumer:
     """Read trades in batches: process every record, flush, then commit the offsets that are safe."""
 
     # Set for each record, so process_trade() can tie a trade to its offset.
@@ -59,6 +99,8 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
     _lag_generation: object | None = object()
     _processing = False
     _revoked = False
+    _name_taken = False
+    _reader: asyncio.Task | None = None
 
     def __init__(
         self,
@@ -69,10 +111,14 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
         self.group_id = group_id
         self.topic = "market_trades"
         self.bootstrap_servers = bootstrap_servers or kafka_bootstrap_servers()
+        self.name = worker_name()
         self.consumer = aiokafka.AIOKafkaConsumer(
             enable_auto_commit=False,
             bootstrap_servers=self.bootstrap_servers,
             group_id=group_id,
+            group_instance_id=self.name,
+            session_timeout_ms=SESSION_SECONDS * 1000,
+            rebalance_timeout_ms=REBALANCE_SECONDS * 1000,
             auto_offset_reset="earliest",
         )
         self.dlq_producer = aiokafka.AIOKafkaProducer(bootstrap_servers=self.bootstrap_servers, acks="all")
@@ -146,7 +192,35 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
     def on_revoke(self) -> None:
         """Discard transient state before replay under a new assignment."""
 
+    async def finish_batch(self) -> None:
+        deadline = monotonic() + FINISH_BATCH_SECONDS
+        while self._processing and monotonic() < deadline:
+            await asyncio.sleep(0.005)
+
+    async def name_is_taken(self) -> bool:
+        """Ask Kafka who holds this worker's name now. After a long pause it can also be nobody."""
+        admin = AIOKafkaAdminClient(bootstrap_servers=self.bootstrap_servers)
+        try:
+            await admin.start()
+            [answer] = await admin.describe_consumer_groups([self.group_id])
+        except KafkaError:
+            logger.exception("Cannot check who holds the name %s in group %s", self.name, self.group_id)
+            return False
+        finally:
+            await admin.close()
+        members = [member[0] for member in answer.groups[0][5]]
+        # Kafka makes a member ID from the fixed name, a dash and a UUID.
+        holders = [member_id for member_id in members if member_id[:-37] == self.name]
+        # aiokafka has no public way to ask for our own ID.
+        return bool(holders) and self.consumer._coordinator.member_id not in holders
+
+    def stop_reading(self) -> None:
+        if self._reader:
+            self._name_taken = True
+            self._reader.cancel()
+
     def on_partitions_revoked(self, revoked) -> None:
+        """The partitions are gone. A batch still in hand stops at its next check, without a commit."""
         self._lag_generation = None
         for tp in revoked:
             consumer_lag.remove(self.group_id, tp.topic, str(tp.partition))
@@ -170,7 +244,11 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
         if record.value is None:
             return None
         try:
-            message = MarketTradeMessage.model_validate(json.loads(record.value))
+            try:
+                message = MarketTradeMessage.model_validate_json(record.value)
+            except ValidationError:
+                # Rare, so take the slower way again: it tells broken JSON from a wrong field.
+                message = MarketTradeMessage.model_validate(json.loads(record.value))
             validate_record_times(message, record.timestamp)
         except (ValueError, RecursionError, OverflowError) as exc:
             exchange = self.extract_exchange(record.value)
@@ -182,11 +260,7 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
                 exchange=self.exchange_label(exchange),
             ).inc()
             return None
-        messages_consumed_total.labels(
-            consumer_group=self.group_id,
-            topic=record.topic,
-            exchange=self.exchange_label(message.exchange),
-        ).inc()
+        consumed_counter(self.group_id, record.topic, self.exchange_label(message.exchange)).inc()
         return message
 
     def _observe_age(self, message: MarketTradeMessage) -> None:
@@ -222,12 +296,14 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
     async def _process_batch(self, batch: dict) -> None:
         started = perf_counter()
         self._processing = True
-        for partition, records in batch.items():
-            await self._process_partition(partition, records)
-        await self.on_batch_end()
-        self._check_assignment()
-        await self._commit_safe_offsets()
-        self._processing = False
+        try:
+            for partition, records in batch.items():
+                await self._process_partition(partition, records)
+            await self.on_batch_end()
+            self._check_assignment()
+            await self._commit_safe_offsets()
+        finally:
+            self._processing = False
         if batch:
             consumer_batch_duration_seconds.labels(self.group_id).observe(perf_counter() - started)
         # Reuse acknowledged positions. No second scan of open candle keys.
@@ -240,23 +316,38 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
             with suppress(asyncio.CancelledError):
                 await self._lag_task
 
+    async def _read(self) -> None:
+        self._reader = asyncio.current_task()
+        try:
+            while True:
+                batch = await self.consumer.getmany(timeout_ms=1000, max_records=500)
+                await self._process_batch(batch)
+        except aiokafka.ConsumerStoppedError:
+            pass
+        finally:
+            self._reader = None
+
     async def run(self) -> None:
         self._offsets = OffsetTracker()
-        self.consumer.subscribe(topics=[self.topic], listener=self)
+        self.consumer.subscribe(topics=[self.topic], listener=RebalanceListener(self))
         async with AsyncExitStack() as cleanup:
             cleanup.push_async_callback(self.dlq_producer.stop)
             cleanup.push_async_callback(self.consumer.stop)
             if self.redis:
                 cleanup.push_async_callback(self.redis.aclose)
-            await self.consumer.start()
-            await self.dlq_producer.start()
-            cleanup.push_async_callback(self.on_stop)
-            await self.on_start()
-            self._lag_task = asyncio.create_task(self.lag_loop())
-            cleanup.push_async_callback(self._stop_lag_task)
-            while True:
-                try:
-                    batch = await self.consumer.getmany(timeout_ms=1000, max_records=500)
-                except aiokafka.ConsumerStoppedError:
-                    break
-                await self._process_batch(batch)
+            try:
+                await self.consumer.start()
+                await self.dlq_producer.start()
+                cleanup.push_async_callback(self.on_stop)
+                await self.on_start()
+                self._lag_task = asyncio.create_task(self.lag_loop())
+                cleanup.push_async_callback(self._stop_lag_task)
+                await self._read()
+            except (KafkaError, asyncio.CancelledError) as error:
+                # Kafka also refuses a commit or a join of a worker whose name was taken.
+                if self._name_taken or (isinstance(error, KafkaError) and await self.name_is_taken()):
+                    raise NameTaken(
+                        f"Another worker joined group {self.group_id} under the name {self.name!r}, so this one stops. "
+                        "Give each copy its own WORKER_NAME"
+                    ) from error
+                raise

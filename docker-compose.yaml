@@ -46,6 +46,8 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Flux makes its topics itself. This covers a program that writes before Flux has started.
+      KAFKA_NUM_PARTITIONS: ${KAFKA_PARTITIONS:-8}
     volumes:
       - kafka-data:/var/lib/kafka/data
 

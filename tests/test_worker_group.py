@@ -1,0 +1,239 @@
+"""Several candle workers share a real topic while they join, leave and are killed."""
+
+import asyncio
+import os
+import signal
+import subprocess
+import sys
+import time
+from contextlib import closing
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import psycopg2
+import pytest
+from aiokafka import AIOKafkaProducer, TopicPartition
+from aiokafka.admin import AIOKafkaAdminClient, NewTopic
+from test_load_test import kafka
+
+from scripts import load_test as load
+from scripts.recovery_smoke import local_dsn
+from services.market_data.models import market_key
+
+ROOT = Path(__file__).resolve().parents[1]
+PARTITIONS = 8
+SESSION = 10  # Seconds until Kafka gives up on a worker that does not come back.
+WORKER = """
+import sys
+from services.consumer.ticker_consumer import TickerConsumer
+from services.lifecycle import run_service
+
+async def main():
+    worker = TickerConsumer(group_id=sys.argv[1])
+    worker.topic = sys.argv[1]
+    await worker.run()
+
+run_service(main)
+"""
+
+
+class Group:
+    """The workers of one group, each a process of its own."""
+
+    def __init__(self, server, database, folder):
+        self.server, self.folder = server, folder
+        self.name = "flux_group_" + uuid4().hex
+        self.dsn = local_dsn(server, database, self.name)
+        self.running, self.stopped = {}, []
+
+    def start(self, name):
+        settings = {"DATABASE_URL": self.dsn, "KAFKA_BOOTSTRAP_SERVERS": self.server, "WORKER_NAME": name}
+        log = self.folder / f"{name}-{uuid4().hex}.log"
+        with log.open("wb") as output:
+            process = subprocess.Popen(
+                [sys.executable, "-c", WORKER, self.name], cwd=ROOT, env=os.environ | settings, stderr=output
+            )
+        process.log = log
+        self.running.setdefault(name, []).append(process)
+        return process
+
+    def stop(self, name, sig):
+        process = self.running.pop(name)[0]
+        self.stopped.append(process)
+        process.send_signal(sig)
+        assert process.wait(30) == (-sig if sig == signal.SIGKILL else 0), process.log.read_text()
+
+    def check_alive(self):
+        """Nobody else's arrival or departure may stop a worker."""
+        for name, processes in self.running.items():
+            for process in processes:
+                assert process.poll() is None, f"Worker {name} stopped: {process.log.read_text()}"
+
+    async def partitions_read(self):
+        """How many partitions each member has, once the group has settled."""
+        [answer] = await self.admin.describe_consumer_groups([self.name])
+        group = answer.groups[0]
+        if group[2] != "Stable":
+            return None
+        # A member ID starts with the worker's name. An assignment is empty or lists partitions of one topic.
+        return {member[0][:-37]: len(assigned_partitions(member[4])) for member in group[5]}
+
+    async def settles_at(self, wanted, seconds=30):
+        deadline = time.monotonic() + seconds
+        while (found := await self.partitions_read()) != wanted:
+            self.check_alive()
+            assert time.monotonic() < deadline, f"The group is {found}, not {wanted}"
+            await asyncio.sleep(0.1)
+
+    async def __aenter__(self):
+        self.admin = AIOKafkaAdminClient(bootstrap_servers=self.server)
+        await self.admin.start()
+        await self.admin.create_topics([NewTopic(self.name, PARTITIONS, 1)])
+        self.database = psycopg2.connect(self.dsn)
+        self.database.autocommit = True
+        self.cursor = self.database.cursor()
+        self.cursor.execute(f"CREATE SCHEMA {self.name}")
+        return self
+
+    async def __aexit__(self, *_):
+        for process in sum(self.running.values(), []):
+            process.kill()
+            process.wait(5)
+        with closing(self.database):
+            self.cursor.execute(f"DROP SCHEMA {self.name} CASCADE")
+        await self.admin.delete_topics([self.name])
+        await self.admin.close()
+
+
+def assigned_partitions(data):
+    from aiokafka.coordinator.protocol import ConsumerProtocol
+
+    return (
+        [p for _, partitions in ConsumerProtocol.ASSIGNMENT.decode(data).assignment for p in partitions] if data else []
+    )
+
+
+@pytest.fixture
+def group(tmp_path):
+    database = os.getenv("FLUX_TEST_DATABASE_URL")
+    if not database:
+        pytest.skip("Set FLUX_TEST_DATABASE_URL to a disposable 127.0.0.1 database")
+    return Group(kafka(), database, tmp_path)
+
+
+async def publish(group, workload, names, per_second):
+    """Send at a steady pace, by key as ingestion does. Returns the partitions used by each market."""
+    encode = load.encoder(names)
+    places = {}
+    async with AIOKafkaProducer(bootstrap_servers=group.server, enable_idempotence=True) as producer:
+
+        async def send(market, trades):
+            # Stamp the record like its trades: they are ahead of the clock, so only trades can end a minute.
+            sent = max(trade[1] for trade in trades) + 200
+            key = market_key(*names[market])
+            return await producer.send(group.name, encode(market, trades), key=key, timestamp_ms=sent)
+
+        began, waiting = time.monotonic(), []
+        for index, (market, trades, _) in enumerate(workload):
+            if (early := began + index / per_second - time.monotonic()) > 0:
+                await asyncio.sleep(early)
+            waiting.append((market, await send(market, trades)))
+        for market, delivery in waiting:
+            places.setdefault(market, set()).add((await delivery).partition)
+        # Each partition has its own clock. One late trade in each ends all its minutes.
+        last = max(trade[1] for _, trades, _ in workload for trade in trades)
+        by_partition = {next(iter(found)): market for market, found in places.items()}
+        final = {}
+        for partition, market in by_partition.items():
+            delivery = await send(market, [("end", last + 120_000, 100, load.SIZE_SCALE, "BUY")])
+            final[partition] = (await delivery).offset
+    return places, final
+
+
+def test_candles_stay_right_while_workers_join_leave_and_die(group):
+    names = load.markets(group.name)
+    # Thirty minutes of trades in thirty seconds, so that every change falls into some open minute.
+    start_ms = (int(time.time()) // 60 + 3) * 60_000
+    workload = list(load.messages(11, 45_000, 1, 25, start_ms))
+    oracle = load.Oracle()
+    for market, trades, _ in workload:
+        oracle.add(market, trades)
+    expected = oracle.candles(names)
+
+    async def exercise():
+        async with group:
+            group.start("1")
+            group.start("2")
+            await group.settles_at({"1": 4, "2": 4})
+            publishing = asyncio.create_task(publish(group, workload, names, 1500))
+            await asyncio.sleep(3)
+            group.start("3")
+            await group.settles_at({"1": 3, "2": 3, "3": 2})
+            await asyncio.sleep(2)
+
+            # Killed and back under its name: the others notice nothing.
+            group.stop("2", signal.SIGKILL)
+            group.start("2")
+            await asyncio.sleep(3)
+            assert await group.partitions_read() == {"1": 3, "2": 3, "3": 2}
+
+            # Killed for good: the others share its partitions.
+            group.stop("3", signal.SIGKILL)
+            await group.settles_at({"1": 4, "2": 4}, SESSION + 20)
+
+            # Stopped politely, and back later than Kafka waits.
+            group.stop("1", signal.SIGTERM)
+            await group.settles_at({"2": 8}, SESSION + 20)
+            group.start("1")
+            await group.settles_at({"1": 4, "2": 4})
+
+            places, final = await publishing
+            assert all(len(found) == 1 for found in places.values()), "A market used two partitions"
+            assert len(final) == PARTITIONS
+            # The last trade of each partition is in a minute that is still open. All before it is stored.
+            deadline = time.monotonic() + 60
+            while True:
+                group.check_alive()
+                offsets = await group.admin.list_consumer_group_offsets(group.name)
+                committed = {partition: offsets[TopicPartition(group.name, partition)].offset for partition in final}
+                if committed == final:
+                    break
+                assert time.monotonic() < deadline, f"Committed {committed}, not {final}"
+                await asyncio.sleep(0.2)
+            group.cursor.execute(
+                "SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap FROM candles_1m"
+            )
+            return group.cursor.fetchall()
+
+    result = load.compare(expected, asyncio.run(exercise()))
+    assert result["expected"] == result["stored"] == result["correct"] > 1000, result
+    newest = max(key[2] for key in expected)
+    assert newest > datetime.fromtimestamp(start_ms / 1000 + 25 * 60, UTC)
+
+
+@pytest.mark.parametrize("together", [True, False])
+def test_the_second_worker_with_a_name_stops_the_first_and_says_why(group, together):
+    async def exercise():
+        async with group:
+            workers = [group.start("same")]
+            if not together:
+                await group.settles_at({"same": 8})
+            workers.append(group.start("same"))
+            deadline = time.monotonic() + 40
+            while all(worker.poll() is None for worker in workers):
+                assert time.monotonic() < deadline, "Both workers keep the name"
+                await asyncio.sleep(0.1)
+            [loser] = [worker for worker in workers if worker.poll() is not None]
+            assert loser.returncode == 1
+            message = loser.log.read_text()
+            assert f"Another worker joined group {group.name} under the name 'same'" in message
+            assert "Give each copy its own WORKER_NAME" in message
+            # The other one keeps its place. Nobody pushes it out again.
+            [winner] = [worker for worker in workers if worker is not loser]
+            for _ in range(8):
+                await asyncio.sleep(0.5)
+                assert winner.poll() is None, winner.log.read_text()
+            assert await group.partitions_read() == {"same": 8}
+
+    asyncio.run(exercise())

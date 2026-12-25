@@ -59,13 +59,14 @@ class SnapshotConsumer(BaseConsumer):
         values, missing = {}, []
         writes = Counter()
         for (exchange, product), snapshot in self._pending.items():
+            market = f"{self.keyspace}:{exchange}:{product}:"
+            before = len(values)
             for name, value in snapshot.items():
-                key = f"{self.keyspace}:{exchange}:{product}:{name}"
                 if value is None:
-                    missing.append(key)
+                    missing.append(market + name)
                 else:
-                    values[key] = value
-                    writes[exchange] += 1
+                    values[market + name] = value
+            writes[exchange] += len(values) - before
         if values or missing:
             with snapshot_write_duration_seconds.labels(self.group_id).time():
                 await self.publish_to_redis(values, missing)
