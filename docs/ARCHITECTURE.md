@@ -1,152 +1,113 @@
-# Flux architecture
+# Architecture
 
-Flux batches exchange updates by market and publishes them to Kafka. Three Kafka groups then build different views of the same stream. The critical recovery rule is that **the candle group keeps the earliest offset needed to rebuild every open minute**.
+Trades from four exchanges go into one Kafka topic. Three groups of workers read that topic separately: one builds candles for PostgreSQL, one keeps the last price in Redis, one keeps indicators in Redis. FastAPI reads both stores.
 
-## Data flow
+The part worth your time is the first section: how the candle worker decides which Kafka offset is safe to commit.
+
+## The offset rule
+
+A candle is written once, when its minute is over. Until then its trades are only in the worker's memory. If the worker told Kafka "I have read up to here" and then crashed, those trades would be gone. So:
+
+> **Commit the smallest offset that an unwritten candle still needs. If no candle is waiting, commit the next offset to read.**
+
+The code is [25 lines](../services/consumer/offsets.py). Only the candle worker holds offsets back this way. It keeps one number for each open candle, the offset of its first trade, however many trades follow.
+
+### A worked example
+
+One partition, two markets, records read one at a time. Here a minute closes when a trade arrives that is stamped at least five seconds after the minute's end. (A live worker that has caught up also closes it by the real clock.) A Kafka commit names the **next** offset to read.
+
+| Offset | Trade | Candles still open, with their first offset | Commit |
+|---:|---|---|---:|
+| 40 | BTC 12:00:50 | BTC 12:00 → 40 | 40 |
+| 41 | ETH 12:00:55 | BTC 12:00 → 40, ETH 12:00 → 41 | 40 |
+| 42 | BTC 12:01:02 | BTC 12:00 → 40, ETH 12:00 → 41, BTC 12:01 → 42 | 40 |
+| 43 | ETH 12:00:58 | the same three | 40 |
+| 44 | ETH 12:01:06 | BTC 12:01 → 42, ETH 12:01 → 44 | **42** |
+
+Offset 44 closes 12:00. Both 12:00 candles are written, and only then does the commit move. It moves to 42 and not to 45, because the BTC candle for 12:01 needs the trade at 42. That is why the rule takes a minimum: open minutes overlap.
+
+Now stop the worker at the worst moments:
+
+| Killed | Where the next worker starts | What happens |
+|---|---|---|
+| Before the 12:00 candles are written | 40 | It reads 40 to 44 again and writes both candles. |
+| After they are written, before the commit | 40 | It builds the same two candles again. The table already has rows with those keys and ignores the second ones. |
+| After the commit of 42 | 42 | It reads 43 again, a 12:00 trade, and builds an ETH candle for 12:00 from **one** trade instead of two. The table already has the full one and ignores it. |
+
+The last row is why the insert is `ON CONFLICT DO NOTHING` and not an update. An update would replace the complete candle with the partial one. The primary key is exchange, product and minute.
+
+[The crash test](RECOVERY.md) kills a real worker at the first two points, against a real Kafka and PostgreSQL, with one market. [CI](../.github/workflows/ci.yml) repeats it. No test covers the third.
+
+## What this does not protect
+
+- **Trades that never reached Kafka.** After a lost connection the feed starts again from the present. The missed trades are not fetched later, and the candle for that minute is not marked as incomplete. Nothing can correct a candle once it is stored.
+- **A slow exchange next to a fast one.** All markets in a partition share one clock, the latest trade time seen, and there is one partition by default. A trade stamped 12:01:05 on one exchange closes 12:00 for all of them, and a 12:00 trade that comes later from another is dropped and counted as late. Trades stamped up to five minutes ahead are accepted, so one wrong clock can close several minutes for every market, and their trades are dropped until real time catches up. There is no alert for this. The [recorded live run](results/kafka-live.json) had no late trades among 3,642, but it lasted under three minutes.
+- **The same decision about late trades after a crash.** The time up to which minutes are closed is not saved. If a minute was closed by the real clock, a trade that was dropped as late can be accepted when it is read again. If that market had no candle for the minute, it now gets one from that trade alone.
+- **A write to Kafka that fails, or a restart of the ingestion process.** The message in hand is dropped.
+- **A minute split over two partitions.** Changing the number of partitions while minutes are open can split a candle between two workers.
+- **Expired data.** Kafka must still hold the offsets that the worker goes back to.
+
+Delivery is at least once. Kafka and PostgreSQL do not share a transaction.
+
+## The whole path
 
 ```mermaid
 flowchart LR
-    subgraph Sources
-        F[Coinbase, Kraken, Bitstamp, Bitfinex]
-        D[Demo publisher]
-    end
-    F -->|WebSocket frames| I[Ingestion]
-    I -->|Keyed updates| K[[market_trades]]
-    D -->|Synthetic trades| K
-    subgraph Consumer["Independent consumer groups"]
-        C[candle_builder]
-        R[raw_consumer]
-        E[indicator_engine]
-    end
-    K -->|Trades| C
-    K -->|Trades| R
-    K -->|Trades| E
-    Consumer -. Malformed records .-> Q[[market_trades.dlq]]
-    C -->|Sealed minutes| P[(PostgreSQL)]
-    R -->|Last price and size| S[(Redis)]
-    E -->|Ten indicators| S
-    P -->|Candle history| A[FastAPI]
-    S -->|Live snapshots| A
-    classDef external fill:#f8fafc,stroke:#64748b,color:#0f172a
-    classDef app fill:#eef2ff,stroke:#4f46e5,color:#111827
-    classDef store fill:#ecfdf5,stroke:#059669,color:#111827
-    classDef queue fill:#fff7ed,stroke:#c2410c,color:#111827
-    class F,D external
-    class I,C,R,E,A app
-    class P,S store
-    class K,Q queue
+    F[Coinbase, Kraken, Bitstamp, Bitfinex] -->|WebSockets| I[Ingestion]
+    I -->|keyed by exchange and product| K[[market_trades]]
+    K --> C[candle_builder]
+    K --> R[raw_consumer]
+    K --> E[indicator_engine]
+    C -->|finished minutes| P[(PostgreSQL)]
+    R -->|last price and size| S[(Redis)]
+    E -->|ten indicators| S
+    P --> A[FastAPI]
+    S --> A
 ```
 
-Each group maintains its own offsets. The [consumer entry point](../services/consumer/main.py) can run all three in one local process, or a single role. [Production Compose](../docker-compose.prod.yaml) gives each role a separate process and restart policy. The candle worker requires PostgreSQL. The quote and indicator workers require Redis and can restart independently. PostgreSQL candle writes run in a worker thread.
+A record that any group cannot read goes to a second topic, `market_trades.dlq`.
 
-## From the exchange to Kafka
+### Into Kafka
 
-[Adapters](../services/ingestion/exchanges/base.py) reconnect and resubscribe after socket or Kafka errors and after 30 seconds without a frame on feeds with regular traffic. Bitstamp relies on ping and pong instead. See [exchange conventions](EXCHANGES.md). Retry delays double from one second up to 60 seconds. A feed outage can leave a gap. Flux skips subscription snapshots and has no historical backfill.
+Each exchange has an [adapter](../services/ingestion/exchanges/base.py) that reconnects with growing pauses, from 1 to 60 seconds. It turns the exchange's message into one [common format](../services/market_data/models.py), groups trades by product and waits until Kafka has confirmed them before it reads on. [Exchange feeds](EXCHANGES.md) lists how the four differ.
 
-The Coinbase and Kraken [normalizers](../services/ingestion/exchanges/normalizers.py) translate venue fields, count rejected trades and keep valid siblings. The publisher groups updates by product, uses the UTF-8 key `exchange:product_id` and waits for Kafka acknowledgement with producer idempotence enabled.
+### Out of Kafka
 
-| [Wire model](../services/market_data/models.py) | Contract |
+[BaseConsumer](../services/consumer/base_consumer.py) reads up to 500 records at a time, processes them, writes, and then commits at most once.
+
+| What arrives or fails | What the worker does |
 |---|---|
-| `MarketTradeMessage` | JSON with channel `market_trades`, exchange, timezone-aware timestamp and nonempty events |
-| `Event` | Type `update` or `snapshot` and one or more trades |
-| `Trade` | Matching exchange, trade ID, product ID, positive finite price and size, venue side and timezone-aware event time |
+| A good record | Processes every trade in it. |
+| A record that is not valid, or a trade more than five minutes ahead of its Kafka timestamp | Sends it to the dead-letter topic, waits for the confirmation, moves on. |
+| A database, Redis or commit error | Stops. The next start reads again from the last commit. |
+| The partition is taken away while a batch is running | Stops without committing. |
 
-Coinbase's side identifies the maker. The model's `taker_side` property reverses it for cross-venue comparisons. The default topics have one partition and replication factor one. Keep a market on one partition throughout an open minute. Repartitioning midstream can split a candle across builders.
+A failed candle write is tried five times on the same database connection. If the connection itself is lost, the tries fail and the worker stops. Production Compose starts it again. `run.py` does not: it stops all its processes.
 
-## Delivery guarantees
+### Candles
 
-[BaseConsumer](../services/consumer/base_consumer.py) disables auto-commit and polls up to 500 records with a one-second timeout. Empty polls let the builder close quiet minutes. Each batch can issue one commit covering all changed partitions.
+The [live worker](../services/consumer/ticker_consumer.py) and the [offline replay](CSV.md) use the same [candle code](../services/market_data/candles.py).
 
-| Input or failure | Consumer action |
-|---|---|
-| Kafka tombstone | Skip the null value and count the offset as handled. |
-| Invalid JSON, schema or timestamp | Wait for an acknowledged write to `market_trades.dlq` before advancing. |
-| Valid message | Process every trade in every event. The candle group also waits for any required database writes. |
-| Sink, DLQ or commit error | Propagate the failure. Resume from Kafka's stored group offsets on restart. |
+- The minute comes from the exchange's trade time, not from the time of arrival. Open and close are the first and last trade by that time. If two trades have the same time, their IDs are compared as text, so `1000` counts as earlier than `999`.
+- A repeated trade ID within an open minute is skipped.
+- When the worker has reached the last end offset that Kafka told it, it also uses the real clock, so a quiet market's minute closes too. If Kafka stops answering, that offset is old, and a minute can close too early.
+- A minute without trades has no row. A stopping worker does not write its unfinished minutes.
 
-Before processing any trade, every group checks that all timestamps fit in UTC and no trade is more than five minutes ahead of its Kafka record. A far-future trade could otherwise close active candles for the whole partition. Flux sends the entire offending record to the dead-letter topic. The original Kafka timestamp keeps this decision stable across restarts. Legacy records without a timestamp use the consumer's current clock. Offline CSV replay has its own arrival timeline.
+### Prices and indicators
 
-The [DLQ envelope](../services/consumer/dead_letter_queue.py) includes the source topic, partition, offset, exchange, UTC failure time and error type. The encoded JSON stays within 64 KiB. Check `original_truncated` and `error_truncated` before relying on the previews. Undecodable bytes become replacement characters. Use `original_bytes` and `original_sha256` to compare the full source bytes against a retained Kafka record.
+These two workers write the last value in Kafka order to Redis and commit. That can be an older trade than the one before it. A repeat of one of the last 65,536 trades is skipped. A restart empties the indicators' history, and they [warm up again](INDICATORS.md). Price and indicators can come from different trades.
 
-Each group can report the same bad record. Failures between an external write and a Kafka commit can also repeat that write. Consumer metrics label exchanges outside `SUPPORTED_EXCHANGES` as `unknown`, preserving the original market identifiers in business data.
-
-### Crash and replay sequence
-
-Kafka stores the **next offset to read**. For each partition, the [offset tracker](../services/consumer/offsets.py) takes the minimum of the next processed offset and the first offset of every unpersisted candle. It stores one offset per open key, even when thousands of trades contribute.
-
-This example follows one partition and one market. Offsets 40 and 41 contain distinct trades in the 12:00 UTC minute. The worker crashes after PostgreSQL accepts the row but before Kafka sees the next commit.
-
-```mermaid
-sequenceDiagram
-    participant K as Kafka partition 0
-    participant C as Candle builder
-    participant P as PostgreSQL
-    K->>C: Offsets 40 and 41 for 12:00
-    C->>K: Commit 40 while the minute is open
-    Note over C: Idle poll at 12:01:05, caught up
-    C->>P: Insert 12:00 with two trades
-    P-->>C: Write confirmed
-    Note over C: Crash before committing 42
-    K->>C: Restart and replay 40 and 41
-    C->>P: Retry the 12:00 insert
-    P-->>C: Existing key, leave row unchanged
-    C->>K: Commit 42
-```
-
-A crash before the insert replays the same two records and creates the missing row. Shutdown leaves open minutes unflushed. An idle partition revocation clears local candle state. Revocation during processing stops the worker for replay. Recovery depends on Kafka retaining the required offsets. PostgreSQL and Kafka have no shared transaction.
-
-## Candle calculation
-
-The [live builder](../services/consumer/ticker_consumer.py) uses one [aggregator](../services/market_data/candles.py) per partition. Each bucket covers one exchange, product and UTC minute.
-
-1. Before adding each trade, advance that partition's event-time watermark. Seal minutes when the watermark reaches their end plus five seconds. Discard trades for sealed minutes, including later records in the same poll.
-2. Keep the first occurrence of each trade ID in an open bucket. Memory use grows with unique trades in open minutes.
-3. Order by event time, breaking ties by trade ID as text. The first and last prices give open and close. Track extremes, volume, trade count and VWAP (`sum(price × size) / sum(size)`) using floating-point arithmetic.
-4. At poll end, once all assigned partitions reach their known Kafka high-water marks, also use UTC wall time to close quiet minutes on active partitions.
-5. Write queued rows at poll end, even during backlog replay. Retry failed writes and release offsets after successful persistence. The primary key `(exchange, product_id, timestamp)` and `ON CONFLICT DO NOTHING` preserve the first stored row. Later arrivals cannot revise it.
-
-The [offline CSV replay](CSV.md) shares this calculation. Its single clock advances before each valid row using the greatest arrival time seen, and end of file emits partial minutes. Those differences can affect which trades count as late. The [benchmark](BENCHMARK.md) isolates in-memory aggregation.
-
-## Reading history and live snapshots
-
-`GET /markets` lists configured choices. Candle and WebSocket routes default to `exchange=coinbase`.
+### Reading
 
 | Route | Result |
 |---|---|
-| `GET /health` | Process liveness, independent of data stores. |
-| `GET /ready` | Read-only schema access and Redis ping. Returns 503 if either check fails. One-second deadline per concurrent check, cached within each process for one second. |
-| `GET /candles/{product_id}/{resolution}` | Newest first, 100 rows by default, 1–1,000 allowed. Pass the oldest timestamp as the exclusive `before` cursor with a timezone. |
-| `WS /crypto/{product_id}` | Latest price, last size and available indicators |
-| `WS /indicators/{product_id}` | Available indicators only |
+| `GET /candles/{product}/{1m,5m,15m,1h}` | Newest first, up to 1,000. `before` pages back. Longer bars are built from the minute rows, and the newest can be partial. |
+| `GET /markets` | The configured exchanges and products |
+| `GET /health`, `GET /ready` | The process is alive; both stores answer |
+| `WS /crypto/{product}`, `WS /indicators/{product}` | Newest values, from [one read loop per market](WEBSOCKETS.md) |
 
-[PostgreSQL](../services/database/database.py) stores one-minute rows. For 5m, 15m and 1h requests it groups available rows into UTC intervals, excluding the interval containing the cursor. The newest interval can be partial. Gaps stay empty. Rollups weight VWAP by volume and return null for a statistic when a contributing legacy row lacks that statistic.
+Add `?exchange=kraken` to choose an exchange. The default is `coinbase`.
 
-The [indicator engine](../services/consumer/indicators.py) computes [ten outputs](INDICATORS.md) in consumption order. The two Redis groups share the [snapshot consumer](../services/consumer/snapshot_consumer.py). Each instance has an independent [FIFO identity cache](../services/market_data/dedup.py). A first arrival advances the projection even if its candle is closed. Repeats and conflicts advance the Kafka offset without changing Redis state. Each batch issues at most one MSET per group for the latest values across markets, skipping writes when it contains only repeated identities. A warming indicator snapshot also deletes unavailable keys in the same Redis transaction. Until a new trade arrives, prior snapshots can remain after a restart. Restart or reassignment clears indicator history. Raw prices and indicators can reflect different trades.
+## Watching it run
 
-[MarketFanout](../services/api/fanout.py) shares one Redis `MGET` loop per active exchange and product per API process across both WebSocket routes. It sleeps 50 ms between reads and stops when the last client leaves. Each client has one queued snapshot. A newer snapshot replaces an unsent one, so clients can miss intermediate prices. The consumer and API import the same [indicator catalog](../services/market_data/indicator_catalog.py).
-
-### Redis write boundaries
-
-```mermaid
-flowchart LR
-    K[Validated trade] --> ID{Retained ID?}
-    ID -->|New| S[Update price or indicators]
-    ID -->|Repeat or conflict| D[Count and skip]
-    S --> B[Keep latest per market]
-    B --> W[Redis transaction or MSET]
-    W -->|Acknowledged| C[Commit safe offsets]
-    D --> C
-    W -->|Failure| R[Stop and replay]
-```
-
-A batch containing skipped and new trades must still finish its writes before commit. A revocation prevents new retry attempts. An in-flight Redis command can still complete after an ownership change. Entries expire after 65,536 other unique keys in that process. Restarts and reassignments clear the cache. [Decision counts and diagnostics](TELEMETRY.md) explain these limits.
-
-## Operational checks
-
-API history uses a lazy pool of four read-only sessions per process. A busy pool waits up to one second for a slot. PostgreSQL statements have a five-second timeout. A failed read returns 503 and discards that session. The per-process HTTP rate limiter remembers the 4,096 most recent client addresses. Eviction resets an address’s window.
-
-Prometheus scrapes ingestion on port 8001, consumers on 8002 and the API on 8000. Check feed rejects and reconnects upstream, then DLQ writes and candle decisions downstream. Compare `flux_ws_pollers` with `flux_ws_subscribers` and watch `flux_ws_replaced_frames_total` for slow clients.
-
-The [alerts](../monitoring/alerts.yml) cover API scrape failures, recent DLQ writes, consumer lag, feed reconnect loops, stalled candles and WebSocket polling errors. The lag gauge samples Kafka end offset minus fetch position every five seconds. **Zero lag can coexist with uncommitted candle data.** The `consumer_pinned_offsets` gauge counts processed offsets held behind the safe commit point. Compare Kafka commits with `consumer_batch_duration_seconds` and `consumer_commit_duration_seconds`. The event-age histogram samples the first valid trade in each partition per batch and includes replay. Future samples count as zero age and increment `consumer_future_events_total`.
-
-[Consumer tests](../tests/test_base_consumer_run.py) simulate restarts, failed acknowledgements and reassignments with fake Kafka clients. [Storage tests](../tests/test_database.py) include an optional PostgreSQL check. Run `make smoke` against the local stack to exercise service boundaries.
+**No lag does not mean that everything is stored.** The candle worker can have read every record while the trades of the open minutes are only in memory. `consumer_pinned_offsets` shows how many offsets it is holding back. [Reading the dashboard](TELEMETRY.md) covers the rest.
