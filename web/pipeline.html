@@ -306,7 +306,7 @@
                 <th>Writes</th>
                 <th>Duplicates</th>
                 <th title="Dead letter queue">DLQ</th>
-                <th>p95 (ms)</th>
+                <th title="Estimated from histogram bins">p95 est. (ms)</th>
                 <th title="Held offsets">Held</th>
                 <th>Lag</th>
               </tr>
@@ -364,11 +364,13 @@
               processed but awaiting a commit. The lag chart adds the three groups. The CSV includes this
               view’s samples, with cumulative batches and trades alongside each group’s lag. Missing values
               stay blank. Batch p95 estimates the 95th percentile of successful processing times since
-              startup, including writes and commits.
+              startup, including writes and commits. It comes from wide bins, so read 4.9 ms as under 5 ms. The publish
+              rate covers the last two seconds. It shows how busy the markets were, not how much the pipeline
+              can carry.
             </p>
             <p>
               Redis counts key writes. PostgreSQL counts candle writes, including idempotent retries.
-              Indicators need enough trades to fill their windows. A minute candle appears after the close and
+              Indicator windows count trades, not minutes, and SMA 5 averages fewer trades until five have arrived. A minute candle appears after the close and
               grace period.
             </p>
           </details>

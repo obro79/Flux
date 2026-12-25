@@ -1,7 +1,6 @@
 import { compareScenarios } from "./study-comparison.mjs";
 import { attachReceiptViewer } from "./study-replay.mjs";
 import { recording } from "./replay-link.mjs";
-import report from "./study-data.mjs";
 import { StudyPlot } from "./study-plot.mjs";
 import { schedules } from "./router-fees.mjs";
 import { venues } from "./catalog.mjs";
@@ -9,6 +8,18 @@ import { icon, mark } from "./marks.mjs";
 import { attachReportMenu } from "./report-menu.mjs";
 
 const $ = (id) => document.getElementById(id);
+for (const el of document.querySelectorAll("[data-icon]")) el.innerHTML = icon(el.dataset.icon);
+attachReportMenu("BTC execution");
+const report = await import("./study-data.mjs").then(
+  (m) => m.default,
+  () => null,
+);
+if (!report) {
+  $("studyWindow").textContent = "Couldn’t load this recording. Check your connection and reload.";
+  for (const el of document.querySelectorAll("#study > :not(.report-bar, .study-caption), #pairedReplay")) el.remove();
+  // Nothing below works without the recording.
+  await new Promise(() => {});
+}
 const count = (value) => value.toLocaleString("en-US");
 const pct = (value) => (value == null ? "—" : value.toFixed(1) + "%");
 const usd = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -32,12 +43,11 @@ let points;
 let changeMode = params.get("metric") === "change";
 const metrics = [...document.querySelectorAll("[data-metric]")];
 
-for (const el of document.querySelectorAll("[data-icon]")) el.innerHTML = icon(el.dataset.icon);
-attachReportMenu("BTC execution");
 const date = new Intl.DateTimeFormat("en-GB", { timeZone: "UTC", dateStyle: "medium" });
 $("studyWindow").textContent = report.final ? "Recorded BTC/USD" : "Interim BTC/USD";
 $("studyDate").textContent = date.format(Date.parse(startedAt));
 $("studyTimes").textContent = clock(startedAt) + "–" + clock(recordedAt) + " UTC";
+$("studyLength").textContent = Math.round((Date.parse(recordedAt) - Date.parse(startedAt)) / 60000);
 $("pairCount").textContent = count(pairs);
 $("studyDigest").textContent =
   count(csvRows) + " data rows. SHA-256 of the uncompressed CSV is " + csvSha256 + ".";
@@ -86,7 +96,7 @@ function comparison(rows) {
 
 function coverage(rows) {
   $("studyFilter").textContent =
-    `Flux collected ${count(pairs)} paired decisions with four available books. ${count(report.interrupted)} timing interruptions and ${count(report.unhealthy)} mismatched or unhealthy starts were skipped. While waiting for feeds to recover, Flux polled ${count(report.recoveryPolls)} times.`;
+    `Flux collected ${count(pairs)} paired decisions with four available books. ${count(report.interrupted)} timing ${report.interrupted === 1 ? "interruption" : "interruptions"} and ${count(report.unhealthy)} mismatched or unhealthy starts were skipped. While waiting for feeds to recover, Flux polled ${count(report.recoveryPolls)} times.`;
   $("coverageTable").innerHTML =
     `<table><thead><tr><th>Delay</th><th>Complete</th><th>Partial</th><th>No baseline</th><th>Unavailable</th></tr></thead><tbody>${rows
       .map(

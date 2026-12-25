@@ -246,6 +246,7 @@ function subscribe(venue, feed, onTrade, onStatus, onSubscriptionError, onTicker
     }
     const current = socket;
     const rejected = new Set();
+    let heard = false;
     const channels = new Map(); // Bitfinex IDs belong to this connection only.
     const fail = () => {
       if (current === socket) retry();
@@ -267,7 +268,6 @@ function subscribe(venue, feed, onTrade, onStatus, onSubscriptionError, onTicker
       }
       openedAt = Date.now();
       watchdog(feed.idleMs ?? 45_000);
-      onStatus(venue, "open");
     };
     current.onmessage = ({ data }) => {
       if (current !== socket || typeof data !== "string") return;
@@ -280,6 +280,13 @@ function subscribe(venue, feed, onTrade, onStatus, onSubscriptionError, onTicker
       }
       if (!frame || typeof frame !== "object") return;
       watchdog(feed.idleMs ?? 45_000);
+      // An open socket that never answers is not a working feed. Every venue
+      // confirms a subscription, so a quiet market still counts.
+      if (!heard) {
+        heard = true;
+        onStatus(venue, "open");
+        if (current !== socket) return;
+      }
       // Ticker acknowledgments and errors must never reject a trade subscription.
       if (withTicker && isTickerFrame(frame)) {
         if (frame.channel !== "ticker" || frame.success === false || !Array.isArray(frame.data)) return;

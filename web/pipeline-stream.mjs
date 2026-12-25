@@ -15,6 +15,7 @@ export async function watchRun(receive, controller) {
       cache: "no-store",
       signal: controller.signal,
     });
+    if (res.status === 429) return { type: "error", code: "limit" };
     if (!res.ok || !res.body) throw new Error("Stream unavailable");
     const stream = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let pending = "";

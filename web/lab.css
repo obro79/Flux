@@ -929,6 +929,17 @@ body:has(.has-capture) #source,
     height: 20px;
   }
 }
+@media (max-width: 599px) {
+  /* The "vs" between the two sides is hidden here. Line the file up with the field it is compared with. */
+  #fileTarget {
+    align-self: end;
+    line-height: 33px;
+  }
+  #fileTarget::before {
+    content: "vs ";
+    color: #9299a6;
+  }
+}
 @media (max-width: 355px) {
   nav button,
   nav a {

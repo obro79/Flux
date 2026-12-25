@@ -198,7 +198,8 @@ export function displayRun(original, { example, scenario, inline = false, select
       <p id="replayScope">Read-only simulation. ${paired
         ? "Both routes use the books available at the original decision."
         : "This file lacks the price history needed for Latency aware."} No orders were sent.</p>
-      ${example && paired ? "<p>This example is separate from the benchmark. It was selected because the strategies disagreed before arrival, regardless of the outcome.</p>" : ""}
+      ${example && paired ? "<p>This example is separate from the benchmark. It was selected because the strategies disagreed before arrival, regardless of the outcome. As recorded, it shows a loss avoided at 1 s. In both benchmark recordings a switch missed a gain more often.</p>" : ""}
+      ${example && !paired ? "<p>As recorded, this order lost to one exchange at 1 s. In the study, 166 of 5,921 orders of this size, side and fee tier did.</p>" : ""}
       <p>Changing fees replans the order at the original quote. Positive slippage means a worse fill.</p>
     </section>`;
     if (example && mode === "original") {
@@ -233,7 +234,7 @@ export function displayRun(original, { example, scenario, inline = false, select
         $("latencyTrial").textContent,
         $("latencyVerdict").textContent,
         ...(paired ? [$("policyWhy").textContent] : []),
-      ].join(". ");
+      ].map((text) => text.replace(/\.$/, "")).join(". ");
     }
     if (mix) {
       $("mixReset").onclick = () => {

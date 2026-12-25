@@ -56,6 +56,30 @@ async function checkWidths(page, scenario) {
   }
 }
 
+// With every exchange cut off, the page must say so instead of only waiting.
+async function silent(browser, origin) {
+  const context = await browser.newContext({ serviceWorkers: "block" });
+  try {
+    await context.routeWebSocket(/.*/, (socket) => socket.close());
+    await context.route(
+      (url) => url.origin !== origin || url.pathname.startsWith("/api/"),
+      (route) => route.abort(),
+    );
+    const page = await context.newPage();
+    await page.clock.install({ time: new Date(asOf) });
+    await page.goto(origin + "/");
+    assert(await page.locator("#introText").isVisible());
+    await page.clock.runFor(12000);
+    assert.match(await page.locator("#introSilent").innerText(), /No exchange is answering/);
+    assert(await page.locator("#introText").isHidden());
+    await page.locator("#intro a", { hasText: "Pipeline" }).click();
+    await page.locator("#state", { hasText: "Recorded" }).waitFor();
+    console.log("The notice for silent exchanges passed");
+  } finally {
+    await context.close();
+  }
+}
+
 async function exercise(browser, origin, failed) {
   const context = await browser.newContext({ serviceWorkers: "block" });
   const scenario = failed ? "History unavailable" : "Snapshot";
@@ -117,10 +141,17 @@ async function exercise(browser, origin, failed) {
       assert.match(await page.locator("#range").textContent(), /12:00 UTC$/);
     }
 
+    // Quotes arrived, so the page still introduces the project.
+    await page.clock.runFor(12000);
+    assert(await page.locator("#introText").isVisible());
+    assert(await page.locator("#introSilent").isHidden());
+
     await checkWidths(page, scenario);
     assert.equal(sockets.size, 4);
     assert.equal(await page.locator("#prints .print").count(), 0);
-    assert.match(await page.locator("#prints").textContent(), /waiting for BTC trades/i);
+    // The sockets opened and never answered, so none of them counts as a feed.
+    assert.equal(await page.locator("#connection").textContent(), "0/4 feeds");
+    assert.match(await page.locator("#prints").textContent(), /no exchange connected/i);
     for (const id of ["pause", "capture", "quickCapture", "save"]) {
       assert(await page.locator("#" + id).isDisabled(), id + " should be disabled without trades");
     }
@@ -147,6 +178,7 @@ async function exercise(browser, origin, failed) {
   const browser = await chromium.launch({ channel: "chrome", headless: true });
   try {
     for (const failed of [false, true]) await exercise(browser, url.origin, failed);
+    await silent(browser, url.origin);
   } finally {
     await browser.close();
   }

@@ -64,7 +64,8 @@ export class OmissionTable {
       : "Each row leaves out one market and compares the strategies on the remaining pairs. Select a market to inspect its 30-second blocks.";
   }
 
-  pick(i, row) {
+  // `unclear` means the full change has a 95% range that includes zero.
+  pick(i, row, unclear) {
     if (this.panel.hidden) return;
     const mean = (row.avoidedTotal - row.missedTotal) / row.matched;
     this.rows = leaveOneOut(this.groups, i);
@@ -75,11 +76,13 @@ export class OmissionTable {
       mean === 0
         ? "No net change in the full sample"
         : !reversed.length
-          ? "The direction stays the same"
-          : `${reversed.length} of ${this.rows.length} ${units} can each reverse the result`;
+          ? "The sign stays the same"
+          : `The sign flips without any one of ${reversed.length} ${units}`;
     $("remainingTitle").textContent = `${cents(mean)} with all ${units}`;
     $("removalBase").textContent =
-      `${count(row.matched)} pairs at ${row.percent / 100}× risk. The tick shows the original change in savings per pair.`;
+      `${count(row.matched)} pairs at ${row.percent / 100}× risk. The tick shows the original change in savings per pair.${
+        unclear ? " That change cannot be told from zero, so a flipped sign is not a finding." : ""
+      }`;
     if (this.panel.open) this.draw();
   }
 
