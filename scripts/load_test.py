@@ -535,18 +535,18 @@ def count_candles(cursor):
 # Where a sampled stack was. The first match from the innermost frame outward wins.
 STAGES = (
     ("metrics endpoint", ("generate_latest", "ThreadingWSGIServer", "process_request_thread")),
-    ("Kafka commit", ("commit", "commit_offsets")),
+    ("Kafka commit", ("commit", "_commit_safe_offsets")),
     ("Redis write", ("publish_to_redis",)),
-    ("PostgreSQL write", ("_persist_pending",)),
-    ("JSON decoding", ("decode_message_value",)),
+    ("PostgreSQL write", ("_insert_sealed",)),
+    ("JSON decoding", ("loads",)),
     ("Pydantic validation", ("model_validate",)),
-    ("trade time check", ("validate_record_times",)),
+    ("trade time check", ("validate_record_times", "record_time")),
     ("duplicate check", ("observe",)),
     ("indicator arithmetic", ("snapshot",)),
-    ("candle arithmetic", ("add_trade", "flush_ready", "minute_bucket")),
+    ("candle arithmetic", ("add_trade", "flush_ready", "can_seal", "minute_bucket")),
     ("metric counters", ("inc", "labels", "_report_decisions")),
     ("offset tracking", ("defer_until_durable", "committable", "defer")),
-    ("other work per trade", ("process_trade", "_handle_record", "_process_batch")),
+    ("other work per trade", ("process_trade", "_parse", "_process_partition", "_process_batch")),
     ("Kafka fetch and event loop", ("_run_once", "run_forever")),
 )
 
