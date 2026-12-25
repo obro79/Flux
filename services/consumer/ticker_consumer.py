@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from aiokafka import TopicPartition
 
 from services.consumer.base_consumer import BaseConsumer, record_time
-from services.consumer.metrics import candle_flushes_total, candle_trades_total
+from services.consumer.metrics import candle_flushes_total, candle_trades_total, series
 from services.database.database import Database
 from services.market_data.candles import CandleAggregator, minute_bucket
 from services.market_data.models import Trade
@@ -38,7 +38,7 @@ class TickerConsumer(BaseConsumer):
         # A venue whose clock runs ahead must not close the minute for the others.
         self._seal(partition, min(trade.time, record_time(self._record.timestamp)))
         result = self._engines[partition].add_trade(trade)
-        candle_trades_total.labels(result=result).inc()
+        series(candle_trades_total, result).inc()
         if result == "accepted":
             self.defer_until_durable((partition, trade.exchange, trade.product_id, minute_bucket(trade.time)))
 

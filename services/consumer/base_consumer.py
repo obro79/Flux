@@ -5,7 +5,6 @@ from abc import abstractmethod
 from collections.abc import Hashable
 from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime, timedelta
-from functools import cache
 from time import monotonic, perf_counter, time
 
 import aiokafka
@@ -25,6 +24,7 @@ from services.consumer.metrics import (
     consumer_pinned_offsets,
     dlq_messages_total,
     messages_consumed_total,
+    series,
 )
 from services.consumer.offsets import OffsetTracker
 from services.market_data.models import MarketTradeMessage, Trade
@@ -55,12 +55,6 @@ def validate_record_times(msg: MarketTradeMessage, timestamp_ms: int | None) -> 
         for trade in event.trades:
             if trade.time.astimezone(UTC) > latest:
                 raise ValueError("Trade time exceeds the five-minute clock skew allowance")
-
-
-@cache
-def consumed_counter(group_id: str, topic: str, exchange: str):
-    """Finding a counter by its labels costs more than adding to it. The labels are few, so keep each one."""
-    return messages_consumed_total.labels(group_id, topic, exchange)
 
 
 class NameTaken(RuntimeError):
@@ -228,7 +222,7 @@ class BaseConsumer:
             # Never commit a stale batch against a new assignment.
             self._revoked = True
         elif revoked:
-            consumer_pinned_offsets.labels(self.group_id).set(0)
+            series(consumer_pinned_offsets, self.group_id).set(0)
             self._offsets = OffsetTracker()
             self.on_revoke()
 
@@ -260,14 +254,14 @@ class BaseConsumer:
                 exchange=self.exchange_label(exchange),
             ).inc()
             return None
-        consumed_counter(self.group_id, record.topic, self.exchange_label(message.exchange)).inc()
+        series(messages_consumed_total, self.group_id, record.topic, self.exchange_label(message.exchange)).inc()
         return message
 
     def _observe_age(self, message: MarketTradeMessage) -> None:
         age = time() - message.events[0].trades[0].time.timestamp()
         if age < 0:
-            consumer_future_events_total.labels(self.group_id).inc()
-        consumer_event_age_seconds.labels(self.group_id).observe(max(0.0, age))
+            series(consumer_future_events_total, self.group_id).inc()
+        series(consumer_event_age_seconds, self.group_id).observe(max(0.0, age))
 
     async def _process_partition(self, partition: aiokafka.TopicPartition, records: list) -> None:
         self.current_partition = partition
@@ -288,7 +282,7 @@ class BaseConsumer:
     async def _commit_safe_offsets(self) -> None:
         offsets = self._offsets.committable()
         if offsets:
-            with consumer_commit_duration_seconds.labels(self.group_id).time():
+            with series(consumer_commit_duration_seconds, self.group_id).time():
                 await self.consumer.commit(offsets)
             self._check_assignment()
             self._offsets.committed.update(offsets)
@@ -305,10 +299,10 @@ class BaseConsumer:
         finally:
             self._processing = False
         if batch:
-            consumer_batch_duration_seconds.labels(self.group_id).observe(perf_counter() - started)
+            series(consumer_batch_duration_seconds, self.group_id).observe(perf_counter() - started)
         # Reuse acknowledged positions. No second scan of open candle keys.
         pinned = sum(position - self._offsets.committed[tp] for tp, position in self._offsets.processed.items())
-        consumer_pinned_offsets.labels(self.group_id).set(pinned)
+        series(consumer_pinned_offsets, self.group_id).set(pinned)
 
     async def _stop_lag_task(self) -> None:
         if self._lag_task:
