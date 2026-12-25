@@ -143,61 +143,94 @@ def test_a_part_of_the_day_and_its_messages(tmp_path):
     assert list(nasdaq.Day(path, 0, 60).messages()) == []
 
 
-def adapter(day, mine, together, **plan):
-    plan = {"live": False, "shift_ns": SHIFT, "begin_ns": 0, "last_minute": 572} | plan
-    return nasdaq.Nasdaq("127.0.0.1:1", day, plan, mine, together)
+def through_the_adapter(day):
+    """What the publisher makes of the frames of the exchange, over a real local WebSocket."""
+    received = []
+
+    class Collected(nasdaq.Nasdaq):
+        async def run(self):
+            async for _, message in self.messages():
+                received.append(message)
+
+    async def play():
+        read, write = os.pipe()
+        output = io.StringIO()
+        with os.fdopen(read) as orders, os.fdopen(write, "w") as parent, pytest.MonkeyPatch.context() as patch:
+            patch.setattr(nasdaq.sys, "stdin", orders)
+            patch.setattr(nasdaq.sys, "stdout", output)
+            plan = {"trades": str(day.path), "window": (0, 86_400), "connections": day.connections, "live": False}
+            server = asyncio.create_task(nasdaq.feed(plan))
+            parent.write(f"{SHIFT}\n")
+            parent.flush()
+            while not output.getvalue():
+                await asyncio.sleep(0.01)
+            plan |= json.loads(output.getvalue()) | {"minutes": (0, 0)}
+            assert sum(plan["messages"]) == len(list(day.messages()))
+            readers = [
+                asyncio.create_task(Collected("127.0.0.1:1", number, plan, None).run())
+                for number in range(day.connections)
+            ]
+            async with asyncio.timeout(10):
+                while len(received) < sum(plan["messages"]):
+                    await asyncio.sleep(0.01)
+            for task in (*readers, server):
+                task.cancel()
+            await asyncio.wait([*readers, server])
+
+    asyncio.run(play())
+    return received
 
 
 def test_what_is_sent_makes_the_same_candles_as_the_separate_calculation(tmp_path):
-    day = nasdaq.Day(made_up_day(tmp_path / "day"))
-    sender = adapter(day, [], None)
+    day = nasdaq.Day(made_up_day(tmp_path / "day"), connections=2)
     engine = CandleAggregator()
-    for message in day.messages():
-        sent = sender.build(*message)
-        assert len({trade.time for trade in sent.events[0].trades}) == 1
-        for trade in sent.events[0].trades:
+    for message in through_the_adapter(day):
+        for trade in message.events[0].trades:
             assert engine.add_trade(trade) == "accepted"
-    stored = [tuple(row.values()) for row in engine.flush_all()]
     expected = day.candles(SHIFT)
-    assert load.compare(expected, iter(stored)) == {"expected": 4, "stored": 4, "correct": 4} | dict.fromkeys(
-        ("missing", "twice", "unexpected", "wrong"), 0
-    )
+    stored = [tuple(row.values()) for row in engine.flush_all()]
+    result = load.compare(expected, iter(stored))
+    assert result == dict.fromkeys(result, 0) | {"expected": 4, "stored": 4, "correct": 4}
     # The first and last trade follow the exchange's order, also at the same microsecond.
-    first = expected["nasdaq", "FAKE", nasdaq.moment(SHIFT + OPEN)]
+    first = expected["nasdaq-1", "FAKE", nasdaq.moment(SHIFT + OPEN)]
     assert first[:6] == (10.0, 12.0001, 9.0, 12.0001, 50.0, 3)
-    assert day.last_values()["crypto:nasdaq:OTHER.A:last_size"] == 4
-    assert day.last_values()["indicator:nasdaq:FAKE:sma_5"] == pytest.approx((10 + 9 + 12.0001 + 11) / 4)
+    assert day.last_values()["crypto:nasdaq-0:OTHER.A:last_size"] == 4
+    assert day.last_values()["indicator:nasdaq-1:FAKE:sma_5"] == pytest.approx((10 + 9 + 12.0001 + 11) / 4)
 
 
-def test_connections_wait_for_each_other_at_the_end_of_a_minute(tmp_path):
-    day = nasdaq.Day(made_up_day(tmp_path / "day"))
-    messages = list(day.messages())
+def test_connections_wait_for_each_other_at_the_end_of_a_minute():
     sent = []
 
+    class Producer:
+        def __init__(self, pause):
+            self.pause, self.flush = pause, AsyncMock()
+
+        async def send(self, topic, value, key=None, **_):
+            await asyncio.sleep(self.pause)
+            sent.append(json.loads(value)["timestamp"])
+            return asyncio.get_running_loop().create_future()
+
+        async def send_and_wait(self, *args, **options):
+            await self.send(*args, **options)
+
     async def play():
+        # The first has a trade in each of three minutes, the second is slow and only has one in the first.
+        minutes = {0: (0, 1, 2), 1: (0,)}
+        plan = {"live": False, "port": 1, "messages": [3, 1], "minutes": (0, 2)}
         together = asyncio.Barrier(2)
-        connections = [
-            adapter(day, [message for message in messages if message[2] == stock], together) for stock in (7, 8)
-        ]
 
-        async def drain(connection, pause):
-            connection.producer = AsyncMock()
-            async for _, message in connection.messages():
-                await asyncio.sleep(pause)
-                sent.append(message.timestamp)
+        async def run(number, pause):
+            connection, producer = nasdaq.Nasdaq("127.0.0.1:1", number, plan, together), Producer(pause)
+            for minute in minutes[number]:
+                trade = {"stock": "FAKE", "time": minute * nasdaq.MINUTE + number, "trades": [(1, 1, 1, "BUY")]}
+                await connection.publish(producer, connection.normalize(trade))
+            await connection.done.wait()
 
-        tasks = [
-            asyncio.create_task(drain(connection, pause))
-            for connection, pause in zip(connections, (0, 0.05), strict=True)
-        ]
         async with asyncio.timeout(5):
-            await asyncio.gather(*(connection.done.wait() for connection in connections))
-        for task in tasks:
-            task.cancel()
-        assert connections[0].producer.flush.await_count == 572
+            await asyncio.gather(run(0, 0), run(1, 0.1))
 
     asyncio.run(play())
-    assert len(sent) == 5
+    assert len(sent) == 4
     assert sent == sorted(sent)
 
 

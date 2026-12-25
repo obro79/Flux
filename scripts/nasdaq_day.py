@@ -23,6 +23,7 @@ from struct import Struct
 
 import psycopg2
 import redis
+import websockets
 
 from scripts import load_test as load
 from scripts.snapshot_smoke import create_topic
@@ -32,6 +33,7 @@ from services.market_data.models import MarketTradeMessage, Trade
 ROOT = Path(__file__).resolve().parents[1]
 CHUNK = 1 << 24
 MINUTE = 60_000_000_000
+UNREAD = 100  # Messages sent ahead of the reader when the day is played fast.
 # One printed trade: match number, nanoseconds since midnight, shares, price in 1/10,000 dollar,
 # stock number of the day, message type, side of the order that was hit (space for a cross).
 TRADE = Struct("<QQQIHcc")
@@ -137,16 +139,17 @@ def save(path, trades, stocks, counts):
 class Day:
     """The trades file, or a part of it. The file is in time order, and trade n is the same everywhere."""
 
-    def __init__(self, path, begin=0, end=24 * 3600):
+    def __init__(self, path, begin=0, end=24 * 3600, connections=1):
         with open(path, "rb") as file:
             header = json.loads(file.readline())
             data = file.read()
-        self.counts = header["counts"]
+        self.path, self.counts = path, header["counts"]
         self.stocks = {int(number): name for number, name in header["stocks"].items()}
         times = memoryview(data)
         first, last = (self.search(times, second * 1_000_000_000) for second in (begin, end))
         self.trades = data[first * TRADE.size : last * TRADE.size]
         self.begin_ns = begin * 1_000_000_000
+        self.connections = connections
 
     @staticmethod
     def search(data, ns):
@@ -159,6 +162,10 @@ class Day:
             else:
                 high = middle
         return low
+
+    def market(self, stock):
+        """Every connection is an exchange of its own to the pipeline and carries its share of the stocks."""
+        return f"nasdaq-{stock % self.connections}", self.stocks[stock]
 
     def messages(self):
         """Yield (first trade, one past the last, stock, time).
@@ -192,7 +199,7 @@ class Day:
             candle[5] += 1
             candle[6] += shares * price
         return {
-            ("nasdaq", self.stocks[stock], moment(minute * MINUTE + shift_ns)): (
+            (*self.market(stock), moment(minute * MINUTE + shift_ns)): (
                 *(price / 10_000 for price in prices),
                 float(shares),
                 trades,
@@ -208,7 +215,7 @@ class Day:
             last[stock] = [*last.get(stock, []), (price, shares)][-5:]
         values = {}
         for stock, trades in last.items():
-            place = f"nasdaq:{self.stocks[stock]}"
+            place = ":".join(self.market(stock))
             values[f"crypto:{place}:price"] = trades[-1][0] / 10_000
             values[f"crypto:{place}:last_size"] = float(trades[-1][1])
             values[f"indicator:{place}:sma_5"] = sum(price for price, _ in trades) / 10_000 / len(trades)
@@ -219,104 +226,132 @@ def moment(ns):
     return datetime.fromtimestamp(ns // 1_000_000_000, UTC) + timedelta(microseconds=ns % 1_000_000_000 // 1000)
 
 
+# The exchange, in its own process: a local WebSocket server that sends the day.
+
+
+async def feed(plan):
+    day = Day(plan["trades"], *plan["window"], plan["connections"])
+    shares = [[] for _ in range(plan["connections"])]
+    for message in day.messages():
+        shares[message[2] % len(shares)].append(message)
+    opened, start, failed = set(), asyncio.Event(), asyncio.Event()
+    shift_ns = 0
+
+    def frame(first, last, stock, ns):
+        trades = []
+        for number in range(first, last):
+            match, _, size, price, _, kind, side = TRADE.unpack_from(day.trades, number * TRADE.size)
+            # Give the side that took the price. The file has none for a hidden order or a cross.
+            trades.append((match, size, price, "SELL" if kind in b"EC" and side == b"B" else "BUY"))
+        return json.dumps({"stock": day.stocks[stock], "time": ns + shift_ns, "trades": trades})
+
+    async def connection(socket):
+        number = int(socket.request.path[1:])
+        if number in opened:  # A lost connection misses trades, so the comparison would mean nothing.
+            failed.set()
+            return
+        opened.add(number)
+        await start.wait()
+        for place, message in enumerate(shares[number]):
+            if plan["live"]:
+                while (wait := message[3] + shift_ns - time.time_ns()) > 0:
+                    await asyncio.sleep(wait / 1e9)
+            elif place % UNREAD == 0:
+                # Going faster than the reader fills every buffer. Then its keepalive
+                # answers come too late, and it drops the connection.
+                await (await socket.ping())
+            await socket.send(frame(*message))
+        await socket.wait_closed()
+
+    async with websockets.serve(connection, "127.0.0.1", 0, ping_interval=None, compression=None) as server:
+        port = server.sockets[0].getsockname()[1]
+        print(json.dumps({"port": port, "messages": [len(mine) for mine in shares]}), flush=True)
+        shift_ns = int(await asyncio.to_thread(sys.stdin.readline))
+        start.set()
+        await failed.wait()
+        raise RuntimeError("The publisher lost a connection")
+
+
 # The publisher, in its own process like services.ingestion.main.
 
 
 class Nasdaq(BaseExchange):
-    """One connection that carries a part of the stocks. Only the source of its messages is not production code."""
+    """An adapter like those for the real exchanges. Everything it inherits is the production code."""
 
-    name = "nasdaq"
-    websocket_url = "never opened"
-    subscriptions = normalize = None
+    receive_timeout = None  # A share of the stocks can be quiet for long.
 
-    def __init__(self, server, day, plan, mine, together):
+    def __init__(self, server, number, plan, together):
+        self.name = f"nasdaq-{number}"
         super().__init__(server)
-        self.day, self.plan, self.mine, self.together = day, plan, mine, together
-        self.producer = None
+        self.websocket_url = f"ws://127.0.0.1:{plan['port']}/{number}"
+        self.live, self.left, self.together = plan["live"], plan["messages"][number], together
+        self.minute, self.last_minute = plan["minutes"]
+        self.late = array("d")  # Milliseconds from a trade until publish() was done with it, per message.
         self.done = asyncio.Event()
-        self.late = array("d")  # Milliseconds from the due time until publish() returned, per message.
 
-    def build(self, first, last, stock, ns):
-        product = self.day.stocks[stock]
-        trades = []
-        for number in range(first, last):
-            match, _, shares, price, _, kind, side = TRADE.unpack_from(self.day.trades, number * TRADE.size)
-            # Send the side that took the price. The file has none for a hidden order or a cross.
-            taker = "SELL" if kind in b"EC" and side == b"B" else "BUY"
-            trades.append(
-                Trade(
-                    exchange=self.name,
-                    # IDs are compared as text when two trades have the same time, so all need the same length.
-                    trade_id=f"{match:012d}",
-                    product_id=product,
-                    price=price / 10_000,
-                    size=shares,
-                    side=taker,
-                    time=moment(ns + self.plan["shift_ns"]),
-                )
+    def subscriptions(self):
+        return []
+
+    def normalize(self, payload):
+        when = moment(payload["time"])
+        trades = [
+            Trade(
+                exchange=self.name,
+                # IDs are compared as text when two trades have the same time, so all need the same length.
+                trade_id=f"{match:012d}",
+                product_id=payload["stock"],
+                price=price / 10_000,
+                size=size,
+                side=side,
+                time=when,
             )
+            for match, size, price, side in payload["trades"]
+        ]
         return MarketTradeMessage.from_trades(exchange=self.name, trades=trades)
 
     async def publish(self, producer, message):
-        self.producer = producer
+        if not self.live:
+            await self.reach(int(message.timestamp.timestamp()) // 60, producer)
         await super().publish(producer, message)
+        if self.live:
+            self.late.append((time.time() - message.timestamp.timestamp()) * 1000)
+        self.left -= 1
+        if not self.left:
+            self.ending = asyncio.create_task(self.end(producer))
 
-    async def messages(self, *, close_timeout=10):
-        minute = self.plan["begin_ns"] // MINUTE
-        for first, last, stock, ns in self.mine:
-            due = ns + self.plan["shift_ns"]
-            if self.plan["live"]:
-                while (wait := due - time.time_ns()) > 0:
-                    await asyncio.sleep(wait / 1e9)
-            while not self.plan["live"] and minute < ns // MINUTE:
-                await self.next_minute()
-                minute += 1
-            yield datetime.now(UTC), self.build(first, last, stock, ns)
-            if self.plan["live"]:
-                self.late.append((time.time_ns() - due) / 1e6)
-        while not self.plan["live"] and minute < self.plan["last_minute"]:
-            await self.next_minute()
-            minute += 1
-        self.done.set()
-        await asyncio.Event().wait()  # Returning would look like a lost connection.
-
-    async def next_minute(self):
-        """Wait until Kafka has this minute from every connection.
+    async def reach(self, minute, producer):
+        """Start a minute only when Kafka has the ones before it from every connection.
 
         One that ran ahead would end the minute while others still have trades for it.
         """
-        if self.producer:
-            await self.producer.flush()
-        await self.together.wait()
+        while self.minute < minute:
+            await producer.flush()
+            await self.together.wait()
+            self.minute += 1
+
+    async def end(self, producer):
+        if not self.live:
+            await self.reach(self.last_minute, producer)  # The others still count on this one.
+        await producer.flush()
+        self.done.set()
 
 
 async def publish(plan):
-    day = Day(plan["trades"], *plan["window"])
-    shares = [[] for _ in range(plan["connections"])]
-    for message in day.messages():
-        shares[message[2] % len(shares)].append(message)
-    together = asyncio.Barrier(len(shares))
-    plan["last_minute"] = max(mine[-1][3] for mine in shares if mine) // MINUTE
-    connections = [Nasdaq(plan["server"], day, plan, mine, together) for mine in shares]
-    print("ready", flush=True)
-    if plan["live"]:
-        plan["shift_ns"] = int((await asyncio.to_thread(sys.stdin.readline)).strip())
+    busy = [number for number, count in enumerate(plan["messages"]) if count]
+    together = asyncio.Barrier(len(busy))
+    connections = [Nasdaq(plan["server"], number, plan, together) for number in busy]
     began, cpu = time.monotonic(), time.process_time()
     tasks = [asyncio.create_task(connection.run()) for connection in connections]
-    waiting = asyncio.gather(*(connection.done.wait() for connection in connections))
-    await asyncio.wait([waiting, *tasks], return_when=asyncio.FIRST_COMPLETED)
-    if not waiting.done():
-        raise RuntimeError("A connection stopped")
+    await asyncio.gather(*(connection.done.wait() for connection in connections))
+    report = {
+        "seconds": round(time.monotonic() - began, 1),
+        "cpu_seconds": round(time.process_time() - cpu, 1),
+        "after_the_trade_ms": load.summary([value for connection in connections for value in connection.late]),
+    }
     for task in tasks:
         task.cancel()
-    await asyncio.wait(tasks)  # Each stops its producer, which sends what is left.
-    took = time.monotonic() - began
-    late = [value for connection in connections for value in connection.late]
-    print(
-        json.dumps(
-            {"seconds": round(took, 1), "cpu_seconds": round(time.process_time() - cpu, 1), "late": load.summary(late)}
-        )
-    )
+    await asyncio.wait(tasks)
+    print(json.dumps(report))
 
 
 # The replay, from the parent process.
@@ -328,13 +363,13 @@ class Replay:
     def __init__(self, args, services):
         self.args, self.services = args, services
         self.server = services["bootstrap_server"]
-        self.day = Day(args.trades, *args.window)
+        self.day = Day(args.trades, *args.window, args.connections)
         self.sizes = array("I", (last - first for first, last, _, _ in self.day.messages()))
         names = load.worker_names(load.ROLES, args.workers)
         self.ports = dict(zip(names, load.free_ports(len(names)), strict=True))
         self.scraper = load.Scraper(self.ports)
         self.workers = {}
-        self.publisher = None
+        self.children = {}
 
     def start_workers(self):
         environment = dict(
@@ -342,45 +377,48 @@ class Replay:
             DATABASE_URL=self.services["database_url"],
             REDIS_URL=self.services["redis_url"],
             KAFKA_BOOTSTRAP_SERVERS=self.server,
-            SUPPORTED_EXCHANGES="nasdaq",
+            SUPPORTED_EXCHANGES=",".join(f"nasdaq-{number}" for number in range(self.args.connections)),
         )
         for name, port in self.ports.items():
             command = [sys.executable, "-m", "services.consumer.main", "--role", load.role_of(name)]
             command += ["--metrics-host", "127.0.0.1", "--metrics-port", str(port)]
             self.workers[name] = subprocess.Popen(command, cwd=ROOT, env=environment)
 
-    def start_publisher(self, shift_ns):
-        args = self.args
-        plan = {
-            "trades": str(args.trades.resolve()),
-            "window": args.window,
-            "begin_ns": self.day.begin_ns,
-            "server": self.server,
-            "connections": args.connections,
-            "live": args.live,
-            "shift_ns": shift_ns,
-        }
-        code = "import asyncio,json,sys; from scripts import nasdaq_day as t; "
-        code += "asyncio.run(t.publish(json.loads(sys.argv[1])))"
-        self.publisher = subprocess.Popen(
-            [sys.executable, "-c", code, json.dumps(plan)],
+    def spawn(self, name, plan):
+        code = f"import asyncio,json,sys; from scripts.nasdaq_day import {name} as run; "
+        self.children[name] = subprocess.Popen(
+            [sys.executable, "-c", code + "asyncio.run(run(json.loads(sys.argv[1])))", json.dumps(plan)],
             cwd=ROOT,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             text=True,
         )
-        if self.publisher.stdout.readline() != "ready\n":
-            raise RuntimeError("The publisher did not start")
+
+    def start_feed(self):
+        args = self.args
+        plan = {"trades": str(args.trades.resolve()), "window": args.window}
+        self.spawn("feed", plan | {"connections": args.connections, "live": args.live})
+        self.exchange = json.loads(self.children["feed"].stdout.readline())
+
+    def play(self, shift_ns):
+        """Connect the publisher and let the exchange send, with every trade moved by this time."""
+        times = [TRADE.unpack_from(self.day.trades, at)[1] + shift_ns for at in (0, len(self.day.trades) - TRADE.size)]
+        plan = {"server": self.server, "live": self.args.live, "minutes": [ns // MINUTE for ns in times]}
+        self.spawn("publish", plan | self.exchange)
+        self.children["feed"].stdin.write(f"{shift_ns}\n")
+        self.children["feed"].stdin.flush()
 
     def published(self):
-        report = self.publisher.communicate()[0]
-        if self.publisher.returncode:
+        while self.children["publish"].poll() is None:
+            self.check_alive()
+            time.sleep(0.2)
+        if self.children["publish"].returncode:
             raise RuntimeError("The publisher failed")
-        return json.loads(report)
+        return json.loads(self.children["publish"].stdout.read())
 
     def check_alive(self):
-        for name, process in self.workers.items():
-            if process.poll() is not None:
+        for name, process in (self.workers | self.children).items():
+            if process.poll() is not None and (process.returncode or name != "publish"):
                 raise RuntimeError(f"{name} exited with status {process.returncode}")
 
     def consumed(self, role):
@@ -415,8 +453,8 @@ class Replay:
             return result
         finally:
             self.scraper.stop.set()
-            for process in (*self.workers.values(), self.publisher):
-                if process and process.poll() is None:
+            for process in (*self.workers.values(), *self.children.values()):
+                if process.poll() is None:
                     process.kill()
                     process.wait()
 
@@ -424,14 +462,13 @@ class Replay:
         """Play a part of the day as if it were happening now, with every worker listening."""
         self.start_workers()
         held = load.wait_for_partitions(self.workers, self.scraper, self.args.partitions)
-        self.start_publisher(0)
+        self.start_feed()
         # Moved by whole minutes, so that each candle keeps its trades.
-        start_ns = (time.time_ns() + 3_000_000_000) // MINUTE * MINUTE + MINUTE
+        start_ns = (time.time_ns() + 10_000_000_000) // MINUTE * MINUTE + MINUTE
         shift_ns = start_ns - self.day.begin_ns
         expected = self.day.candles(shift_ns)
         wanted = Counter(int(key[2].timestamp()) for key in expected)
-        self.publisher.stdin.write(f"{shift_ns}\n")
-        self.publisher.stdin.flush()
+        self.play(shift_ns)
         self.scraper.start()
         complete, deadline = {}, (self.args.window[1] * 1_000_000_000 + shift_ns) / 1e9 + self.args.drain
         while len(complete) < len(wanted) and time.time() < deadline:
@@ -448,7 +485,7 @@ class Replay:
         where = self.partitions()
         placed = [(where[stock], ns + shift_ns) for _, _, stock, ns in self.day.messages()]
         return {
-            "published_after_due_ms": publisher["late"],
+            "published_after_the_trade_ms": publisher["after_the_trade_ms"],
             "publisher_cpu_seconds": publisher["cpu_seconds"],
             "most_seconds_behind": {name: self.behind(name, held[name], placed) for name in self.ports if held[name]},
             "minute_end_to_last_candle_s": [complete.get(start) for start in sorted(wanted)],
@@ -463,7 +500,8 @@ class Replay:
         """
         midnight = datetime.fromisoformat(f"{self.args.date}T00:00-05:00")
         shift_ns = int(midnight.timestamp()) * 1_000_000_000
-        self.start_publisher(shift_ns)
+        self.start_feed()
+        self.play(shift_ns)
         publisher = self.published()
         expected = self.day.candles(shift_ns)
         self.start_workers()
@@ -502,9 +540,7 @@ class Replay:
 
     def partitions(self):
         """{stock: the partition of its messages}"""
-        return {
-            stock: load.partition_of(("nasdaq", name), self.args.partitions) for stock, name in self.day.stocks.items()
-        }
+        return {stock: load.partition_of(self.day.market(stock), self.args.partitions) for stock in self.day.stocks}
 
     def behind(self, name, mine, placed):
         """The most seconds that the next message of this worker was overdue, publisher's delay included."""

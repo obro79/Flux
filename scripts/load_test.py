@@ -1056,6 +1056,10 @@ class Run:
             result["cpu_cores"] = {
                 name: round((used[pid] - used_before[pid]) / window, 2) for name, pid in pids.items()
             }
+            for role, entry in result["workers"].items():
+                # Other programs slow a worker down but hardly change this, so it compares runs on a busy machine.
+                cores = sum(result["cpu_cores"][name] for name in self.copies(role))
+                entry["cpu_us_per_trade"] = round(1e6 * cores / max(1, entry["trades_per_second"]), 1)
         if cpu_before and cpu_after:
             result["machine_cpu_cores"] = round((cpu_after[0] - cpu_before[0]) / window, 2)
             result["stolen_cpu_cores"] = round((cpu_after[1] - cpu_before[1]) / window, 3)
@@ -1079,17 +1083,26 @@ class Run:
         oracle = Oracle()
         for market, trades, _ in messages(*workload):
             oracle.add(market, trades)
-        limit = datetime.fromtimestamp(closed * 60, UTC)
-        expected = {key: row for key, row in oracle.candles(names).items() if key[2] < limit}
-        deadline = max(time.time(), limit.timestamp() - self.shift_ms / 1000 + GRACE) + 20
-        while time.time() < deadline and not expected.keys() <= watch.seen.keys():
-            self.check_alive()
-            time.sleep(0.1)
-        time.sleep(1.5)  # Longer than one idle poll, so a stray extra candle would show.
-        cursor.execute(
-            "SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap FROM candles_1m"
-        )
-        rows = cursor.fetchall()
+        everything = oracle.candles(names)
+        by_clock = 0
+        while True:
+            # A long backlog can outlast the time by which the trades were stamped ahead.
+            # Then the worker ends one more minute by the clock, and rightly so.
+            closed = max(closed, by_clock)
+            limit = datetime.fromtimestamp(closed * 60, UTC)
+            expected = {key: row for key, row in everything.items() if key[2] < limit}
+            deadline = max(time.time(), limit.timestamp() - self.shift_ms / 1000 + GRACE) + 20
+            while time.time() < deadline and not expected.keys() <= watch.seen.keys():
+                self.check_alive()
+                time.sleep(0.1)
+            time.sleep(1.5)  # Longer than one idle poll, so a stray extra candle would show.
+            cursor.execute(
+                "SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap FROM candles_1m"
+            )
+            rows = cursor.fetchall()
+            by_clock = int(time.time() - GRACE) // 60
+            if by_clock <= closed:
+                break
         # All markets of a minute are written in one burst: one delay per minute, until the last is readable.
         # Only minutes whose end and grace time fell inside the load count.
         ends = {}
