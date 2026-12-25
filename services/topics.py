@@ -35,7 +35,7 @@ async def create_missing_topics(admin: AIOKafkaAdminClient, topics: list[str]) -
         if 0 < count < wanted[topic]:
             logger.warning(
                 "%s keeps its %d partition(s) although KAFKA_PARTITIONS is %d. "
-                "At most %d worker(s) of each group have work. To add partitions without splitting a minute, see docs/OPERATIONS.md",
+                "At most %d worker(s) of each group have work. See docs/OPERATIONS.md to add partitions",
                 topic,
                 count,
                 wanted[topic],

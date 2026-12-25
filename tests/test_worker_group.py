@@ -24,13 +24,19 @@ from services.market_data.models import market_key
 ROOT = Path(__file__).resolve().parents[1]
 PARTITIONS = 8
 SESSION = 10  # Seconds until Kafka gives up on a worker that does not come back.
+# A slow store, so that a worker is nearly always in the middle of a batch when the group changes.
 WORKER = """
-import sys
+import asyncio, sys
 from services.consumer.ticker_consumer import TickerConsumer
 from services.lifecycle import run_service
 
+class SlowConsumer(TickerConsumer):
+    async def on_batch_end(self):
+        await asyncio.sleep(0.1)
+        await super().on_batch_end()
+
 async def main():
-    worker = TickerConsumer(group_id=sys.argv[1])
+    worker = SlowConsumer(group_id=sys.argv[1])
     worker.topic = sys.argv[1]
     await worker.run()
 

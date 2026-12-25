@@ -275,6 +275,45 @@ def test_reassignment_during_sink_write_prevents_stale_commit() -> None:
     assert [trade.trade_id for trade in consumer.trades] == ["1"]  # Stops at the first record.
 
 
+class SlowConsumer(RecordingConsumer):
+    """Kafka asks for the partition back while the first batch is being stored."""
+
+    async def on_batch_end(self):
+        if self.trades and not self.consumer.commits:
+            self.handover = asyncio.create_task(self.consumer.listener.on_partitions_revoked({TP}))
+            await asyncio.sleep(0.05)
+            assert not self.handover.done()
+
+    def on_revoke(self):
+        self.commits_at_handover = list(self.consumer.commits)
+
+
+def test_a_worker_finishes_and_commits_its_batch_before_it_lets_go():
+    consumer = SlowConsumer([trade_record("1", 0), trade_record("2", 1)], "handover")
+    consumer.consumer.batches.append([])
+
+    async def run():
+        await consumer.run()
+        await consumer.handover
+
+    asyncio.run(run())
+    assert consumer.commits_at_handover == [{TP: 2}]
+
+
+def test_a_batch_that_takes_too_long_is_dropped_without_a_commit(monkeypatch):
+    monkeypatch.setattr("services.consumer.base_consumer.FINISH_BATCH_SECONDS", 0.01)
+    consumer = SlowConsumer([trade_record("1", 0)], "handover_timeout")
+
+    async def on_batch_end():
+        asyncio.create_task(consumer.consumer.listener.on_partitions_revoked({TP}))
+        await asyncio.sleep(0.1)
+
+    consumer.on_batch_end = on_batch_end
+    with pytest.raises(RuntimeError, match="assignment changed"):
+        asyncio.run(consumer.run())
+    assert consumer.consumer.commits == []
+
+
 def run_ticker(monkeypatch, kafka, db):
     factory = Mock(return_value=kafka)
     monkeypatch.setattr(aiokafka, "AIOKafkaConsumer", factory)
