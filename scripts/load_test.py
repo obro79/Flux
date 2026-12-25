@@ -80,8 +80,11 @@ def program(*names):
 
 
 @contextmanager
-def native_services(parent=None):
-    """Start an empty Kafka, PostgreSQL and Redis on free local ports, and remove them with their data."""
+def native_services(parent=None, join_seconds=3):
+    """Start an empty Kafka, PostgreSQL and Redis on free local ports, and remove them with their data.
+
+    Kafka waits join_seconds for more members before it shares out the partitions of a new group.
+    """
     root = Path(tempfile.mkdtemp(prefix="flux-native-", dir=parent))
     kafka_port, controller_port, postgres_port, redis_port = free_ports(4)
     config = root / "server.properties"
@@ -98,6 +101,7 @@ offsets.topic.replication.factor=1
 transaction.state.log.replication.factor=1
 transaction.state.log.min.isr=1
 file.delete.delay.ms=1000
+group.initial.rebalance.delay.ms={1000 * join_seconds}
 """)
     environment = dict(os.environ, LOG_DIR=str(root / "kafka-logs"))
     cluster = base64.urlsafe_b64encode(uuid4().bytes).decode().rstrip("=")
@@ -125,7 +129,10 @@ file.delete.delay.ms=1000
         storage = program("kafka-storage", "kafka-storage.sh")
         finish(storage, "format", "--standalone", "-t", cluster, "-c", str(config))
         start("kafka", program("kafka-server-start", "kafka-server-start.sh"), config)
-        start("postgres", program("postgres"), "-D", root / "pg", "-h", "127.0.0.1", "-k", "", "-p", postgres_port)
+        start(
+            *("postgres", program("postgres"), "-D", root / "pg", "-h", "127.0.0.1", "-k", "", "-p", postgres_port),
+            *("-c", "max_wal_size=256MB"),  # Its log grows to a gigabyte by default.
+        )
         start(
             *("redis", program("redis-server"), "--bind", "127.0.0.1", "--port", redis_port, "--dir", root),
             *("--save", "", "--appendonly", "no"),
@@ -512,6 +519,11 @@ def spawn(name, plan, **options):
     return subprocess.Popen([sys.executable, "-c", code, json.dumps(plan)], cwd=ROOT, **options)
 
 
+def create_tables(cursor):
+    """As Compose does. Two candle workers that start on an empty database can get in each other's way."""
+    cursor.execute((ROOT / "docker/postgres/init.sql").read_text())
+
+
 def worker_names(roles, workers):
     """The first copy of a worker carries the name of its role, the next are called candles-2 and so on."""
     return [role if copy == 1 else f"{role}-{copy}" for role in roles for copy in range(1, workers + 1)]
@@ -819,6 +831,7 @@ class Run:
             connection.autocommit = True
             cursor.execute(f"CREATE SCHEMA {self.name}")
             try:
+                create_tables(cursor)
                 return self.measure(cursor)
             finally:
                 for child in (*self.workers.values(), *self.children):
@@ -848,6 +861,7 @@ class Run:
             REDIS_URL=self.args.redis_url,
             KAFKA_BOOTSTRAP_SERVERS=self.args.bootstrap_server,
             SUPPORTED_EXCHANGES=",".join(venues(self.name)),
+            WORKER_NAME=name,  # For workers that keep a fixed name in their group.
         )
         plan = dict(name=self.name, role=role_of(name), port=self.ports[name])
         self.workers[name] = spawn("worker", plan, env=env)

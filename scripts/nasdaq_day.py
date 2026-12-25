@@ -382,7 +382,8 @@ class Replay:
         for name, port in self.ports.items():
             command = [sys.executable, "-m", "services.consumer.main", "--role", load.role_of(name)]
             command += ["--metrics-host", "127.0.0.1", "--metrics-port", str(port)]
-            self.workers[name] = subprocess.Popen(command, cwd=ROOT, env=environment)
+            # The name is for workers that keep a fixed one in their group.
+            self.workers[name] = subprocess.Popen(command, cwd=ROOT, env=environment | {"WORKER_NAME": name})
 
     def spawn(self, name, plan):
         code = f"import asyncio,json,sys; from scripts.nasdaq_day import {name} as run; "
@@ -431,6 +432,7 @@ class Replay:
             with closing(psycopg2.connect(self.services["database_url"])) as connection:
                 connection.autocommit = True
                 with connection.cursor() as cursor:
+                    load.create_tables(cursor)
                     result = {
                         "window": self.args.window,
                         "live": self.args.live,
@@ -608,7 +610,9 @@ def main(argv=None):
         print(json.dumps({"seconds": round(time.monotonic() - began), "trades": len(trades) // TRADE.size, **counts}))
         return 0
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
-    with load.native_services(args.native_folder) as services:
+    # A copy that joins while the others already work on the backlog makes them stop, so let all of
+    # them arrive first.
+    with load.native_services(args.native_folder, join_seconds=3 if args.live else 15) as services:
         result = Replay(args, services).run()
     print(json.dumps(result))
     candles, final = result["candles"], result["final_redis_values"]
