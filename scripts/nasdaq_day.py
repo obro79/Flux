@@ -508,16 +508,18 @@ class Replay:
         self.scraper.start()
         load.wait_for_partitions(self.workers, self.scraper, self.args.partitions)
         deadline = time.time() + self.args.drain
-        began = min(s["at"] for all_of_it in self.scraper.samples.values() for s in all_of_it if s["consumed"]) / 1e9
         finished = {}
         while len(finished) < len(load.ROLES) and time.time() < deadline:
             self.check_alive()
             for role in load.ROLES.keys() - finished.keys():
                 stored = role != "candles" or load.count_candles(cursor) >= len(expected)
                 if stored and self.consumed(role) >= len(self.sizes):
-                    finished[role] = time.time() - began
+                    finished[role] = time.time()
             time.sleep(1)
         time.sleep(2)
+        # Counted from the last look at the workers before one had read something.
+        first = min(sample["at"] for name in self.ports for sample in self.scraper.samples[name] if sample["consumed"])
+        took = {role: at - first / 1e9 + load.SAMPLE for role, at in sorted(finished.items())}
         trades = sum(self.sizes)
         return {
             "publisher": {
@@ -527,8 +529,8 @@ class Replay:
                 "messages_per_second": round(len(self.sizes) / publisher["seconds"]),
             },
             "workers": {
-                role: {"seconds": round(took), "trades_per_second": round(trades / took)}
-                for role, took in sorted(finished.items())
+                role: {"seconds": round(seconds, 1), "trades_per_second": round(trades / seconds)}
+                for role, seconds in took.items()
             },
             **self.check(cursor, expected),
         }
