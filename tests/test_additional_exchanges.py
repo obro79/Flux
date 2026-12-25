@@ -34,9 +34,16 @@ def published(venue, payload):
     message = venue.parse(json.dumps(payload))
     assert message is not None
     producer = AsyncMock()
+
+    async def confirmed(*args, **kwargs):
+        future = asyncio.get_running_loop().create_future()
+        future.set_result(None)
+        return future
+
+    producer.send.side_effect = confirmed
     asyncio.run(venue.publish(producer, message))
-    producer.send_and_wait.assert_awaited_once()
-    sent = producer.send_and_wait.await_args
+    producer.send.assert_awaited_once()
+    sent = producer.send.await_args
     assert sent.args[0] == "market_trades"
     batch = MarketTradeMessage.model_validate_json(sent.args[1])
     (trade,) = batch.events[0].trades

@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -12,10 +13,14 @@ class BitstampExchange(BaseExchange):
     websocket_url = "wss://ws.bitstamp.net"
     # A quiet live_trades feed is valid. WebSocket ping/pong detects dropped connections.
     receive_timeout = None
-    products = {f"live_trades_{asset.lower()}usd": f"{asset}-USD" for asset in ASSETS}
+    symbols = products = {f"live_trades_{asset.lower()}usd": f"{asset}-USD" for asset in ASSETS}
 
     def subscriptions(self) -> list[dict[str, Any]]:
         return [{"event": "bts:subscribe", "data": {"channel": channel}} for channel in self.products]
+
+    def subscribed(self, payload: dict[str, Any]) -> Iterator[str]:
+        if payload.get("event") == "bts:subscription_succeeded":
+            yield payload["channel"]
 
     def normalize(self, payload: dict[str, Any]) -> MarketTradeMessage | None:
         event = payload.get("event")

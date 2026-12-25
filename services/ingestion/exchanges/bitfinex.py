@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -10,7 +11,7 @@ from .base import BaseExchange
 class BitfinexExchange(BaseExchange):
     name = "bitfinex"
     websocket_url = "wss://api-pub.bitfinex.com/ws/2"
-    products = {(f"t{asset}:USD" if len(asset) > 3 else f"t{asset}USD"): f"{asset}-USD" for asset in ASSETS}
+    symbols = products = {(f"t{asset}:USD" if len(asset) > 3 else f"t{asset}USD"): f"{asset}-USD" for asset in ASSETS}
 
     def __init__(self, bootstrap_servers: str | None = None) -> None:
         super().__init__(bootstrap_servers)
@@ -22,6 +23,13 @@ class BitfinexExchange(BaseExchange):
         self.channels.clear()
         self.maintenance = False
         return [{"event": "subscribe", "channel": "trades", "symbol": symbol} for symbol in self.products]
+
+    def subscribed(self, payload: dict[str, Any]) -> Iterator[str]:
+        if payload.get("event") == "subscribed" and payload.get("channel") == "trades":
+            yield payload["symbol"]
+
+    def complete(self) -> bool:
+        return super().complete() and not self.maintenance
 
     def normalize(self, payload: dict[str, Any]) -> None:
         event = payload.get("event")

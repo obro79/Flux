@@ -90,7 +90,7 @@ class Watermark(BaseModel):
 class ConnectionLost(BaseModel):
     """Trades the exchange sent between `start` and `end` may be missing for good.
 
-    It comes before any watermark later than `start`. While an outage lasts the record is
+    It comes before the first watermark after the loss. While an outage lasts the record is
     repeated with the same `start` and a later `end`. `start` is None when the publisher has just
     been started and does not know: then it is the last watermark of this exchange in the topic.
     A trade can take a moment to come from the exchange, so one stamped just before `start` can be

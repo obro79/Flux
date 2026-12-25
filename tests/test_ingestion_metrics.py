@@ -74,23 +74,44 @@ def test_socket_state_and_frame_receipt_are_independent_of_kafka(monkeypatch):
 
 
 @pytest.mark.parametrize("error", [None, KafkaError, asyncio.CancelledError])
-def test_pending_wait_and_ack_lifecycle(error):
+@pytest.mark.parametrize("fails_at_once", [True, False])
+def test_pending_wait_and_ack_lifecycle(error, fails_at_once):
     venue = KrakenExchange()
-    venue.last_ack.set(0)
+    venue.sends.last_ack.set(0)
     attempts = sample("publish_wait_seconds_count")
     producer = AsyncMock()
 
-    async def send(*args, **kwargs):
+    def nothing_ended():
         assert sample("publish_started_timestamp_seconds") > 0
         assert sample("last_ack_timestamp_seconds") == 0
         assert sample("publish_wait_seconds_count") == attempts
-        if error:
-            raise error()
 
-    producer.send_and_wait.side_effect = send
-    publish = venue.publish(producer, venue.parse(trade_frame()))
+    async def send(*args, **kwargs):
+        nothing_ended()
+        if fails_at_once and error:
+            raise error()
+        return confirmation
+
+    producer.send.side_effect = send
+
+    async def publish():
+        nonlocal confirmation
+        confirmation = asyncio.get_running_loop().create_future()
+        await venue.publish(producer, venue.parse(trade_frame()))
+        nothing_ended()
+        if error is asyncio.CancelledError:
+            confirmation.cancel()
+        elif error:
+            confirmation.set_exception(error())
+        else:
+            confirmation.set_result(None)
+        await venue.sends.confirmed()
+
+    confirmation = None
+    publish = publish()
     if error:
-        with pytest.raises(error):
+        # A confirmation that never comes counts as a failure too.
+        with pytest.raises(error if fails_at_once else KafkaError):
             asyncio.run(publish)
         assert sample("last_ack_timestamp_seconds") == 0
     else:

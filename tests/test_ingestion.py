@@ -10,6 +10,19 @@ from services.ingestion.exchanges.kraken import KrakenExchange
 from services.market_data.models import MarketTradeMessage, Trade
 
 
+def confirmed():
+    """What producer.send() returns once Kafka has the message."""
+    future = asyncio.get_running_loop().create_future()
+    future.set_result(None)
+    return future
+
+
+def without_state(monkeypatch, venue):
+    """Leave out the records about the feed itself. They have their own tests."""
+    monkeypatch.setattr(venue, "_publish_state", AsyncMock())
+    monkeypatch.setattr(venue, "_send_lost", AsyncMock())
+
+
 def test_market_keys_preserve_trade_order_and_exclude_snapshots():
     venue = CoinbaseExchange()
     timestamp = "2026-01-01T00:00:00Z"
@@ -26,8 +39,9 @@ def test_market_keys_preserve_trade_order_and_exclude_snapshots():
         )
     )
     producer = AsyncMock()
+    producer.send.side_effect = lambda *_, **__: confirmed()
     asyncio.run(venue.publish(producer, message))
-    sent = producer.send_and_wait.await_args_list
+    sent = producer.send.await_args_list
     assert [call.kwargs["key"] for call in sent] == [b"coinbase:BTC-USD", b"coinbase:ETH-USD"]
     batches = [MarketTradeMessage.model_validate_json(call.args[1]) for call in sent]
     assert [[t.trade_id for t in batch.events[0].trades] for batch in batches] == [["1", "3"], ["2"]]
@@ -35,6 +49,7 @@ def test_market_keys_preserve_trade_order_and_exclude_snapshots():
 
 def test_reconnect_resubscribes_and_cleans_up_on_cancellation(monkeypatch):
     exchange = KrakenExchange()
+    without_state(monkeypatch, exchange)
     monkeypatch.setattr(exchange, "ensure_topics", AsyncMock())
     socket = AsyncMock()
     socket.recv.side_effect = [b"{", "null", '{"success":false}', TimeoutError(), asyncio.CancelledError()]
@@ -51,11 +66,12 @@ def test_reconnect_resubscribes_and_cleans_up_on_cancellation(monkeypatch):
     assert [call.args[0] for call in sleep.await_args_list] == [1, 2]
     assert socket.send.await_count == 3
     assert json.loads(socket.send.await_args.args[0])["params"]["snapshot"] is False
-    producer.send_and_wait.assert_not_awaited()
+    producer.send.assert_not_awaited()
 
 
 def test_kafka_failure_closes_feed_before_retry(monkeypatch):
     exchange = KrakenExchange()
+    without_state(monkeypatch, exchange)
     monkeypatch.setattr(exchange, "ensure_topics", AsyncMock())
     connect = MagicMock()
     socket = connect.return_value.__aenter__.return_value
@@ -79,7 +95,7 @@ def test_kafka_failure_closes_feed_before_retry(monkeypatch):
     )
     monkeypatch.setattr(base.websockets, "connect", connect)
     producer = AsyncMock()
-    producer.send_and_wait.side_effect = base.KafkaError("unavailable")
+    producer.send.side_effect = base.KafkaError("unavailable")
     monkeypatch.setattr(base, "AIOKafkaProducer", MagicMock(return_value=producer))
 
     async def stop_at_retry(delay):
@@ -90,7 +106,7 @@ def test_kafka_failure_closes_feed_before_retry(monkeypatch):
     monkeypatch.setattr(base.asyncio, "sleep", stop_at_retry)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(exchange.run())
-    producer.send_and_wait.assert_awaited_once()
+    producer.send.assert_awaited_once()
 
 
 def test_topic_creation_tolerates_concurrent_startup(monkeypatch):
@@ -117,7 +133,7 @@ def test_topic_failure_after_concurrent_creation_reaches_retry_loop(monkeypatch,
     admin.close.assert_awaited_once()
 
 
-def test_shutdown_ends_while_kafka_is_down(monkeypatch):
+def test_shutdown_ends_while_kafka_is_down(monkeypatch, caplog):
     # An idempotent aiokafka producer retries its batch until the broker returns,
     # and stop() waits for that batch.
     monkeypatch.setattr(base, "PRODUCER_STOP_SECONDS", 0.01)
@@ -129,7 +145,7 @@ def test_shutdown_ends_while_kafka_is_down(monkeypatch):
 
         async def send(*args, **kwargs):
             sending.set()
-            await broker_back.wait()
+            return asyncio.ensure_future(broker_back.wait())
 
         async def one_trade():
             trade = Trade(
@@ -142,8 +158,9 @@ def test_shutdown_ends_while_kafka_is_down(monkeypatch):
                 time="2026-01-01T00:00:00Z",
             )
             yield None, MarketTradeMessage.from_trades(exchange="kraken", trades=[trade])
+            await broker_back.wait()
 
-        producer = AsyncMock(send_and_wait=send, stop=broker_back.wait)
+        producer = AsyncMock(send=send, stop=broker_back.wait)
         monkeypatch.setattr(base, "AIOKafkaProducer", MagicMock(return_value=producer))
         monkeypatch.setattr(exchange, "messages", one_trade)
         adapter = asyncio.create_task(exchange.run())
@@ -152,5 +169,6 @@ def test_shutdown_ends_while_kafka_is_down(monkeypatch):
         done, _ = await asyncio.wait([adapter], timeout=1)
         broker_back.set()
         assert done and adapter.cancelled()
+        assert "1 messages not confirmed" in caplog.text
 
     asyncio.run(run())
