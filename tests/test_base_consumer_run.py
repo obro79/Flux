@@ -10,9 +10,12 @@ from aiokafka import ConsumerStoppedError, TopicPartition
 from aiokafka.errors import KafkaTimeoutError
 
 from services.consumer.base_consumer import BaseConsumer
+from services.consumer.indicator_consumer import IndicatorEngineConsumer
 from services.consumer.metrics import dlq_messages_total, messages_consumed_total
+from services.consumer.offsets import OffsetTracker
+from services.consumer.raw_consumer import RawConsumer
 from services.consumer.ticker_consumer import TickerConsumer
-from services.market_data.models import MarketTradeMessage, Trade
+from services.market_data.models import ConnectionLost, MarketTradeMessage, Trade, Watermark
 
 
 def make_trade(trade_id: str, price: float) -> Trade:
@@ -161,6 +164,45 @@ def test_run_routes_malformed_messages_to_dlq_and_keeps_consuming() -> None:
         )
         == 1
     )
+
+
+def test_feed_state_is_read_in_order_and_is_not_a_trade() -> None:
+    time = datetime(2026, 1, 1, tzinfo=UTC)
+    lost = ConnectionLost(exchange="coinbase", start=None, end=time)
+    mark = Watermark(exchange="coinbase", through=time)
+    trades = MarketTradeMessage.from_trades(exchange="coinbase", trades=[make_trade("1", 100.0)])
+    records = [
+        kafka_message(record.model_dump_json().encode(), offset) for offset, record in enumerate([lost, trades, mark])
+    ]
+
+    class Reader(RecordingConsumer):
+        async def process_feed_state(self, state) -> None:
+            self.trades.append(state)
+
+    reader = Reader(records, group_id="run_feed_state")
+    asyncio.run(reader.run())
+    assert reader.trades == [lost, trades.events[0].trades[0], mark]
+    assert reader.dlq_producer.sent == []
+    assert reader.consumer.commits == [{TP: 3}]
+
+
+@pytest.mark.parametrize("worker", [TickerConsumer, RawConsumer, IndicatorEngineConsumer])
+def test_every_worker_passes_over_feed_state(worker) -> None:
+    async def run() -> None:
+        consumer = worker(db=Mock()) if worker is TickerConsumer else worker()
+        consumer._offsets = OffsetTracker()
+        consumer.dlq_producer = AsyncMock()
+        consumer.redis = AsyncMock()
+        consumer.consumer = AsyncMock(end_offsets=AsyncMock(return_value={TP: 2}))
+        time = datetime(2026, 1, 1, tzinfo=UTC)
+        states = [ConnectionLost(exchange="kraken", start=time, end=time), Watermark(exchange="kraken", through=time)]
+        batch = [kafka_message(state.model_dump_json().encode(), offset) for offset, state in enumerate(states)]
+        await consumer._process_batch({TP: batch})
+        consumer.dlq_producer.send_and_wait.assert_not_awaited()
+        consumer.consumer.commit.assert_awaited_once_with({TP: 2})
+        assert consumer.redis.mock_calls == []
+
+    asyncio.run(run())
 
 
 def test_run_skips_tombstones_and_runs_lifecycle_hooks() -> None:

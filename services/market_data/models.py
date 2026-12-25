@@ -71,3 +71,52 @@ class MarketTradeMessage(BaseModel):
             timestamp=timestamp if timestamp is not None else max(trade.time for trade in event.trades),
             events=[event],
         )
+
+
+class Watermark(BaseModel):
+    """Every trade the exchange sent on this connection up to `through` is in the topic before this record.
+
+    The publisher writes one about every second, also when a market is quiet, to every partition.
+    `through` is the publisher's clock, not a trade time: a trade can take a moment to come from
+    the exchange, so allow a grace period after a minute ends before trusting it for that minute.
+    Without a connection there are no watermarks. The synthetic demo publisher writes none.
+    """
+
+    channel: Literal["watermark"] = "watermark"
+    exchange: Identifier
+    through: AwareDatetime
+
+
+class ConnectionLost(BaseModel):
+    """Trades the exchange sent between `start` and `end` may be missing for good.
+
+    It comes before any watermark later than `start`. While an outage lasts the record is
+    repeated with the same `start` and a later `end`. `start` is None when the publisher has just
+    been started and does not know: then it is the last watermark of this exchange in the topic.
+    A trade can take a moment to come from the exchange, so one stamped just before `start` can be
+    missing too.
+    """
+
+    channel: Literal["connection_lost"] = "connection_lost"
+    exchange: Identifier
+    start: AwareDatetime | None
+    end: AwareDatetime
+
+    @model_validator(mode="after")
+    def check_order(self) -> Self:
+        if self.start is not None and self.end < self.start:
+            raise ValueError("A lost connection cannot end before it starts")
+        return self
+
+
+type FeedState = Watermark | ConnectionLost
+
+
+def parse_record(payload: object) -> MarketTradeMessage | FeedState:
+    """Validate one record of the market_trades topic. Its channel says what it is."""
+    channel = payload.get("channel") if isinstance(payload, dict) else None
+    if channel == "watermark":
+        return Watermark.model_validate(payload)
+    if channel == "connection_lost":
+        return ConnectionLost.model_validate(payload)
+    return MarketTradeMessage.model_validate(payload)

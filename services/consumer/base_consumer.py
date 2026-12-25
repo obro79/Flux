@@ -23,7 +23,7 @@ from services.consumer.metrics import (
     messages_consumed_total,
 )
 from services.consumer.offsets import OffsetTracker
-from services.market_data.models import MarketTradeMessage, Trade
+from services.market_data.models import FeedState, MarketTradeMessage, Trade, parse_record
 
 logger = logging.getLogger(__name__)
 METRIC_EXCHANGES = frozenset(supported_exchanges())
@@ -82,6 +82,9 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
     @abstractmethod
     async def process_trade(self, trade: Trade) -> None:
         """Handle a single trade update."""
+
+    async def process_feed_state(self, state: FeedState) -> None:
+        """What the publisher says about its own feed, in topic order with the trades. Ignored by default."""
 
     async def on_start(self) -> None:
         """Hook for subclasses to run setup after Kafka connects."""
@@ -165,12 +168,14 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
         if self._revoked:
             raise RuntimeError("Kafka assignment changed during processing; restart for replay")
 
-    async def _parse(self, record: aiokafka.ConsumerRecord) -> MarketTradeMessage | None:
+    async def _parse(self, record: aiokafka.ConsumerRecord) -> MarketTradeMessage | FeedState | None:
         """Return a valid message, or None for a tombstone or a record sent to the dead letter queue."""
         if record.value is None:
             return None
         try:
-            message = MarketTradeMessage.model_validate(json.loads(record.value))
+            message = parse_record(json.loads(record.value))
+            if not isinstance(message, MarketTradeMessage):
+                return message
             validate_record_times(message, record.timestamp)
         except (ValueError, RecursionError, OverflowError) as exc:
             exchange = self.extract_exchange(record.value)
@@ -201,13 +206,15 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
         for record in records:
             self._record = record
             message = await self._parse(record)
-            if message is not None:
+            if isinstance(message, MarketTradeMessage):
                 if not age_observed:
                     self._observe_age(message)
                     age_observed = True
                 for event in message.events:
                     for trade in event.trades:
                         await self.process_trade(trade)
+            elif message is not None:
+                await self.process_feed_state(message)
             self._check_assignment()
             self._offsets.processed[partition] = record.offset + 1
 

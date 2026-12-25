@@ -1,7 +1,9 @@
+import json
+
 import pytest
 from pydantic import ValidationError
 
-from services.market_data.models import MarketTradeMessage, Trade
+from services.market_data.models import ConnectionLost, MarketTradeMessage, Trade, Watermark, parse_record
 
 
 def test_market_trade_message_parses_coinbase_market_trades_payload() -> None:
@@ -90,3 +92,36 @@ def test_invalid_envelopes_are_rejected(changes):
     payload = dict(exchange="demo", timestamp=valid_trade()["time"], events=[{"trades": [valid_trade()]}])
     with pytest.raises(ValidationError):
         MarketTradeMessage(**{**payload, **changes})
+
+
+START, END = "2026-01-01T00:00:00Z", "2026-01-01T00:00:09Z"
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        Watermark(exchange="kraken", through=START),
+        ConnectionLost(exchange="kraken", start=START, end=END),
+        ConnectionLost(exchange="kraken", start=None, end=END),
+        MarketTradeMessage.from_trades(exchange="demo", trades=[Trade(**valid_trade())]),
+    ],
+)
+def test_every_record_of_the_topic_survives_json(record):
+    assert parse_record(json.loads(record.model_dump_json())) == record
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        None,
+        [],
+        {"channel": ["watermark"]},
+        {"channel": "watermark", "exchange": "kraken"},
+        {"channel": "watermark", "exchange": "kraken", "through": "2026-01-01T00:00:00"},
+        {"channel": "connection_lost", "exchange": "kraken", "end": END},
+        {"channel": "connection_lost", "exchange": "kraken", "start": END, "end": START},
+    ],
+)
+def test_invalid_records_are_rejected(payload):
+    with pytest.raises(ValidationError):
+        parse_record(payload)
