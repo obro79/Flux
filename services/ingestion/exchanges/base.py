@@ -210,12 +210,12 @@ class BaseExchange(ABC):
                 await self._send_state(producer, Watermark(exchange=self.name, through=through))
                 self.through = through
                 self.watermark.set(through.timestamp())
+                self.retry_delay = 1  # Only now do both the exchange and Kafka work.
 
     async def _publish_feed(self, producer: AIOKafkaProducer) -> None:
         async with aclosing(self.messages()) as messages:
             async for _, message in messages:
                 await self.publish(producer, message)
-                self.retry_delay = 1
         raise ConnectionError("The feed ended")
 
     async def _publish_connection(self, producer: AIOKafkaProducer) -> None:

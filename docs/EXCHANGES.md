@@ -32,8 +32,27 @@ Pass `--exchange coinbase --exchange kraken` to restrict the venues. The 60 seco
 - Snapshot history is skipped, including at startup.
 - A disconnect or rejected subscription retries after 1 to 60 seconds with exponential backoff.
 - Bitstamp uses WebSocket ping/pong to detect a dead connection. The others expect a frame within 30 seconds.
-- Each adapter waits for Kafka to acknowledge a batch before reading on, so a broker outage can stall the feed.
+- Each adapter sends without waiting for each acknowledgment, with at most 1,000 messages unconfirmed. At the limit it stops reading, so a long broker outage can stall the feed.
+- Messages keep their order, also when a send is tried again. A send that fails for good ends the connection and is logged as an error.
+- A reconnect first waits until Kafka has everything that was received. A stopping process waits up to 5 seconds and logs how many messages it gave up.
 - Producer idempotence covers retries within one producer session. Retransmission, restarts and gaps can still cause duplicates or missed trades.
+
+## What the topic says about each feed
+
+Two small records go into `market_trades` between the trades, once for every partition. The models are in [models.py](../services/market_data/models.py).
+
+| Record | Meaning |
+| --- | --- |
+| `watermark` | Every trade the exchange sent on this connection up to `through` comes before this record. About one a second, also in a quiet market. |
+| `connection_lost` | Trades sent between `start` and `end` may be missing. `start` is the last watermark, or empty when the process has just started and does not know. Written when the connection is lost, at each failed try, and when the next connection is complete. |
+
+**A watermark is not taken from the clock.** When Flux is behind, trades wait unread in the socket, and a dead connection looks like a quiet market. So the adapter sends the exchange a ping. The answer comes after everything the exchange sent before it. When all of that is confirmed by Kafka, the time of the ping becomes the watermark.
+
+- A connection counts as complete when the exchange has confirmed all 12 subscriptions. If one is still missing after 30 seconds, that is logged as an error and the feed counts as complete without it.
+- Bitfinex sends nothing useful during its maintenance, so that is a gap too.
+- **`through` is the time here, not a trade time.** An exchange needs a moment to publish a trade, and one that answers pings at its edge can hide a delay behind it. Allow a grace period.
+- A trade that arrived but could not be read is not in the topic. It is counted in `ingestion_rejected_trades_total` or `ingestion_invalid_frames_total`, and does not make a gap.
+- The ping needs no new permission: the WebSocket library already sent one every 20 seconds. One a second has not been tried on the live exchanges yet.
 
 ## Diagnosing a stalled feed
 
@@ -44,8 +63,9 @@ Open **Pipeline Overview** in Grafana. Ingestion serves these per-exchange metri
 | `ingestion_ws_connected` | 1 while the socket is open. It does not confirm that every product was accepted. |
 | `ingestion_last_frame_timestamp_seconds` | Last application frame, including heartbeats and malformed frames. Ping/pong excluded. |
 | `ingestion_last_ack_timestamp_seconds` | Last successful Kafka acknowledgment. |
-| `ingestion_publish_started_timestamp_seconds` | Start of the pending send. Zero when none. |
-| `ingestion_publish_wait_seconds` | Histogram of finished send attempts, including failures. A pending send is not in it yet. |
+| `ingestion_publish_started_timestamp_seconds` | Start of the oldest send that is not confirmed. Zero when none. |
+| `ingestion_publish_wait_seconds` | Histogram of the time from each send to its confirmation or failure. A pending send is not in it yet. |
+| `ingestion_watermark_timestamp_seconds` | The last watermark. Zero until the first. |
 
 [Alerts](../monitoring/alerts.yml): **IngestionDown** (scrape failing for a minute), **KafkaPublishStalled** (a send older than 60 seconds, for 30 seconds: check the broker) and **FeedDisconnected** (socket down for two minutes: check subscription errors, and Kafka startup if several venues are down). An old frame or acknowledgment alone raises no alert, because a market can simply be quiet.
 

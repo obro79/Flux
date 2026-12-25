@@ -245,6 +245,21 @@ def test_a_refused_trade_ends_the_connection_and_stays_inside_the_reported_gap(m
     asyncio.run(run())
 
 
+def test_the_pause_grows_while_kafka_refuses_everything(monkeypatch, caplog):
+    async def exchange(socket):
+        for ack in ACKS:
+            await socket.send(ack)
+        await socket.send(trade(1))
+        await socket.wait_closed()
+
+    async def run():
+        async with running(monkeypatch, exchange) as (_, topic, _):
+            topic.refuse = lambda payload: True
+            await until(lambda: "retry in 2s" in caplog.text)
+
+    asyncio.run(run())
+
+
 def test_a_lost_feed_waits_for_kafka_before_it_connects_again(monkeypatch):
     connections = []
 
