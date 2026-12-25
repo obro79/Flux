@@ -1005,7 +1005,8 @@ def parse(argv=None):
         "--boundary-after",
         type=float,
         default=0,
-        help="stamp trades up to a minute ahead so a minute ends this many seconds into the load",
+        help="stamp trades up to a minute ahead so a minute ends this many seconds into the load. "
+        "The worker's wall-clock closing cannot happen then, so do not use it to study a late publisher",
     )
     parser.add_argument("--profile", action="store_true", help="add py-spy samples of each worker")
     parser.add_argument("--output", type=Path, help="add the runs to this JSON file")
