@@ -85,6 +85,11 @@ class Group:
         # A member ID starts with the worker's name. An assignment is empty or lists partitions of one topic.
         return {member[0][:-37]: len(assigned_partitions(member[4])) for member in group[5]}
 
+    async def committed(self, partition):
+        offsets = await self.admin.list_consumer_group_offsets(self.name)
+        found = offsets.get(TopicPartition(self.name, partition))
+        return found and found.offset
+
     async def settles_at(self, wanted, seconds=30):
         deadline = time.monotonic() + seconds
         while (found := await self.partitions_read()) != wanted:
@@ -201,8 +206,7 @@ def test_candles_stay_right_while_workers_join_leave_and_die(group):
             deadline = time.monotonic() + 60
             while True:
                 group.check_alive()
-                offsets = await group.admin.list_consumer_group_offsets(group.name)
-                committed = {partition: offsets[TopicPartition(group.name, partition)].offset for partition in final}
+                committed = {partition: await group.committed(partition) for partition in final}
                 if committed == final:
                     break
                 assert time.monotonic() < deadline, f"Committed {committed}, not {final}"
@@ -216,6 +220,31 @@ def test_candles_stay_right_while_workers_join_leave_and_die(group):
     assert result["expected"] == result["stored"] == result["correct"] > 1000, result
     newest = max(key[2] for key in expected)
     assert newest > datetime.fromtimestamp(start_ms / 1000 + 25 * 60, UTC)
+
+
+def test_a_killed_worker_reads_on_before_kafka_misses_it(group):
+    names = load.markets(group.name)
+
+    async def exercise():
+        async with group, AIOKafkaProducer(bootstrap_servers=group.server) as producer:
+
+            async def send_and_wait_for_commit(number):
+                """An old minute is stored as soon as it is read, and then its offset is committed."""
+                minute = (int(time.time()) - 6000 + 60 * number) * 1000
+                value = load.encoder(names)(0, [(str(number), minute, 100, load.SIZE_SCALE, "BUY")])
+                sent = await producer.send_and_wait(group.name, value, partition=0, timestamp_ms=minute)
+                while await group.committed(0) != sent.offset + 1:
+                    group.check_alive()
+                    await asyncio.sleep(0.05)
+
+            group.start("1")
+            await group.settles_at({"1": PARTITIONS})
+            await asyncio.wait_for(send_and_wait_for_commit(1), 20)
+            group.stop("1", signal.SIGKILL)
+            group.start("1")
+            await asyncio.wait_for(send_and_wait_for_commit(2), SESSION - 2)
+
+    asyncio.run(exercise())
 
 
 @pytest.mark.parametrize("together", [True, False])

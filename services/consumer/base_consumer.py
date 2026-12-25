@@ -57,6 +57,10 @@ def validate_record_times(msg: MarketTradeMessage, timestamp_ms: int | None) -> 
                 raise ValueError("Trade time exceeds the five-minute clock skew allowance")
 
 
+class AssignmentLost(RuntimeError):
+    """Kafka gave the partitions away before the batch was committed."""
+
+
 class NameTaken(RuntimeError):
     """Another worker joined the group under this worker's name."""
 
@@ -69,7 +73,9 @@ class RebalanceListener(aiokafka.ConsumerRebalanceListener):
 
     async def on_partitions_revoked(self, revoked) -> None:
         # Kafka waits for this. Afterwards the batch is stored and committed, so the next owner continues from there.
-        await self.worker.finish_batch()
+        # A worker that Kafka has already struck off must stop at once: the next owner may be writing.
+        if self.worker.is_member():
+            await self.worker.finish_batch()
         self.worker.on_partitions_revoked(revoked)
         if revoked and await self.worker.name_is_taken():
             # aiokafka would join again under the same name and push the other worker out in turn, for ever.
@@ -191,6 +197,10 @@ class BaseConsumer:
         while self._processing and monotonic() < deadline:
             await asyncio.sleep(0.005)
 
+    def is_member(self) -> bool:
+        """False once Kafka has refused this worker. aiokafka has no public way to ask for our ID in the group."""
+        return self.consumer._coordinator.member_id != ""
+
     async def name_is_taken(self) -> bool:
         """Ask Kafka who holds this worker's name now. After a long pause it can also be nobody."""
         admin = AIOKafkaAdminClient(bootstrap_servers=self.bootstrap_servers)
@@ -205,7 +215,6 @@ class BaseConsumer:
         members = [member[0] for member in answer.groups[0][5]]
         # Kafka makes a member ID from the fixed name, a dash and a UUID.
         holders = [member_id for member_id in members if member_id[:-37] == self.name]
-        # aiokafka has no public way to ask for our own ID.
         return bool(holders) and self.consumer._coordinator.member_id not in holders
 
     def stop_reading(self) -> None:
@@ -231,7 +240,7 @@ class BaseConsumer:
 
     def _check_assignment(self) -> None:
         if self._revoked:
-            raise RuntimeError("Kafka assignment changed during processing; restart for replay")
+            raise AssignmentLost("Kafka assignment changed during processing; restart for replay")
 
     async def _parse(self, record: aiokafka.ConsumerRecord) -> MarketTradeMessage | None:
         """Return a valid message, or None for a tombstone or a record sent to the dead letter queue."""
@@ -337,9 +346,10 @@ class BaseConsumer:
                 self._lag_task = asyncio.create_task(self.lag_loop())
                 cleanup.push_async_callback(self._stop_lag_task)
                 await self._read()
-            except (KafkaError, asyncio.CancelledError) as error:
-                # Kafka also refuses a commit or a join of a worker whose name was taken.
-                if self._name_taken or (isinstance(error, KafkaError) and await self.name_is_taken()):
+            except (KafkaError, AssignmentLost, asyncio.CancelledError) as error:
+                # A taken name can also show as a refused join or commit, or as a batch cut short.
+                refused = not isinstance(error, asyncio.CancelledError)
+                if self._name_taken or (refused and await self.name_is_taken()):
                     raise NameTaken(
                         f"Another worker joined group {self.group_id} under the name {self.name!r}, so this one stops. "
                         "Give each copy its own WORKER_NAME"
