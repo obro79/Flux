@@ -132,7 +132,7 @@ class Lead(NamedTuple):
     delay: int  # where the last part matches best
     low: int  # range of `delay`
     high: int
-    p: float  # chance of so clear a lead if there is none
+    p: float  # chance of so clear a lead if there is none and the moments of quotes do not depend on the price
     curve: np.ndarray  # correlation at each of DELAYS
 
 
@@ -153,6 +153,9 @@ def judge(x: Moves, y: Moves, chosen: int, seed: int) -> Lead | None:
     If X really leads by d, then moving Y back by d fits better than moving it forward by d. Without a lead both fit
     equally well. The p-value is the share of bootstrap draws in which the mirrored delay fits at least as well. Whole
     blocks of time are drawn, because moves within seconds of each other are not independent.
+
+    "Equally well" holds only if the moments of quotes do not depend on the price. If they do, small p-values come too
+    often, and it is SHORTEST_LEAD that stops most of the false claims.
 
     No theorem promises that a bootstrap works for the place of a maximum. `python -m research.fake` measures it.
 
@@ -189,9 +192,12 @@ def one_second_move(x: Moves, y: Moves) -> float:
     return float(np.sqrt(max(0.0, sums_by_block(x, y).sum(axis=0).max()) / seconds))
 
 
-def clock_step(quotes: pl.DataFrame) -> int:
-    """The unit an exchange rounds its time to, in ns: the largest number that divides every one of its stamps."""
-    return int(np.gcd.reduce(quotes["sent_ns"].drop_nulls().to_numpy(), initial=0))
+def clock_is_coarse(quotes: pl.DataFrame) -> bool:
+    """Whether the exchange cuts its times to, say, 100 ms or whole seconds, which alone makes it look early.
+
+    Then nearly all of its stamps are whole multiples of STEP. Of stamps in whole milliseconds one in ten is.
+    """
+    return (((quotes["sent_ns"] % STEP) == 0).mean() or 0) > 0.5
 
 
 class Pair(NamedTuple):
@@ -232,18 +238,18 @@ def compare_pair(asset: str, a: pl.DataFrame, b: pl.DataFrame, split: int, seed:
     x, y = both(first, "t_ns")
     chosen = choose(x, y) if len(x.size) and len(y.size) else 0
     if chosen < 0:
-        a, b = b, a
+        a, b, x, y = b, a, y, x
     names = a["venue"][0], b["venue"][0]
     if abs(chosen) == DELAYS[-1]:
         return Pair(asset, *names, None, None, "delay longer than any tried")
-    received = judge_last(both(first, "t_ns"), both(last, "t_ns"), seed)
+    received = judge_last([x, y], both(last, "t_ns"), seed)
     if received is None:
         return Pair(asset, *names, None, None, "too few quotes")
     if max(usual_step(quotes.filter(first)) for quotes in (a, b)) > COARSEST_STEP * one_second_move(x, y):
         return Pair(asset, *names, None, None, "quotes change in steps too coarse for the moves they share")
 
     sent = None
-    if max(clock_step(a), clock_step(b)) <= STEP:  # a stamp cut to whole seconds would make its exchange look early
+    if not any(clock_is_coarse(quotes.filter(first)) for quotes in (a, b)):
         sent = judge_last(both(first, "sent_ns"), both(last, "sent_ns"), seed)
     if sent and abs(sent.chosen) == DELAYS[-1]:
         sent = None

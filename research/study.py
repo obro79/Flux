@@ -230,8 +230,8 @@ def finding(rows: list[Row], fee_bps: float) -> str:
     led = [row for row in judged if row.pair.seen_first]
     if not led:
         return (
-            f"Nothing found: no exchange was reliably ahead of another (pairs judged: {len(judged)} of {len(rows)}), "
-            "which does not show that they move together, only that this data cannot tell them apart."
+            f"Nothing found: no lead above {SHORTEST_LEAD // MS} ms was shown (pairs judged: {len(judged)} of "
+            f"{len(rows)}), which does not prove that the exchanges move together."
         )
     pair = clearest(led)
     lead = pair.received
@@ -239,8 +239,8 @@ def finding(rows: list[Row], fee_bps: float) -> str:
         where = f"and it was also first by the exchanges' own clocks if these agree to {pair.sent.low / MS:.0f} ms"
     else:
         where = "but that may only mean that it is nearer to us"
-    if any(row.pays for row in rows):
-        money = f"trading on a lead made money here after a fee of {fee_bps:g} bps a trade, before any other cost"
+    if paid := [f"{row.pair.asset} from {row.pair.leader} to {row.pair.follower}" for row in rows if row.pays]:
+        money = f"after a fee of {fee_bps:g} bps a trade, but no other cost, it paid to follow {', '.join(paid)}"
     else:
         money = f"no lead was shown to pay after a fee of {fee_bps:g} bps a trade"
     return (
