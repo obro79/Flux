@@ -4,10 +4,10 @@ The [candle engine benchmark](BENCHMARK.md) measures one part in memory. This on
 
 **In short, on a shared 4-core cloud machine:**
 
-- The three workers kept up with **12,000 trades a second** in every run on both machines used, and with 14,000 on the faster one. The indicator worker is the first to fall behind.
-- The production code that puts trades *into* Kafka is much slower. It kept up with **1,500 a second** in all three runs. At 2,000 it failed in one run of five, and at 3,000 in every run.
-- **When that publisher falls behind, candles are stored wrong or not at all.** See [the publisher](#the-publisher-is-the-limit).
-- A worker killed with SIGKILL lost no candle in any run. It took 14 to 49 seconds to catch up at 8,000 trades a second. About 10 of those are Kafka waiting to be sure the old worker is dead.
+- The three workers kept up with **12,000 trades a second** in every run, and with 14,000 in two of three. The indicator worker is the first to fall behind. At 12,000, half of the prices were readable in Redis within 10.7 to 13.0 ms and 99% within 33 to 68 ms.
+- The production code that puts trades *into* Kafka is much slower. **1,500 a second** is the highest rate it held every time. At 3,000 it never kept up.
+- **When that publisher falls behind, candles are stored wrong.** In three runs of 140 seconds at 3,000 a second, all 432 candles were wrong. See [the publisher](#the-publisher-is-the-limit).
+- A worker killed with SIGKILL lost no candle in any run. It took 14 to 46 seconds to catch up at 8,000 trades a second. About 10 of those are Kafka waiting to be sure the old worker is dead.
 
 Every run is in [load.json](results/load.json).
 
@@ -47,136 +47,128 @@ It prints one JSON line per run. The exit code is nonzero if a candle or a final
 
 ## Conditions
 
-| | Machine A | Machine B |
-|---|---|---|
-| CPU | Intel Xeon 2.30 GHz, 4 virtual cores | Intel Xeon 2.10 GHz, 4 virtual cores |
-| Runs | 140 s of load, December 24, 2026, 3:27 to 5:55 PM Pacific | 60 s of load unless stated, the same evening from 5:59 PM Pacific |
+| | |
+|---|---|
+| Machine | Rented cloud machine, Intel Xeon 2.10 GHz, 4 virtual cores, 15.7 GiB of memory, Linux 6.18 |
+| When | December 24, 2026, 8:30 to 10:10 PM Pacific |
+| Code | `services/` as of commit `736e7c8` |
+| Software | Python 3.12.3, and in Docker: Kafka 4.4.0 with one partition, PostgreSQL 16.16 with `fsync` on, Redis 7.4.7 |
+| Runs | 60 s of load unless stated, three runs per number, the rates taking turns |
 
-There are two because the cloud machine was replaced in the middle of the work. Their numbers are never mixed. Both have 15.7 GiB of memory, Linux 6.18, Python 3.12.3, Kafka 4.4.0, PostgreSQL 16.16 with `fsync` on and Redis 7.4.7, in Docker with one Kafka partition. **The generator, broker, databases, workers and checker share the four cores**, so the limit found belongs to this whole box and not to one worker.
+**The generator, broker, databases, workers and checker share the four cores.** At 12,000 trades a second they used about 3.2 of them together, so the limit found belongs to this whole box and not to one worker.
 
 - One trade per Kafka message, spread evenly at random over 48 markets. 2% are exact repeats and count towards the rate.
 - Indicators use the Python code, not the optional C++ extension.
 - Docker's health checks were switched off, because Kafka's own starts a Java process every 10 seconds. Leaving them on would add noise.
-- Docker's network proxy used roughly a quarter to a third of a core.
 
 ## The workers
 
 A fast generator sends every trade that is due in one batch, so the workers are the limit. Each cell gives the lowest and highest of three runs.
 
-**Machine A**
+| Trades a second | Kept up | Redis, half within | Redis, 99% within | Slowest trade | Minute end to last candle |
+|---:|:---:|---:|---:|---:|---:|
+| 8,000 | 3 of 3 | 8.7–10.1 ms | 27–32 ms | 99–116 ms | 5.09 s |
+| **12,000** | **3 of 3** | **10.7–13.0 ms** | **33–68 ms** | **78–132 ms** | **5.07–5.09 s** |
+| 14,000 | 2 of 3 | 10.4–12.9 ms | 35–137 ms | 93–361 ms | 5.07–5.10 s |
+| 16,000 | 0 of 3 | 13.3–16.1 ms | 66–80 ms | 107–121 ms | 5.09–5.13 s |
+| 20,000 | 0 of 3 | 17.3–60.5 ms | 100–364 ms | 143–389 ms | 5.15–5.71 s |
 
-| Trades a second | Kept up | Redis, half within | Redis, 99% within | Minute end to last candle |
-|---:|:---:|---:|---:|---:|
-| 4,000 | 3 of 3 | 5.8–6.9 ms | 11–15 ms | 5.04–5.08 s |
-| 8,000 | 3 of 3 | 7.3–7.8 ms | 16 ms | 5.05–5.10 s |
-| 10,000 | 3 of 3 | 8.1–8.8 ms | 18–19 ms | 5.04–5.12 s |
-| 12,000 | 3 of 3 | 8.4–9.2 ms | 19–23 ms | 5.05–5.13 s |
-| **14,000** | **3 of 3** | **8.2–10.0 ms** | **22–26 ms** | **5.08–5.11 s** |
-| 16,000 | 2 of 3 | 6.8–12.3 ms | 16–75 ms | 5.09–5.15 s |
-| 20,000 | 1 of 3 | 6.8–35.0 ms | 14–257 ms | 5.11–5.22 s |
+**The Redis columns follow the quote worker**, which writes the price. That is why they stay small at 16,000 and 20,000 although the run failed: there the indicator worker was already 3 to 21 seconds behind. Read the "kept up" column first.
 
-**Machine B**
+**The indicator worker always falls behind first.** Offered 16,000 to 20,000 a second, it got through 12,900 to 15,100. The quote worker kept up in every run, and the candle worker in every run up to 16,000.
 
-| Trades a second | Kept up | Redis, half within | Redis, 99% within | Minute end to last candle |
-|---:|:---:|---:|---:|---:|
-| 8,000 | 3 of 3 | 8.9–9.2 ms | 23–26 ms | 5.06–5.08 s |
-| 10,000 | 3 of 3 | 10.6–11.2 ms | 30–37 ms | 5.07–5.08 s |
-| **12,000** | **3 of 3** | **10.9–11.8 ms** | **31–60 ms** | **5.08–5.10 s** |
-| 14,000, 6 to 7 PM | 0 of 3 | 14.3–15.9 ms | 57–78 ms | 5.09–5.10 s |
-| 14,000, after 8 PM | 3 of 3 | 8.9–12.3 ms | 20–44 ms | 5.05–5.08 s |
-| 20,000, 6 to 7 PM | 0 of 3 | 25.8–1,301 ms | 204–2,000 ms | 5.09–6.90 s |
-| 20,000, after 8 PM | 0 of 3 | 12.7–17.9 ms | 66–71 ms | 5.07–5.11 s |
+**12,000 leaves little room.** The machine is shared with strangers and its speed changes. [Earlier the same evening](#earlier-measurements) it was slower, and the indicator worker managed only 12,800 to 13,800.
 
-**The same machine gave two answers at 14,000 on one evening.** It is a rented machine that shares its processor with strangers, and it was faster later on. That is why 12,000 is the figure to quote, and why the changes below are compared only with runs made in turns. The rows up to 12,000 were measured from 7:15 to 7:35 PM, after the slowest hour. In that hour the indicator worker got through 12,768 to 13,801 a second at its limit, so 12,000 leaves little room.
+**Memory** at 12,000 peaked at 101–102 MiB for the candle worker, 100–101 for quotes and 101–102 for indicators. The candle worker keeps every trade ID of the open minute, so it grows with the rate. A 60-second run never holds a full minute of them: the earlier 140-second runs at 14,000 reached 126 MiB, against 107 here. The broker and databases are not in these figures.
 
-At 14,000 on machine A the slowest single trade took 94 to 161 ms. Some 20,000 runs look faster than the 14,000 ones because there were only three of each and they differ a lot. Near the limit, read the "kept up" column first.
-
-**The indicator worker always falls behind first.** The other two kept up in every run at 14,000 on machine B, and in five of six at 20,000. Alone on machine B at 20,000 trades a second, the candle and quote workers each kept up three times out of three using 0.82 to 0.84 of a core, and the indicator worker once out of three using 0.91 to 0.94.
-
-**Memory** at 14,000 on machine A peaked at 125–126 MiB for the candle worker, 101 for quotes and 103–106 for indicators. The candle worker keeps every trade ID of the open minute, so it grows with the rate: 216–223 MiB at 20,000. The broker and databases are not in these figures.
-
-**Is the generator the limit?** No. Its own sends left within 5.7 ms of the timetable for 99% of trades in every run in the table on machine A, and within 8.9 ms on machine B. Polling Redis every 250 ms instead of every 2 or 3 let the indicator worker pass at 14,000 on machine B in the hour when it otherwise failed, so the measuring itself costs some capacity there.
+**Is the generator the limit?** No. Its own sends began within 8.0 ms of the timetable for 99% of trades in every run in the table. It used about 0.4 of a core at 12,000 and the Redis poller 0.1, and both take that from the workers.
 
 ## The publisher is the limit
 
 `BaseExchange.publish()` sends one message and waits for Kafka to confirm it before sending the next. Here four connections do that at once in one process, as `services/ingestion/main.py` does. Each run also passes the trades through the production models.
 
-| Trades a second | Machine A kept up | Machine B kept up |
-|---:|:---:|:---:|
-| 1,000 | 2 of 2 | 3 of 3 |
-| 1,500 | not run | **3 of 3** |
-| 2,000 | 2 of 2 | 2 of 3 |
-| 3,000 | 0 of 2 | 0 of 5 |
-| 4,000 | 0 of 2 | not run |
+| Trades a second | Kept up | With the earlier runs | 99% of trades sent within |
+|---:|:---:|:---:|---:|
+| **1,500** | **3 of 3** | **6 of 6** | **17–47 ms** |
+| 2,000 | 3 of 3 | 7 of 8 | 58–564 ms |
+| 3,000 | 0 of 3 | 0 of 10 | 47–54 s |
+
+`publish()` is the same code in the earlier runs, so they count too. Asked for 3,000 a second, it managed about 2,250.
 
 With real feeds the limit in trades is somewhat higher, because exchanges often put several trades in one message. The recorded live sample held about two, and about 29 trades a second in all. That is far below the limit on an ordinary day, but a sharp market move is not an ordinary day.
 
 **Falling behind damages candles.** Trades that wait in the publisher have not reached Kafka yet. Once the candle worker has read everything in Kafka, it closes a minute by the clock, five seconds after the minute ends. It cannot know that more trades from that minute are on their way. They arrive late and are refused, and the candle is already stored without them. The only sign is the `result="late"` count in the worker's metrics.
 
-| 140 s of load | Late trades refused | Candles correct | Wrong | Missing |
-|---|---:|---:|---:|---:|
-| A, 3,000 a second, run 1 | 0 | 144 of 144 | 0 | 0 |
-| A, 3,000 a second, run 2 | 82,658 | 36 of 144 | 108 | 0 |
-| A, 4,000 a second, run 1 | 154,986 | 96 of 192 | 96 | 0 |
-| A, 4,000 a second, run 2 | 306,720 | 0 of 144 | 132 | 12 |
-| B, 3,000 a second, run 1 | 123,197 | 96 of 192 | 96 | 0 |
-| B, 3,000 a second, run 2 | 75,723 | 72 of 192 | 120 | 0 |
+| 140 s at 3,000 a second | Publisher behind by up to | Late trades refused, of 420,000 | Candles correct |
+|---|---:|---:|---:|
+| Run 1 | 55 s | 138,680 | 0 of 144 |
+| Run 2 | 53 s | 143,554 | 0 of 144 |
+| Run 3 | 47 s | 118,252 | 0 of 144 |
 
-A run holds three or four whole or partial minutes for each of the 48 markets, which is why the totals differ.
-
-The 60-second runs on machine B cannot show this damage. They stamp trades up to a minute ahead of the clock so that a minute ends inside the run, and a worker cannot then close a minute too early by the clock. Their speeds and delays are not affected.
+The 60-second runs cannot show this damage. They stamp trades up to a minute ahead of the clock so that a minute ends inside the run, and a worker cannot then close a minute too early by the clock. Their speeds and delays are not affected.
 
 ## Killing a worker
 
 All at 8,000 trades a second, with the other workers running. The script starts the replacement at once. In production a restart policy does that, and its delay comes on top. Each time counts from the kill and is accurate to about half a second.
 
-| Machine A, kills at random moments | Reading again after | Caught up after |
+| Kills at random moments | Reading again after | Caught up after |
 |---|---:|---:|
-| Candles, 4 kills | 7.9–9.9 s | 19.3–39.9 s |
-| Quotes, 4 kills | 10.1–10.5 s | 13.7–14.4 s |
-| Indicators, 4 kills | 10.3–10.5 s | 19.1–20.8 s |
+| Candles, 3 kills | 7.9–9.9 s | 18.9–29.8 s |
+| Quotes, 3 kills | 10.0–10.5 s | 13.7–14.3 s |
+| Indicators, 3 kills | 10.1–10.6 s | 19.2–22.6 s |
+| Candles, 3 kills while writing a minute | 8.3–9.0 s | 34.7–46.4 s |
 
 **Most of the first ten seconds are Kafka's.** A killed worker cannot say goodbye, so the broker keeps its partition reserved until the 10-second session timeout runs out.
 
-**The candle worker takes longest because it reads the open minute again.** Unfinished minutes exist only in memory, and their Kafka offsets are held back for this reason. The later in the minute the kill falls, the more there is to read: 104,000 trades at second 26, 412,000 at second 52. The candles of the minute in progress were complete up to 23 seconds after it ended, not 5.
+**The candle worker takes longest because it reads the open minute again.** Unfinished minutes exist only in memory, and their Kafka offsets are held back for this reason. The more of the minute has passed, the more there is to read: from 101,000 trades to 360,000 in these runs. After a random kill, the minute in progress was complete up to 13.6 seconds after it ended, not 5. After a kill during the write it took 28 to 34 seconds.
 
-**No candle was lost or wrong.** Both runs with random kills stored 336 of 336 correct candles. Three shorter ones on machine B, with one quote and one candle worker killed in each, stored 96 of 96. Three more runs killed the candle worker twice each while it was writing a minute, with one or two of 48 rows stored. All 240 candles in each run were right. Those kills took 43 to 49 seconds to catch up, and the minute being written was complete 34 to 37 seconds after it ended.
+**No candle was lost or wrong.** The three runs with random kills, 160 seconds each with all three workers killed once, stored 432 of 432 correct candles. The three with a kill during the write stored 144 of 144.
 
-**What "none stored twice" proves.** The table's primary key makes a second row impossible, so counting rows would prove little. The useful evidence is that the worker *did* try: it attempted at least 336 writes for 240 rows, the key refused the repeats, and the rows that stayed were right. The [recovery test](RECOVERY.md) checks the same thing one step at a time.
-
-One further crash run was lost to a mistake in the script's own report, since fixed. It has no result, good or bad.
+**What "none stored twice" proves.** The table's primary key makes a second row impossible, so counting rows would prove little. The kills during a write are the useful evidence. Each came when one of 48 rows was stored. The new worker then wrote all 48 again, the key refused the repeat, and every row was right. The [recovery test](RECOVERY.md) checks the same thing one step at a time.
 
 ## Where the time goes
 
-Two runs on machine B at 14,000 trades a second, sampled with py-spy while Python code was running. Shares of each worker's time, averaged over the two runs, in percent:
+Two runs at 12,000 trades a second, sampled with py-spy while Python code was running. Shares of each worker's time, averaged over the two runs, in percent:
 
 | | Candles | Quotes | Indicators |
 |---|---:|---:|---:|
-| Reading JSON | 13 | 13 | 12 |
-| Checking it against the model (Pydantic) | 14 | 14 | 12 |
-| Kafka fetches and event loop | 19 | 21 | 7 |
-| The worker's own arithmetic | 18 | 0 | 24 |
-| Prometheus counters | 12 | 9 | 7 |
-| Duplicate check | 0 | 10 | 10 |
-| Checking trade times | 7 | 7 | 7 |
-| Redis | – | 9 | 6 |
-| Everything else per trade | 13 | 15 | 14 |
+| Reading JSON | 12 | 11 | 10 |
+| Checking it against the model (Pydantic) | 13 | 12 | 11 |
+| Kafka fetches and event loop | 21 | 25 | 10 |
+| The worker's own arithmetic | 15 | 0 | 21 |
+| Prometheus counters | 11 | 9 | 7 |
+| Duplicate check | 0 | 9 | 9 |
+| Checking trade times | 10 | 7 | 6 |
+| Redis | – | 11 | 11 |
+| Everything else per trade | 18 | 15 | 15 |
 
-**There is no single hot spot.** The largest shared cost is turning bytes into a checked trade: about a quarter of each worker's time. All three do it separately for the same messages. Writing to PostgreSQL hardly shows, because it happens once a minute and mostly waits. The profiler shows only time spent running Python, so waiting for the network is not in the table.
+**There is no single hot spot.** The largest shared cost is turning bytes into a checked trade: a fifth to a quarter of each worker's time. All three do it separately for the same messages. Writing to PostgreSQL hardly shows, because it happens once a minute and mostly waits. The profiler shows only time spent running Python, so waiting for the network is not in the table.
 
 ## What would help
 
-Three small changes were tried in copies of the code. **None is in the repository.** All were measured on machine B in turns with the current code, using the same seeds.
+Three small changes were tried in copies of the code. **None is in the repository.** Each ran in turns with the current code, using the same seeds, three runs each.
 
 | Change | Before | After |
 |---|---|---|
-| Publisher: send without waiting for each confirmation, with at most 1,000 outstanding | 3,000 a second: kept up 0 of 5, and wrong candles in both long runs | 3,000 a second: 5 of 5, every candle right. 8,000 a second: 3 of 3 |
-| Workers: decode and check JSON in one Pydantic step, and look up each counter once | 20,000 a second after 8 PM: kept up 0 of 3 | 3 of 3, with 3 to 13% less processor time per worker |
-| Workers: give each a fixed name in its Kafka group | Reading again 7.1–10.4 s after a kill | 0.6–0.8 s |
+| Publisher: send without waiting for each confirmation, with at most 1,000 outstanding | 3,000 a second for 140 s: kept up 0 of 3, all 432 candles wrong | 3 of 3, all 480 candles right. 8,000 a second: 3 of 3 |
+| Workers: decode and check JSON in one Pydantic step, and look up each counter once | 14,000 a second: 2 of 3. 20,000: 0 of 3 | 14,000: 3 of 3. 20,000: 1 of 3. 6 to 15% less processor time per trade at 14,000 |
+| Workers: give each a fixed name in its Kafka group | Reading again 7.9–10.6 s after a kill | 0.4–0.9 s |
 
-The second was also tried from 6 to 7 PM, when the machine was slower. It then passed at 14,000, where the current code failed, but both failed at 20,000. So it is a real gain, not a new capacity to quote.
+The third makes the whole recovery of the quote and indicator workers less than a second, instead of 14 to 23. The candle worker still has to read its minute again. In the two pairs of runs with about as much to read, it went from 19–20 s to 8. It also needs a different name for each copy of a worker, because two with the same name would push each other out.
 
-The third makes the quote worker's whole recovery 0.6 s instead of 13.5 to 14.7. The candle worker still has to read its minute again, so it only improves from 30–36 s to 23–31. It also needs a different name for each copy of a worker, because two with the same name would push each other out.
+## Earlier measurements
+
+`services/` changed while this work was going on, so everything above was measured again. The first round (code as of `eba6819`, 3:27 to 8:25 PM Pacific the same day) is under `earlier_code` in the results. It used two machines, because the first was replaced halfway.
+
+| Trades a second | First machine (2.30 GHz) | Second machine, 6 to 7:40 PM | Second machine, after 8 PM |
+|---:|:---:|:---:|:---:|
+| 12,000 | 3 of 3 | 3 of 3 | not run |
+| 14,000 | 3 of 3 | 0 of 3 | 3 of 3 |
+| 20,000 | 1 of 3 | 0 of 3 | 0 of 3 |
+
+**The second machine gave two answers at 14,000 on one evening.** That is why 12,000 is the figure to quote, and why a change is compared only with runs made in turns with it. The 12,000 runs came after the slowest hour, not in it.
+
+The slow publisher spoiled candles in that round too, in five of six runs of 140 seconds at 3,000 or 4,000 a second. In one of them 12 candles were missing as well. Every crash run stored only correct candles. One further crash run was lost to a mistake in the script's own report, since fixed. It has no result, good or bad.
 
 ## What this does not show
 
