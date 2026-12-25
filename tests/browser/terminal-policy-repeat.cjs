@@ -78,6 +78,7 @@ async function exercise(page, origin) {
     }
     await find('[data-panel="all"]').click();
     await find("#runComparison").waitFor();
+    assert.match(await find("#certainty").innerText(), /−9\.8¢ to \+7\.7¢.*cannot be told from zero.*losses could not rise/);
     for (const [i, report] of [first, second].entries()) {
       const row = find("#runComparison tbody tr").nth(i);
       const value = (key) => sum(report, key);
@@ -88,6 +89,7 @@ async function exercise(page, origin) {
         count(value("currentLosses")),
         count(value("awareLosses")),
         signed(delta, true),
+        ["−0.29¢ to −0.02¢", "−9.8¢ to +7.7¢"][i],
         count(value("avoided")),
         count(value("missed")),
       ]);

@@ -2,6 +2,7 @@ import { downloadCSV } from "./capture.mjs";
 import { change, count, hue, signed, usd } from "./policy-metrics.mjs";
 import { icon, mark } from "./marks.mjs";
 import { recordingSearch } from "./policy-location.mjs";
+import { includesZero, isWhole, lossRule, rangeOf, rangeVerdict } from "./policy-range.mjs";
 import { RiskPlot, cents } from "./policy-risk-plot.mjs";
 import { loadSensitivity } from "./policy-sensitivity.mjs";
 import { OmissionTable } from "./policy-omissions.mjs";
@@ -90,18 +91,30 @@ function summary(row, repeat) {
     : "No complete pairs in this selection.";
   showEffect($("effectAvoided"), row.largestAvoided, 1, repeat);
   showEffect($("effectMissed"), row.largestMissed, -1, repeat);
+  const largest = Math.max(row.largestAvoided?.amount ?? 0, row.largestMissed?.amount ?? 0);
+  const alone = `The larger one alone moves the average by ${cents(largest / matched).slice(1)}.`;
   $("examplesNote").textContent =
     !avoided && !missed
       ? "No switch changed the cost at this weight."
       : row.percent === 100
-        ? "Open a recorded order."
-        : "Links open the original 1× decision.";
+        ? `${alone} Open a recorded order.`
+        : `${alone} Links open the original 1× decision.`;
+}
+
+// The range belongs to the whole recording under the recorded rule. A slice or
+// another weight has none, and says so instead of borrowing it.
+export function riskRange(range, filters, change) {
+  if (!change) return "";
+  if (!range) return "No 95% range was worked out for this recording.";
+  if (isWhole(filters)) return rangeVerdict(range);
+  return "No range was worked out for this selection. The one for the whole recording at 1× does not apply to it.";
 }
 
 export class RiskTest {
   constructor(report, changeLocation) {
     this.report = report;
     this.changeLocation = changeLocation;
+    $("riskRule").textContent = lossRule;
     this.plot = new RiskPlot($("riskSvg"), $("riskWeight"));
     this.omissions = new OmissionTable(
       (asset) => this.update({ asset }),
@@ -210,6 +223,7 @@ export class RiskTest {
     $("riskFactor").textContent = factor;
     $("riskChange").firstElementChild.textContent = delta;
     $("riskChange").firstElementChild.className = hue(change(row));
+    $("riskRange").textContent = riskRange(rangeOf(this.report), this.filters, change(row));
     this.plot.pick(percent);
     for (const button of document.querySelectorAll("[data-weight]"))
       button.setAttribute("aria-pressed", Number(button.dataset.weight) === percent);
@@ -220,7 +234,8 @@ export class RiskTest {
       value.className = hue(amount);
     }
     summary(row, this.report.repeat);
-    this.omissions.pick(i, row);
+    const range = rangeOf(this.report);
+    this.omissions.pick(i, row, Boolean(range) && isWhole(this.filters) && includesZero(range));
     if (notify) this.changeLocation();
   }
 }

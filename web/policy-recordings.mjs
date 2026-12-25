@@ -1,6 +1,7 @@
 import { change, count, hue, signed, totals } from "./policy-metrics.mjs";
 import { archivePath } from "./policy-orders.mjs";
 import { recordingSearch } from "./policy-location.mjs";
+import { rangeOf, rangeText } from "./policy-range.mjs";
 
 const $ = (id) => document.getElementById(id);
 const date = new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "UTC" });
@@ -14,6 +15,7 @@ function comparisonRow(run, active) {
     <td>${count(total.matched)}</td>
     <td>${count(total.currentLosses)}</td><td>${count(total.awareLosses)}</td>
     <td class="${hue(difference)}">${signed(difference, true)}</td>
+    <td>${rangeText(rangeOf(run))}</td>
     <td>${count(total.avoided)}</td><td>${count(total.missed)}</td>
   </tr>`;
 }

@@ -100,6 +100,11 @@ export class ImpactView {
     if (!this.frozen && !$("impact").hidden) this.render();
   }
 
+  age(stale) {
+    this.stale = stale;
+    if (!$("impact").hidden) this.render();
+  }
+
   render() {
     const { asset, venue } = this;
     const { quantity } = this.order;
@@ -108,10 +113,10 @@ export class ImpactView {
     const received = book?.received;
     const state = $("impactState");
     const offline = this.state === "offline";
-    const label = this.frozen ? "Frozen" : book ? "Live" : offline ? "Offline" : "Waiting";
+    const label = this.frozen ? "Frozen" : book ? (this.stale ? "Stale" : "Live") : offline ? "Offline" : "Waiting";
     if (state.textContent !== label) {
       set(state, label);
-      state.dataset.state = this.frozen ? "held" : book ? "open" : "waiting";
+      state.dataset.state = this.frozen ? "held" : book && !this.stale ? "open" : "waiting";
     }
     $("impactFreeze").disabled = !book;
     $("impactCSV").disabled = $("impactInspect").disabled = !result;

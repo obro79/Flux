@@ -95,7 +95,8 @@ function drawPrices(markets) {
       Number.isFinite(m.size) ? quantity.format(m.size) : "—",
       formatPrice(m.sma5, symbol, "", digits),
       Number.isFinite(m.rsi14) ? m.rsi14.toFixed(2) : "—",
-      formatPrice(m.ema12, symbol, "", digits),
+      // Until 12 trades have arrived the worker passes the last price on as EMA 12.
+      m.rsi14 == null && m.ema12 === m.price ? "—" : formatPrice(m.ema12, symbol, "", digits),
     ];
     values.forEach((value, i) => {
       const cell = row.cells[i + 2];

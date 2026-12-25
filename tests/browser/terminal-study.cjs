@@ -156,6 +156,12 @@ async function exercise(page, origin) {
   for (const byte of csv) if (byte === 10) rows++;
   if (csv.at(-1) !== 10) rows++;
   assert.equal(rows - 1, report.csvRows);
+
+  // Without the recording the page says so, and shows no empty chart or table.
+  await page.route("**/study-data.mjs", (route) => route.abort("internetdisconnected"));
+  await page.goto(origin + "/study.html");
+  await find("#studyWindow").filter({ hasText: "Couldn’t load" }).waitFor();
+  assert.equal(await find("#study table, #study canvas, #pairedReplay").count(), 0);
   assert.deepEqual(errors, []);
   console.log("Study scenarios, keyboard, deep link, mobile layout and verified CSV rows", report.csvRows);
 }

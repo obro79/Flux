@@ -83,6 +83,11 @@
   line-height: 1.2;
   letter-spacing: -0.025em;
 }
+#risk #riskRange {
+  max-width: 60ch;
+  margin-top: 5px;
+  font-size: 12px;
+}
 .risk-setting {
   display: grid;
   gap: 6px;

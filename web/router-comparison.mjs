@@ -68,5 +68,5 @@ export function showPolicy(trials, trial, sweepMode) {
   const { matched, deltaMean: change, avoided, missed } = trialComparison(trials);
   $("policyBatch").textContent =
     `${matched} of ${trials.length} comparable · Mean difference ${money(change)} · ` +
-    `${avoided} losses avoided · ${missed} gains missed`;
+    `${avoided} losses avoided · ${missed} gains missed. Too few trials to generalize.`;
 }

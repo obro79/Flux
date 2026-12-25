@@ -42,8 +42,6 @@ class SnapshotConsumer(BaseConsumer):
         self._decisions[self.exchange_label(trade.exchange), result] += 1
         if result == "new":
             self._pending[trade.exchange, trade.product_id] = self.snapshot(trade)
-        if not self._processing:
-            await self.on_batch_end()
 
     def _report_decisions(self) -> None:
         for (exchange, result), count in self._decisions.items():

@@ -13,7 +13,7 @@ async def main(role: str = "all", metrics_host: str = "0.0.0.0", metrics_port: i
     factories = {
         "candles": TickerConsumer,
         "quotes": RawConsumer,
-        "indicators": partial(IndicatorEngineConsumer, use_catalog=True),
+        "indicators": IndicatorEngineConsumer,
     }
     workers = {name: factories[name]() for name in (factories if role == "all" else [role])}
     # The candles listener gates API startup after the writer initializes the schema.

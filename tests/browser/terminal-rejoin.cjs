@@ -53,7 +53,9 @@ async function exercise(browser, origin) {
   });
   await page.routeWebSocket(/.*/, (socket) => {
     socket.onMessage((raw) => {
-      if (new URL(socket.url()).hostname !== "api-pub.bitfinex.com") return;
+      // A feed counts once it has answered.
+      if (new URL(socket.url()).hostname !== "api-pub.bitfinex.com")
+        return socket.send(JSON.stringify({ channel: "heartbeat" }));
       const { channel, symbol } = JSON.parse(raw);
       if (symbol !== "tBTCUSD") return;
       if (channel === "book") {

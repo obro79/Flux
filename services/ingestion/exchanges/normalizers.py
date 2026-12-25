@@ -1,6 +1,4 @@
-from __future__ import annotations
-
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from typing import Any
 
 from prometheus_client import Counter
@@ -10,38 +8,34 @@ from services.market_data.models import Event, MarketTradeMessage, Trade
 rejected_trades = Counter("ingestion_rejected_trades_total", "Malformed or unmapped feed trades", ("exchange",))
 
 
-def _trades(rows: object, *, exchange: str, symbol_map: Mapping[str, str] | None = None) -> list[Trade]:
+def _keep_valid(rows: object, exchange: str, to_trade: Callable[[Any], Trade]) -> list[Trade]:
+    """Convert each row by itself, so one bad trade is counted and its siblings survive."""
     if not isinstance(rows, list):
         raise ValueError("Expected an array of trades")
     trades = []
     for row in rows:
         try:
-            if not isinstance(row, Mapping):
-                raise ValueError("Expected a trade object")
-            trade_id = row["trade_id"]
-            if type(trade_id) is int:
-                trade_id = str(trade_id)
-            if symbol_map is not None:
-                # Kraken v2 carries the symbol and timestamp on each trade.
-                product_id = symbol_map[row["symbol"]]
-                size, time = row["qty"], row["timestamp"]
-            else:
-                product_id = row["product_id"]
-                size, time = row["size"], row["time"]
-            trades.append(
-                Trade(
-                    exchange=exchange,
-                    trade_id=trade_id,
-                    product_id=product_id,
-                    price=row["price"],
-                    size=size,
-                    side=str(row["side"]).upper(),
-                    time=time,
-                )
-            )
+            trades.append(to_trade(row))
         except (KeyError, TypeError, ValueError):
             rejected_trades.labels(exchange).inc()
     return trades
+
+
+def _trade_id(value: object) -> object:
+    """Feeds may send whole numbers. Leave anything else for Trade to accept or reject."""
+    return str(value) if type(value) is int else value
+
+
+def _coinbase_trade(row: Mapping[str, Any]) -> Trade:
+    return Trade(
+        exchange="coinbase",
+        trade_id=_trade_id(row["trade_id"]),
+        product_id=row["product_id"],
+        price=row["price"],
+        size=row["size"],
+        side=str(row["side"]).upper(),
+        time=row["time"],
+    )
 
 
 def normalize_coinbase_message(payload: Mapping[str, Any]) -> MarketTradeMessage | None:
@@ -49,9 +43,7 @@ def normalize_coinbase_message(payload: Mapping[str, Any]) -> MarketTradeMessage
         return None
     events = []
     for event in payload["events"]:
-        if not isinstance(event, Mapping):
-            continue
-        trades = _trades(event["trades"], exchange="coinbase")
+        trades = _keep_valid(event["trades"], "coinbase", _coinbase_trade)
         if trades:
             events.append(Event(type=event.get("type", "update"), trades=trades))
     if not events:
@@ -70,7 +62,20 @@ def normalize_kraken_message(
 ) -> MarketTradeMessage | None:
     if payload.get("channel") != "trade":
         return None
-    trades = _trades(payload["data"], exchange="kraken", symbol_map=symbol_map)
+
+    def kraken_trade(row: Mapping[str, Any]) -> Trade:
+        # Kraken v2 carries the symbol and timestamp on each trade.
+        return Trade(
+            exchange="kraken",
+            trade_id=_trade_id(row["trade_id"]),
+            product_id=symbol_map[row["symbol"]],
+            price=row["price"],
+            size=row["qty"],
+            side=str(row["side"]).upper(),
+            time=row["timestamp"],
+        )
+
+    trades = _keep_valid(payload["data"], "kraken", kraken_trade)
     if not trades:
         return None
     return MarketTradeMessage.from_trades(

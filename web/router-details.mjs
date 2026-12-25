@@ -16,7 +16,7 @@ function comparison({ route, baseline, savings, savingsBps, singles, allocations
   if (savings === 0)
     return `The chosen route and ${venues[baseline]} alone have the same net value of <b>${money(route.net)}</b> after fees.`;
   const bps = savingsBps > 0 && savingsBps < 0.005 ? "&lt;0.01" : savingsBps.toFixed(2);
-  return `Chosen route saves <b>${money(savings)}</b> (${bps} bps) compared with ${venues[baseline]} alone at ${money(singles[baseline].net)} after fees.`;
+  return `Chosen route is quoted <b>${money(savings)}</b> (${bps} bps) better than ${venues[baseline]} alone at ${money(singles[baseline].net)} after fees.`;
 }
 
 const exclusions = {

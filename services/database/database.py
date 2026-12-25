@@ -63,29 +63,44 @@ class _ReadPool:
         self._slots: list[psycopg2.extensions.connection | None] = [None] * _POOL_SIZE
         self._closed = False
 
-    @contextmanager
-    def cursor(self):
+    def _take(self) -> psycopg2.extensions.connection | None:
         with self._available:
             if not self._available.wait_for(lambda: self._closed or bool(self._slots), timeout=_POOL_WAIT_SECONDS):
                 raise psycopg2.OperationalError("Database read pool exhausted")
             if self._closed:
                 raise psycopg2.OperationalError("Database read pool closed")
-            connection = self._slots.pop()
+            return self._slots.pop()
 
+    def _put_back(self, connection: psycopg2.extensions.connection | None) -> None:
+        with self._available:
+            if not self._closed:
+                self._slots.append(connection)
+                self._available.notify()
+                return
+        if connection is not None:
+            connection.close()
+
+    def _connect(self) -> psycopg2.extensions.connection:
+        options = psycopg2.extensions.parse_dsn(self._dsn).get("options", "")
+        connection = psycopg2.connect(
+            self._dsn,
+            connect_timeout=3,
+            options=f"{options} -c timezone=UTC -c statement_timeout=5000 -c default_transaction_read_only=on",
+            keepalives_idle=10,
+            keepalives_interval=3,
+            keepalives_count=3,
+        )
+        connection.autocommit = True
+        return connection
+
+    @contextmanager
+    def cursor(self):
+        connection = self._take()
         # Never hold the pool lock across network operations.
         reusable = False
         try:
             if connection is None or connection.closed:
-                options = psycopg2.extensions.parse_dsn(self._dsn).get("options", "")
-                connection = psycopg2.connect(
-                    self._dsn,
-                    connect_timeout=3,
-                    options=f"{options} -c timezone=UTC -c statement_timeout=5000 -c default_transaction_read_only=on",
-                    keepalives_idle=10,
-                    keepalives_interval=3,
-                    keepalives_count=3,
-                )
-                connection.autocommit = True
+                connection = self._connect()
             with connection.cursor() as cursor:
                 yield cursor
             reusable = not connection.closed
@@ -94,13 +109,7 @@ class _ReadPool:
                 if not reusable and connection is not None:
                     connection.close()
             finally:
-                with self._available:
-                    closed = self._closed
-                    if not closed:
-                        self._slots.append(connection if reusable else None)
-                        self._available.notify()
-            if closed and reusable:
-                connection.close()
+                self._put_back(connection if reusable else None)
 
     def close(self):
         with self._available:
@@ -119,14 +128,13 @@ class Database:
         self.connection_string = database_url()
         self._pool = _ReadPool(self.connection_string) if read_only else None
         if self._pool is None:
-            self.connection = self.connect()
+            self.connection = retry_policy(self.connect)()
             try:
                 self.ensure_schema()
             except BaseException:
                 self.disconnect()
                 raise
 
-    @retry_policy
     def connect(self) -> psycopg2.extensions.connection:
         connection = psycopg2.connect(self.connection_string, connect_timeout=3)
         connection.autocommit = True
@@ -207,6 +215,8 @@ class Database:
     def insert_candle(self, candle):
         if self._pool is not None:
             raise psycopg2.InterfaceError("Database is read-only")
+        if self.connection.closed:
+            self.connection = self.connect()  # One try. The caller owns the retries.
         with self.connection.cursor() as cursor:
             cursor.execute(
                 """
@@ -256,9 +266,3 @@ class Database:
             )
             columns = [desc[0] for desc in cursor.description]
             return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
-
-
-if __name__ == "__main__":
-    db = Database()
-    print("Connected to database successfully.")
-    db.disconnect()

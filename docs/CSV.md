@@ -1,6 +1,8 @@
-# Audit a trade export
+# CSV replay and comparison
 
-Run from the project root with Python 3.12+ and Pydantic 2 installed. The replay runs locally without Docker, credentials, or network calls.
+Run from the project root with Python 3.12+ and Pydantic 2. Both commands run locally, without Docker, credentials or network calls.
+
+## Replay a file
 
 ```sh
 python -m scripts.replay_csv examples/trades.csv --output candles.csv --rejects rejected.csv --grace-seconds 5
@@ -12,52 +14,68 @@ The [sample](../examples/trades.csv) prints this summary to stderr.
 rows=6 accepted=3 duplicate=1 late=1 invalid=1 candles=2
 ```
 
-Open `candles.csv`. The first minute opens at 99 and closes at 102 even though the 99 trade arrived later. Two units at 102 and one at 99 give a volume-weighted average price of 101. In `rejected.csv`, line 3 repeats a trade, line 6 misses the cutoff and line 7 has a zero price. Try a six-second grace period with new output paths to include line 6.
+In `rejected.csv`, line 3 repeats a trade ID, line 6 arrived after its minute closed and line 7 has a zero price. Six seconds of grace admits line 6. `-` reads stdin. Without output options, candles go to stdout and rejections to stderr.
 
-For pipelines, use `-` as input. Without output options, candles go to stdout and individual rejection explanations go to stderr.
+A completed replay exits 0 even with rejects, so check the summary. A broken header, CSV syntax error, invalid option or file error exits 2. Discard streamed output after a failure. Existing files are never overwritten. Named outputs need a filesystem with hard links.
 
-```sh
-python -m scripts.replay_csv - --grace-seconds 6 < examples/trades.csv
-```
+## Input columns
 
-## Prepare your file
-
-Use UTF-8 comma-separated CSV with a header. Column order is flexible. Extra columns are ignored during aggregation. Names must be unique. Values are trimmed.
+UTF-8 CSV with a header. Column order is free, names must be unique and extra columns are ignored.
 
 | Column | Format |
 | --- | --- |
-| exchange, product_id, trade_id | Nonempty case-sensitive strings without whitespace. Exchange and product cannot include a colon. IDs keep leading zeros. |
-| time | ISO 8601 event timestamp with Z or an explicit offset, e.g. 2026-01-01T12:00:42Z. |
-| price, size | Positive finite numbers. Calculations use floating point. |
-| side | BUY or SELL |
-| received_at | Optional arrival timestamp in the same format, at or after time. Blank or absent uses time. |
+| `exchange`, `product_id`, `trade_id` | Nonempty, case-sensitive, no whitespace. No colon in exchange or product |
+| `time` | ISO 8601 event time with `Z` or an offset |
+| `price`, `size` | Positive finite numbers, handled as floating point |
+| `side` | `BUY` or `SELL` |
+| `received_at` | Optional arrival time, not before `time`. Blank or absent uses `time` |
 
-Keep records in arrival order. Before each valid row, the replay advances a single clock across all markets to the greatest arrival timestamp seen so far. An invalid row leaves the clock unchanged. A minute closes when the clock reaches its end plus the grace period (0–86400 seconds). With five seconds of grace, a 12:00 trade received at 12:01:05 is late, even on the first row. Without arrival timestamps the clock tracks the greatest event time, so actual transport delays cannot be measured.
+## Rules that decide the result
 
-Each open minute keeps the first occurrence of each trade ID per exchange and product. Repeats after closure count as late. Event time determines open and close, with trade ID sorted as text to break ties. Replay streams records and keeps IDs only for open buckets. Memory grows with unique trades in that window. End of file emits any remaining minutes, including the final partial minute. Empty minutes are omitted.
+- Rows are processed in arrival order, so keep the file that way.
+- One clock covers all markets. It is the latest arrival time seen so far. Invalid rows do not move it.
+- A minute closes when the clock reaches its end plus the grace period (default 5 seconds, maximum 86400). An arrival exactly at the deadline is late. Without `received_at`, the clock follows event time, so transport delay is not measured.
+- The first copy of a trade ID wins, per exchange and product minute. A repeat after the minute closes counts as late.
+- Open and close follow event time, with ties broken by trade ID compared as text.
+- End of file emits the remaining minutes, including a partial last minute. Empty minutes are omitted.
 
-## Read the results
+## Output columns
 
-Candle columns are `exchange,product_id,timestamp,open,high,low,close,volume,trades,vwap`. The timestamp is the UTC minute start. Reject columns are `row,reason,detail,fields`. Row is the physical ending line, counting the header as line 1. Fields contains the original parsed values as a JSON array, including extra columns. Treat exports as untrusted data when importing into spreadsheet software.
+Candles have `exchange,product_id,timestamp,open,high,low,close,volume,trades,vwap`. The timestamp is the UTC minute start. Rejects have `row,reason,detail,fields`. `row` counts the header as line 1 and `fields` is a JSON array. Treat exports as untrusted data in spreadsheet software.
 
-A completed replay exits 0 even with rejections. Check the summary or rejects file for quality gates. A broken header, CSV syntax error, invalid option or file error exits 2. Discard streamed output after failure. Named files are staged beside their destination and published individually via hard links, so existing files are never overwritten. Use a local filesystem that supports hard links.
+## Compare with reference candles
 
-## Inspect a replay in a browser
-
-Open the portable report and choose **Use your CSV**. Drop a trade file and, optionally, [one-minute reference candles](RECONCILE.md). You can change the grace period, inspect mismatched fields and jump to the relevant trade. **Restore original report** discards the imported session. The report loads files locally in memory. Closing the tab drops changes, so download the comparison JSON or exported candles first.
-
-The browser accepts up to 16 MiB per file, 50,000 rows, 256 columns, 1.5 million cells, 128 Ki characters per field and 500 imported trade markets. Use standard decimal numbers and ISO calendar dates with seconds, a Z or numeric offset, and optional fractional seconds. The browser rejects uncommon spellings such as Python numeric underscores and ISO week dates. CSV exports prefix formula-like text with an apostrophe for spreadsheet safety. Browser comparison lets you investigate malformed trade rows, while the CI command fails on them.
-
-**Compare** uses the whole tape and defaults to a second grace window. Each colored segment links to a minute or the first difference in its time range. Lag measures arrival minus event time, including repeats and rows with inferred zero lag when no arrival was supplied. The suggested grace is the smallest whole-second window that includes every first occurrence on this tape. A trade exactly at the deadline is already late. The suggestion describes the observed export and cannot predict future delays.
-
-To generate a portable report with the data embedded from the start, run
+This example exits **1** by design. Three candles match, one differs and one is missing.
 
 ```sh
-uv run python -m scripts.replay_report examples/trades.csv -o audit.html
+python -m scripts.reconcile examples/check/trades.csv examples/check/reference.csv
 ```
 
-Open the printed file URL. Select a market and use the timeline or arrow keys to inspect the tape. Select **Next rejection** for the next skipped row. Chart bars show the latest minutes with accepted trades at the selected point. Empty minutes are omitted. Hover for prices, or click a bar to rewind to its last included trade. **Export candles** writes the complete selected market, including the partial last minute.
+With six seconds of grace, both delayed trades are included, all five candles match and it exits 0. See the [worked example](../examples/check/README.md). Choose grace from your data provider's delivery rules.
 
-The indicator panel follows the live indicator consumer. Only the first valid version of an ID per market minute advances its windows, including a unique late trade. IDs with conflicting payloads are flagged. Timestamps use UTC with up to six fractional digits. The downloaded example is the small regression fixture. Benchmarks and restart results always come from repository fixtures.
+```sh
+python -m scripts.reconcile examples/check/trades.csv examples/check/reference.csv --grace-seconds 6
+```
 
-The HTML embeds up to 50,000 input rows across all markets. Treat it like the source data when sharing. For a larger dataset, use the streaming command above. The CLI never uploads the file.
+The reference file is a UTF-8 CSV with one row per exchange, product and UTC minute.
+
+```csv
+exchange,product_id,timestamp,open,high,low,close,volume,trades,vwap
+coinbase,BTC-USD,2026-03-20T12:00:00Z,90000,90012,90000,90012,0.5,3,90006
+```
+
+`timestamp` is the minute start, with seconds and an explicit zone. Duplicate keys fail. `trades` and `vwap` are optional per column or cell. Use the same units as the trade file.
+
+By default, numbers match within an absolute 1e-12 or relative 1e-10 tolerance, whichever is larger. So very small values can pass while differing by a large ratio. `--tolerance-bps 1` also allows up to 0.01% of the reference value, for volume as well as prices. `--exact` compares the parsed floating-point numbers with no tolerance, and cannot be combined with `--tolerance-bps`. Trade counts always match exactly.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | At least one candle compared, and every key and requested measure matched |
+| 1 | A valid comparison found a changed, missing or extra candle |
+| 2 | Invalid options, malformed data (even one invalid trade), no accepted trades, no reference candles or a file error |
+
+For exits 0 and 1, the command writes a JSON report to stdout, or to a new file with `--output`. It records the policy, key counts, mismatches and a `quality` block with duplicate and late counts. Those do not fail the check by themselves. Both candle sets are held in memory.
+
+## Browser report
+
+`uv run python -m scripts.replay_report examples/trades.csv -o audit.html` builds a self-contained page and prints its file URL. It embeds up to 50,000 input rows. Its **Use your CSV** button takes trade and reference files up to 16 MiB and 50,000 rows each, with at most 500 trade markets. Files are read locally and nothing is uploaded. Treat the HTML like the data inside it.

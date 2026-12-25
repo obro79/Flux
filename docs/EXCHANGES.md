@@ -1,6 +1,6 @@
 # Exchange feeds
 
-The ingestion service opens one public spot WebSocket per venue. None requires a key. Each adapter subscribes to 12 USD pairs covering BTC, ETH, SOL, XRP, DOGE, ADA, LINK, AVAX, LTC, SUI, XLM and DOT. The four adapters target 48 venue and pair combinations. The number that trade during a capture depends on activity and feed availability. The optional synthetic `demo` publisher runs separately.
+The ingestion service opens one public spot WebSocket per venue. None requires a key. Each adapter subscribes to 12 USD pairs: BTC, ETH, SOL, XRP, DOGE, ADA, LINK, AVAX, LTC, SUI, XLM and DOT. The optional synthetic `demo` publisher runs separately.
 
 | Exchange ID | Subscription | Trade time | Stored `side` |
 | --- | --- | --- | --- |
@@ -9,53 +9,66 @@ The ingestion service opens one public spot WebSocket per venue. None requires a
 | `bitstamp` | One channel per pair, e.g. `live_trades_btcusd` | Unix `microtimestamp` in microseconds | Trade type 0 means buy, 1 means sell |
 | `bitfinex` | v2 `trades` per pair, e.g. `tBTCUSD` and `tDOGE:USD` | Unix `MTS` in milliseconds | Positive amount means taker buy, negative means taker sell |
 
-The Kafka record keeps the venue's side. Python callers can read `Trade.taker_side`, which reverses Coinbase and passes through the other venues. This assumes Bitstamp's trade direction represents the aggressor. Python datetime precision is microseconds. The candle engine uses each trade's own time.
+The Kafka record keeps the venue's side. `Trade.taker_side` reverses Coinbase and passes through the others. This assumes Bitstamp's trade direction is the aggressor. Python datetimes stop at microseconds. Candles use each trade's own time.
 
-## Capture a replay CSV
+Bitfinex assigns new numeric channel IDs on each connection, so the adapter rebuilds the mapping. It publishes executions (`te`) and ignores the matching updates (`tu`).
 
-Run from the repository root with the project dependencies installed. These commands require no API keys or running services. Capture needs internet access, while replay works offline.
+## Capture to CSV
+
+Run from the repository root with dependencies installed. No keys or running services are needed. Capture needs internet access. Replay works offline.
 
 ```bash
 uv run python -m scripts.capture --seconds 60 --output trades.csv
 uv run python -m scripts.replay_csv trades.csv --output candles.csv --rejects rejects.csv
 ```
 
-Capture opens one connection per venue. Pass `--exchange coinbase --exchange kraken` to restrict the set. The default 60 seconds includes connection setup and retries. Only live updates are written, in local processing order. Each frame gets a UTC receipt time immediately after it is read. The CSV preserves the exchange event time in `time` and stores the later of that time and local receipt in `received_at`. This prevents negative delays when an exchange clock runs ahead. The `clock_adjustments` count tells you how many rows were affected.
+Pass `--exchange coinbase --exchange kraken` to restrict the venues. The 60 seconds include connection setup and retries. Existing files are never overwritten. The stderr summary shows rows per market and errors per venue. A zero can mean a quiet market or an unavailable feed. Exit status 0 means at least one trade was captured, even if some venues failed. 1 means header only, 2 an argument or file error, and 130 Ctrl-C with partial data kept.
 
-The stderr summary shows each market's row count and each venue's connection errors. A zero can mean a quiet market or an unavailable feed. Exit status 0 means at least one trade was captured, even if some venues were unreachable. Status 1 means only the header was written. Status 2 indicates an argument or file error. Existing files are never overwritten. Ctrl-C retains partial data and exits with status 130.
+**Clock adjustment.** `time` is the exchange event time. `received_at` is the later of `time` and the local receipt time, so it is never before `time`. The `clock_adjustments` count shows the affected rows. Do not read transport latency from these columns. See a [recorded capture](results/capture.json).
 
-## Delivery and recovery
+## Disconnects
 
-Ingestion groups updates by product in arrival order. Each acknowledged Kafka record uses a UTF-8 key such as `bitstamp:ETH-USD`. Snapshot history is skipped, including at startup. Bitfinex assigns numeric channel IDs on each connection. The adapter rebuilds this mapping on reconnect, publishes executions (`te`) once per received execution frame and ignores the corresponding updates (`tu`).
-
-A disconnect or rejected subscription triggers a retry after 1–60 seconds with exponential backoff. Bitfinex maintenance pauses execution handling until the server requests resubscription or the connection drops. Bitstamp uses WebSocket ping/pong to detect a broken connection during quiet periods. The other adapters expect regular heartbeat or data frames within 30 seconds.
-
-The adapters start concurrently. If another adapter creates a missing topic first, startup continues. Other topic creation errors enter the reconnect loop. Each adapter waits for Kafka to acknowledge its current batch before reading another frame. During a broker outage, the idempotent producer can keep retrying internally and stall that feed until the send succeeds or raises an error. The reconnect loop handles errors that reach the adapter.
-
-There is no historical backfill after a disconnect. Kafka producer idempotence covers retries within a producer session. Exchange retransmission, process restarts and connection gaps can still cause duplicates or missed trades.
+- There is **no historical backfill**. Trades missed during a gap are lost.
+- Snapshot history is skipped, including at startup.
+- A disconnect or rejected subscription retries after 1 to 60 seconds with exponential backoff.
+- Bitstamp uses WebSocket ping/pong to detect a dead connection. The others expect a frame within 30 seconds.
+- Each adapter waits for Kafka to acknowledge a batch before reading on, so a broker outage can stall the feed.
+- Producer idempotence covers retries within one producer session. Retransmission, restarts and gaps can still cause duplicates or missed trades.
 
 ## Diagnosing a stalled feed
 
-Open **Pipeline Overview** in Grafana. The ingestion endpoint on port 8001 exposes these per-exchange signals. Each timestamp is Unix seconds on the ingestion host. A zero means no observation yet or no send in progress. The dashboard hides zero timestamps when computing ages.
+Open **Pipeline Overview** in Grafana. Ingestion serves these per-exchange metrics on port 8001. Timestamps are Unix seconds, and zero means nothing observed or no send in progress.
 
-| Metric | What to check |
+| Metric | Meaning |
 | --- | --- |
-| `ingestion_ws_connected` | 1 while the socket is open after subscription requests were sent. This does not confirm that every product was accepted. |
-| `ingestion_last_frame_timestamp_seconds` | Last application frame the adapter read, including heartbeats, control messages and malformed frames. Transport ping/pong is excluded. |
-| `ingestion_last_ack_timestamp_seconds` | Last successful Kafka acknowledgment. Failure and cancellation leave it unchanged. |
-| `ingestion_publish_started_timestamp_seconds` | Start of the single pending send for that exchange. Resets to zero on completion, error or cancellation. |
-| `ingestion_publish_wait_seconds` | Histogram of completed send attempts, including failures and cancellations. A send still waiting has no duration sample yet. |
+| `ingestion_ws_connected` | 1 while the socket is open. It does not confirm that every product was accepted. |
+| `ingestion_last_frame_timestamp_seconds` | Last application frame, including heartbeats and malformed frames. Ping/pong excluded. |
+| `ingestion_last_ack_timestamp_seconds` | Last successful Kafka acknowledgment. |
+| `ingestion_publish_started_timestamp_seconds` | Start of the pending send. Zero when none. |
+| `ingestion_publish_wait_seconds` | Histogram of finished send attempts, including failures. A pending send is not in it yet. |
 
-1. **IngestionDown** means Prometheus has failed to scrape ingestion for one minute. Check the process, port 8001 and the Prometheus target first.
-2. **KafkaPublishStalled** means a send age above 60 seconds has persisted for 30 seconds. Compare pending ages across venues, check broker health, topic leaders, producer logs and network connectivity from ingestion. A blocked adapter cannot read the next frame. Confirm recovery when pending age clears and acknowledgments resume as trades arrive.
-3. **FeedDisconnected** means a socket has been down for two minutes. For a single venue check subscription errors and exchange maintenance. For several venues check Kafka topic setup and producer startup, then outbound connectivity. Check **Feed Issues** for reconnects or rejected data.
-4. A growing acknowledgment age alone can mean a quiet market. If frames are arriving but there are no acknowledgments or pending sends, inspect subscription responses and rejected trades. Bitstamp can also have long gaps between frames. Neither age alone triggers an alert.
+[Alerts](../monitoring/alerts.yml): **IngestionDown** (scrape failing for a minute), **KafkaPublishStalled** (a send older than 60 seconds, for 30 seconds: check the broker) and **FeedDisconnected** (socket down for two minutes: check subscription errors, and Kafka startup if several venues are down). An old frame or acknowledgment alone raises no alert, because a market can simply be quiet.
 
-## References and checks
+## Coverage across 48 markets
 
-- [Coinbase Advanced Trade market trades schema](https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/websocket/market-trades.md)
-- [Kraken spot WebSocket v2 trades](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/trade)
-- [Bitstamp WebSocket v2](https://www.bitstamp.net/websocket/v2/), [market list](https://www.bitstamp.net/api/v2/markets/) and [SOL/USD listing](https://blog.bitstamp.net/post/were-listing-pepe-and-relisting-sol-in-the-usa/)
-- [Bitfinex public trades](https://docs.bitfinex.com/reference/ws-public-trades), [connection and maintenance events](https://docs.bitfinex.com/docs/ws-general) and [spot pairs](https://api-pub.bitfinex.com/v2/conf/pub:list:pair:exchange)
+Two separate checks on December 18, 2026, each over 12 USD pairs on four exchanges. Counts by asset are in [results/markets-48.json](results/markets-48.json).
 
-Run the adapter tests offline with `uv run pytest -q tests/test_exchange_normalizers.py tests/test_ingestion.py tests/test_additional_exchanges.py`. The fixtures test parsing and Kafka publication with fake clients. Actual feed availability depends on the network, venue and region.
+| Venue | Trade acks | Depth acks | Valid books | Pairs with trades | Trade callbacks | Pairs with Redis prices | Kafka batches |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Coinbase | 12 | 12 | 12 | 10 | 514 | 12 | 1,568 |
+| Kraken | 12 | 12 | 12 | 8 | 66 | 9 | 162 |
+| Bitstamp | 12 | 12 | 12 | 7 | 40 | 9 | 139 |
+| Bitfinex | 12 | 12 | 12 | 3 | 4 | 7 | 46 |
+| **Total** | **48** | **48** | **48** | **28** | **624** | **37** | **1,915** |
+
+- **Public check** (first five columns), 04:34:28 to 04:35:03 UTC, 35 seconds. A [Node probe](../tests/browser/coverage-live.cjs) ran the **browser** feed adapters, not the Python ingestion service. A valid book had bids and asks, best bid below best ask. A zero means no trade arrived in that window. Callbacks are counted before deduplication.
+- **Private Kafka run** (last two columns), 04:33:39 to 04:36:31 UTC, 172 seconds including startup, on an isolated stack. A Redis price shows downstream activity, not subscription acknowledgment or a complete trade stream.
+
+Both are short observations. They do not estimate capacity or describe the public deployment today.
+
+## References
+
+- [Coinbase market trades](https://docs.cdp.coinbase.com/api-reference/advanced-trade-api/websocket/market-trades.md)
+- [Kraken WebSocket v2 trades](https://docs.kraken.com/exchange/api-reference/spot-websocket-v2/trade)
+- [Bitstamp WebSocket v2](https://www.bitstamp.net/websocket/v2/) and [market list](https://www.bitstamp.net/api/v2/markets/)
+- [Bitfinex public trades](https://docs.bitfinex.com/reference/ws-public-trades) and [connection events](https://docs.bitfinex.com/docs/ws-general)

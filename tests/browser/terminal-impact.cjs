@@ -96,6 +96,19 @@ async function exercise(page, origin) {
   await summary("Sell", "full", { vwap: 9985, filled: 3, bps: 5.01 });
   assert.match(await time.innerText(), /12:01:00/);
 
+  // Ten seconds without an update: the levels stay, but no longer as "Live".
+  const state = page.locator("#impactState");
+  const title = page.locator("#book h2");
+  assert.equal(await state.innerText(), "Live");
+  assert.equal(await title.innerText(), "Order book");
+  await page.clock.setFixedTime(new Date(now + 10_000));
+  await state.filter({ hasText: "Stale" }).waitFor();
+  assert.equal(await title.innerText(), "Stale book");
+  assert.equal(await state.getAttribute("data-state"), "waiting");
+  await page.clock.setFixedTime(new Date(now));
+  await state.filter({ hasText: "Live" }).waitFor();
+  assert.equal(await title.innerText(), "Order book");
+
   const sheet = page.locator("#sheet");
   await page.locator("#impactInspect").click();
   await sheet.waitFor();

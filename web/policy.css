@@ -159,6 +159,7 @@
   white-space: nowrap;
 }
 #benchmark .report-summary p {
+  max-width: 105ch;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }

@@ -45,7 +45,7 @@ export function decisionSummary({
     };
   if (result.baseline == null) return selected("Only a split fills this size");
   if (Object.keys(result.singles).length < 2) return selected("Only one eligible book");
-  if (!split && (!aware || decision.reason !== "risk")) return selected("Best price after fees");
+  if (!split && (!aware || decision.reason !== "risk")) return selected("Best displayed price after fees");
   if (!aware) return selected("Best quoted split after fees");
   if (decision.reason === "risk" || decision.reason === "edge") {
     if (priceQuote === 0) return selected("No savings from splitting");
@@ -145,8 +145,9 @@ export function inspectDecision(showSheet, frame, enabled) {
     </dl>
     <table><thead><tr><th>Exchange</th><th>Taker fee</th><th>Assumed delay</th></tr></thead><tbody>${arms.join("")}</tbody></table>
     <h3>How Flux chooses</h3>
-    <p>Flux tests the quoted allocation and the best single venue on up to 25 seconds of recent depth. The downside estimate is the loss of advantage at the 20th percentile of historical changes, floored at zero. Below the 125 ms sample interval, Flux approximates shorter moves using square-root-of-time scaling.</p>
+    <p>Flux tests the quoted allocation and the best single venue on up to 25 seconds of recent depth. The downside estimate is the loss of advantage at the 20th percentile of historical changes, floored at zero. It is not a probability of losing. Below the 125 ms sample interval, Flux approximates shorter moves using square-root-of-time scaling.</p>
     <p>When one exchange can fill the order, a split must beat this estimate. With fewer than 16 usable windows or under 60% coverage, Flux keeps the price-based allocation. The curve always shows the original quote.</p>
+    <p>In two recordings this rule did not raise average savings. It lost to the single venue less often, and it could not lose more often because it falls back to that venue.</p>
     <p>Use Test latency to change delays and compare both strategies on later books. The delays are assumptions. All fills are simulated.</p>
     <nav aria-label="Routing examples">
       <a href="${policyLink(frame, enabled).replaceAll("&", "&amp;")}">Compare all 12 assets</a>

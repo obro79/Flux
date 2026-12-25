@@ -109,8 +109,7 @@ def test_consumer_constructs_only_selected_roles_before_metrics(monkeypatch, rol
         async def run(self):
             events.append(f"run {self.name}")
 
-    def indicators(*, use_catalog):
-        assert use_catalog
+    def indicators():
         return Worker("indicators")
 
     def bind(port, addr):
