@@ -235,6 +235,50 @@ def test_restarted_publisher_loses_everything_since_its_last_watermark(last, mar
     asyncio.run(run())
 
 
+def test_new_partition_does_not_put_the_history_of_an_exchange_in_doubt() -> None:
+    """After a topic got more partitions, each new one begins with a lost connection of unknown start."""
+
+    def record(item, partition, offset, sent):
+        if isinstance(item, Trade):
+            item = MarketTradeMessage.from_trades(exchange="coinbase", trades=[item])
+        stamp = int(datetime.fromisoformat(sent).timestamp() * 1000)
+        return SimpleNamespace(
+            topic=TP.topic, partition=partition, offset=offset, timestamp=stamp, value=item.model_dump_json().encode()
+        )
+
+    async def run():
+        db = FakeDatabase()
+        old, new = TP, TopicPartition(TP.topic, 1)
+        consumer = make_consumer(db)
+        consumer.group_id = "candle_builder"
+        ends = AsyncMock(return_value={old: 99, new: 99})
+        consumer.consumer = AsyncMock(committed=AsyncMock(return_value=None), end_offsets=ends)
+        consumer._offsets, consumer._partitions = OffsetTracker(), {}
+        lost = ConnectionLost(exchange="coinbase", start=None, end="2020-01-01T09:30:20Z")
+        before = [
+            record(trade_at(f"2020-01-01T09:{minute}:30Z"), 0, minute - 10, f"2020-01-01T09:{minute}:31Z")
+            for minute in range(10, 22)
+        ]
+        before.append(
+            record(Watermark(exchange="coinbase", through="2020-01-01T09:21:10Z"), 0, 12, "2020-01-01T09:21:10Z")
+        )
+        await consumer._process_batch({old: before})
+        # The worker of the new partition can be ahead of the one that has the old.
+        consumer.on_revoke()
+        await consumer._process_batch({new: [record(lost, 1, 0, "2020-01-01T09:30:20Z")]})
+        assert [row["timestamp"].minute for row in db.rows if not row["complete"]] == []
+        assert min(start for _, start in db.gaps) == datetime(2020, 1, 1, 9, 21, tzinfo=timezone.utc)
+        after = [
+            record(trade_at("2020-01-01T09:30:40Z"), 1, 1, "2020-01-01T09:30:41Z"),
+            record(trade_at("2020-01-01T09:31:40Z"), 1, 2, "2020-01-01T09:31:41Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T09:32:06Z"), 1, 3, "2020-01-01T09:32:06Z"),
+        ]
+        await consumer._process_batch({new: after})
+        assert [row["timestamp"].minute for row in db.rows if not row["complete"]] == [30]
+
+    asyncio.run(run())
+
+
 def test_minute_closed_by_the_clock_is_marked_until_the_feed_confirms_it() -> None:
     async def run():
         db = FakeDatabase()

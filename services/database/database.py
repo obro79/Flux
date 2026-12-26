@@ -135,6 +135,8 @@ _MARK_UNJOINABLE = f"""
            OR first_offset > %(first_offset)s AND next_offset > %(next_offset)s)
 """
 # Records before next_offset are in the candle or were counted before, so a replay counts nothing twice.
+# Between two partitions offsets say nothing. A replay can then count twice, and the next _REPLACE forgets
+# the count, so such a trade also leaves the mark that stays.
 _COUNT_LATE = f"""
     UPDATE candles_1m SET
         late_trades = late_trades + (
@@ -142,6 +144,7 @@ _COUNT_LATE = f"""
             WHERE at >= next_offset OR kafka_partition <> %(kafka_partition)s
         ),
         next_offset = CASE WHEN kafka_partition = %(kafka_partition)s THEN %(next_offset)s ELSE next_offset END,
+        gap = gap OR kafka_partition <> %(kafka_partition)s,
         complete = false
     WHERE {_KEY} AND (next_offset <= %(last)s OR kafka_partition <> %(kafka_partition)s)
 """
@@ -406,13 +409,11 @@ class Database:
                 (exchange, partition, closed_to, settled_to),
             )
 
-    def load_feed_state(self, partition: int) -> dict[str, tuple[datetime, datetime]]:
-        """closed_to and settled_to of each exchange in this partition."""
+    def load_feed_state(self) -> dict[tuple[str, int], tuple[datetime, datetime]]:
+        """closed_to and settled_to of each exchange in each partition."""
         with self._write_cursor() as cursor:
-            cursor.execute(
-                "SELECT exchange, closed_to, settled_to FROM feed_state WHERE kafka_partition = %s", (partition,)
-            )
-            return {exchange: (closed_to, settled_to) for exchange, closed_to, settled_to in cursor.fetchall()}
+            cursor.execute("SELECT exchange, kafka_partition, closed_to, settled_to FROM feed_state")
+            return {(exchange, number): tuple(bounds) for exchange, number, *bounds in cursor.fetchall()}
 
     def get_candles(
         self,

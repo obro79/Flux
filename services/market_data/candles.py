@@ -156,6 +156,7 @@ class LiveCandles:
     clock_wait: timedelta = timedelta(seconds=30)
     give_up: timedelta = timedelta(minutes=5)
     told: datetime | None = None  # The last watermark read by this process.
+    elsewhere: datetime = EPOCH  # The furthest closed_to of this exchange in the other partitions, when we started.
     closed_to: datetime = EPOCH  # The feed itself closed every minute before this.
     settled_to: datetime = EPOCH  # Every minute before this is settled.
     candles: dict[tuple[str, datetime], LiveCandle] = field(default_factory=dict)
@@ -179,8 +180,12 @@ class LiveCandles:
         self.told = through if self.told is None else max(self.told, through)
 
     def last_word(self) -> datetime:
-        """Trades up to here are not lost, because a watermark came after them."""
-        return self.closed_to if self.told is None else self.told - self.grace
+        """Trades up to here are not lost, because a watermark came after them.
+
+        The first record of a new partition is often a lost connection with an unknown start. Then the word
+        given in the other partitions counts, or all candles that the exchange ever had would be in doubt.
+        """
+        return max(self.closed_to, self.elsewhere) if self.told is None else self.told - self.grace
 
     def sure_to(self) -> datetime:
         """Records that go missing now cannot hold a trade for a minute before this, unless it is late."""

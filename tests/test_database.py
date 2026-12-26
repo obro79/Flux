@@ -227,6 +227,13 @@ def test_records_of_two_partitions_cannot_be_compared(database):
     assert stored(database) == [(2, 1, ["gap", "late"])]
 
 
+def test_a_late_trade_from_another_partition_stays_marked_when_the_candle_is_stored_again(database):
+    database.insert_candle(tracked(10, 20))
+    database.add_late_trades(tracked(5, 6, trades=1, kafka_partition=1), [5])
+    database.insert_candle(tracked(10, 20))  # The first partition's worker started again.
+    assert stored(database) == [(2, 0, ["gap"])]
+
+
 def test_a_late_trade_is_counted_once_per_record(database):
     database.insert_candle(tracked(10, 20))
     late = tracked(15, 30, trades=3)

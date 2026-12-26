@@ -2,9 +2,10 @@
 
 Each run makes up a few minutes of trades and everything that can go wrong with them: lost
 connections, a restarted or slow publisher, trades that come late, repeats, unreadable records,
-an exchange without watermarks, a clock that runs ahead. The real worker reads that from a fake
-Kafka and is killed, paused and restarted between any two of its steps. After every batch and
-every kill, each stored candle that claims to be complete must equal the candle made from the full list of trades.
+an exchange without watermarks, a clock that runs ahead, a topic that gets a second partition. The
+real worker reads that from a fake Kafka and is killed, paused and restarted between any two of its
+steps. After every batch and every kill, each stored candle that claims to be complete must equal
+the candle made from the full list of trades.
 """
 
 import argparse
@@ -90,7 +91,8 @@ class FakeTable:
         if count:
             place = candle["next_offset"] if same else old["next_offset"]
             late = old["late_trades"] + count
-            self.by_key[self._key(candle)] = self._judge({**old, "late_trades": late, "next_offset": place})
+            gap = old["gap"] or not same
+            self.by_key[self._key(candle)] = self._judge({**old, "late_trades": late, "next_offset": place, "gap": gap})
 
     def insert_gap(self, exchange, lost_from, lost_to):
         self.gaps[exchange, lost_from] = max(lost_to, self.gaps.get((exchange, lost_from), lost_to))
@@ -103,8 +105,8 @@ class FakeTable:
         old = self.state.get((exchange, partition), (closed_to, settled_to))
         self.state[exchange, partition] = max(closed_to, old[0]), max(settled_to, old[1])
 
-    def load_feed_state(self, partition):
-        return {exchange: bounds for (exchange, number), bounds in self.state.items() if number == partition}
+    def load_feed_state(self):
+        return dict(self.state)
 
     def dump(self):
         return self.by_key
@@ -125,10 +127,15 @@ class World:
     def __init__(self, seed):
         self.rng = rng = random.Random(seed)
         self.partitions = rng.choice([1, 1, 1, 2])
-        self.log = [[] for _ in range(self.partitions)]
         self.trades = defaultdict(dict)
         self.trouble = set()
         self.minutes = rng.randint(2, 6)
+        # When the topic gets its second partition. docs/OPERATIONS.md stops all publishers for that.
+        self.grows = None
+        if rng.random() < 0.15:
+            self.partitions, self.grows = 2, rng.uniform(0, self.minutes * 60)
+            self.trouble.add("grown")
+        self.log = [[] for _ in range(self.partitions)]
         self.products = ["BTC-USD", "ETH-USD"][: rng.randint(1, 2)]
         messages = []  # (time sent, order, exchange, what)
         calm = rng.random() < 0.15
@@ -143,7 +150,7 @@ class World:
     def feed(self, exchange, calm):
         rng, length = self.rng, self.minutes * 60
         chance = (lambda p: False) if calm else (lambda p: rng.random() < p)
-        ahead = rng.choice([30, 90, 200]) if chance(0.1) else rng.uniform(-1, 1)
+        ahead = rng.choice([30, 90, 200]) if self.grows is None and chance(0.1) else rng.uniform(-1, 1)
         silent = chance(0.08)  # Like the demo publisher: no watermarks at all.
         late_share = rng.choice([0.05, 0.3]) if chance(0.4) else 0
         if ahead > 2:
@@ -155,6 +162,8 @@ class World:
         while ahead < 2 and not silent and chance(0.35) and len(outages) < 3:
             begin = rng.uniform(0, length)
             outages.append((begin, begin + rng.choice([2, 20, 100]) * rng.random(), rng.random() < 0.4))
+        if self.grows is not None and not silent:
+            outages.append((self.grows - rng.uniform(0, 3), self.grows + rng.uniform(0, 100), True))
         outages.sort()
         out = []
         order = iter(range(10**9))
@@ -237,12 +246,15 @@ class World:
         self.trouble.add("slow")
         begin = rng.uniform(0, self.minutes * 60)
         end = begin + rng.choice([20, 100, 500])
+        if self.grows is not None and begin < self.grows:
+            end = min(end, self.grows)  # It is stopped then, and its last messages find one partition.
         return [(end if begin <= sent < end else sent, place, *rest) for place, (sent, _, *rest) in enumerate(out)]
 
     def append(self, sent, exchange, what, told):
         stamp = int((START.timestamp() + sent) * 1000)
+        partitions = self.partitions if self.grows is None or sent > self.grows else 1
         if isinstance(what, Trade):
-            partition = hash_of(exchange, what.product_id) % self.partitions
+            partition = hash_of(exchange, what.product_id) % partitions
             value = MarketTradeMessage.from_trades(exchange=exchange, trades=[what]).model_dump_json().encode()
             minute = what.time.replace(second=0, microsecond=0)
             entry = self.trades[exchange, what.product_id, minute][what.trade_id]
@@ -254,11 +266,11 @@ class World:
             targets = [partition]
         elif isinstance(what, str):
             targets, value = (
-                [hash_of(exchange, what) % self.partitions],
+                [hash_of(exchange, what) % partitions],
                 self.rng.choice([b"{", exchange_only(exchange)]),
             )
         else:
-            targets, value = range(self.partitions), what.model_dump_json().encode()
+            targets, value = range(partitions), what.model_dump_json().encode()
             if isinstance(what, Watermark):
                 told[exchange] = what.through
         for partition in targets:
@@ -424,7 +436,8 @@ class Run:
         self.stats["checks"] += 1
         for key, row in rows.items():
             total = row["trades"] + row["late_trades"]
-            if total < self.counted.get(key, 0):
+            # Late trades from a second partition are forgotten when the first one stores its candle again.
+            if total < self.counted.get(key, 0) and "grown" not in self.world.trouble:
                 raise Wrong(f"seed {self.seed}: {key} went from {self.counted[key]} trades to {total}")
             self.counted[key] = total
             if row["complete"] and not self.right([key], row, final):
@@ -479,9 +492,10 @@ class Run:
             self.stats["wrong and marked"] += wrong
             if not trouble and not row["complete"]:
                 raise Wrong(f"seed {self.seed}: {key} is marked although nothing went wrong: {row}")
-            if "expired" not in trouble and row["trades"] + row["late_trades"] < len(arrived):
+            # A minute that is split over two partitions is marked, and keeps the trades of one of them.
+            if not trouble & {"expired", "grown"} and row["trades"] + row["late_trades"] < len(arrived):
                 raise Wrong(f"seed {self.seed}: {key} does not account for every trade: {row}")
-            if not trouble & {"repeat", "expired"} and row["trades"] + row["late_trades"] != len(arrived):
+            if not trouble & {"repeat", "expired", "grown"} and row["trades"] + row["late_trades"] != len(arrived):
                 raise Wrong(f"seed {self.seed}: {key} counts a late trade twice: {row}")
         self.stats["runs without trouble"] += not trouble
         for name in trouble:

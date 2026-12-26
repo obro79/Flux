@@ -25,6 +25,7 @@ class PartitionState:
     # Records are missing that could hold trades from before this, also of an exchange not seen so far.
     unsure_to: datetime = EPOCH
     stored_unsure_to: datetime | None = None
+    elsewhere: dict[str, datetime] = field(default_factory=dict)  # How far each exchange is closed in other partitions.
 
 
 class TickerConsumer(BaseConsumer):
@@ -58,17 +59,20 @@ class TickerConsumer(BaseConsumer):
 
     async def _open(self, partition: TopicPartition, first: aiokafka.ConsumerRecord) -> PartitionState:
         """Find out what an earlier worker settled, and whether Kafka still has everything that it had not."""
-        known = await _in_thread(self._load_feed_state, partition.partition)
+        known = await _in_thread(self._load_feed_state)
         committed = await self.consumer.committed(partition)
         state = PartitionState()
         # Start at the beginning, or where the last worker of this kind stopped. After a long
         # break Kafka may have deleted records in between, and then starts at the oldest it has.
         whole = first.offset == 0
-        if PARTITION in known:
-            _, state.unsure_to = known.pop(PARTITION)
-            whole |= committed is not None and first.offset <= committed
-        for exchange, (closed_to, settled_to) in known.items():
-            state.feeds[exchange] = LiveCandles(exchange, self.grace, closed_to=closed_to, settled_to=settled_to)
+        for (exchange, number), (closed_to, settled_to) in known.items():
+            if number != partition.partition:
+                state.elsewhere[exchange] = max(closed_to, state.elsewhere.get(exchange, EPOCH))
+            elif exchange == PARTITION:
+                state.unsure_to = settled_to
+                whole |= committed is not None and first.offset <= committed
+            else:
+                state.feeds[exchange] = LiveCandles(exchange, self.grace, closed_to=closed_to, settled_to=settled_to)
         if not whole:
             self._doubt_everyone(state, record_time(first.timestamp))
         return state
@@ -83,7 +87,8 @@ class TickerConsumer(BaseConsumer):
         state = self._partitions[self.current_partition]
         feed = state.feeds.get(exchange)
         if feed is None:
-            feed = state.feeds[exchange] = LiveCandles(exchange, self.grace)
+            elsewhere = state.elsewhere.get(exchange, EPOCH)
+            feed = state.feeds[exchange] = LiveCandles(exchange, self.grace, elsewhere=elsewhere)
             if state.unsure_to > EPOCH:
                 self._gaps.append((exchange, EPOCH, state.unsure_to))
         return feed
@@ -166,8 +171,8 @@ class TickerConsumer(BaseConsumer):
                 state.clock = max(state.clock, now)
 
     @retry_policy
-    def _load_feed_state(self, partition: int) -> dict[str, tuple[datetime, datetime]]:
-        return self.db.load_feed_state(partition)
+    def _load_feed_state(self) -> dict[tuple[str, int], tuple[datetime, datetime]]:
+        return self.db.load_feed_state()
 
     @retry_policy
     def _write(self, gaps: list, candles: list, late: list, bounds: list) -> None:
