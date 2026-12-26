@@ -9,6 +9,8 @@ The [candle engine benchmark](BENCHMARK.md) measures one part in memory. This on
 - **When that publisher falls behind, candles are stored wrong.** In three runs of 140 seconds at 3,000 a second, all 432 candles were wrong. See [the publisher](#the-publisher-is-the-limit).
 - A worker killed with SIGKILL lost no candle in any run. It took 14 to 46 seconds to catch up at 8,000 trades a second. About 10 of those are Kafka waiting to be sure the old worker is dead.
 
+**These runs are from before candles said whether they are complete.** Since then minutes close by the exchange's own [watermarks](ARCHITECTURE.md#what-the-exchanges-own-feed-says). A publisher that is behind also sends its watermarks late, so a minute stays open for it, up to 30 seconds. A candle closed without the watermark is marked. A restarted candle worker now reads about two minutes again instead of one, so its times after a kill would be longer.
+
 Every run is in [load.json](results/load.json).
 
 ## Run it

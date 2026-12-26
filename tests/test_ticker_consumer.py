@@ -15,7 +15,7 @@ from services.consumer.offsets import OffsetTracker
 from services.consumer.ticker_consumer import PartitionState, TickerConsumer
 from services.database.database import Database
 from services.market_data.candles import CandleAggregator, minute_bucket
-from services.market_data.models import ConnectionLost, Trade, Watermark
+from services.market_data.models import ConnectionLost, MarketTradeMessage, Trade, Watermark
 
 TP = TopicPartition("market_trades", 0)
 
@@ -546,3 +546,96 @@ def test_shutdown_waits_for_the_write_in_progress_before_disconnecting():
 
     asyncio.run(run())
     assert events == ["stored", "disconnected"]
+
+
+# The table in docs/ARCHITECTURE.md: what is read, the commit after it, and trades by stored candle.
+EXAMPLE = [
+    (trade_at("2026-01-01T12:00:50Z", trade_id="b1"), 40, {}),
+    (trade_at("2026-01-01T12:00:55Z", trade_id="e1", product_id="ETH-USD"), 40, {}),
+    (trade_at("2026-01-01T12:01:02Z", trade_id="b2"), 40, {}),
+    (Watermark(exchange="coinbase", through="2026-01-01T12:01:06Z"), 40, {"BTC 0": 1, "ETH 0": 1}),
+    (trade_at("2026-01-01T12:00:58Z", trade_id="e2", product_id="ETH-USD"), 40, {"BTC 0": 1, "ETH 0": 2}),
+    (Watermark(exchange="coinbase", through="2026-01-01T12:02:06Z"), 42, {"BTC 0": 1, "ETH 0": 2, "BTC 1": 1}),
+    (trade_at("2026-01-01T12:00:59Z", trade_id="e3", product_id="ETH-USD"), 42, {"BTC 0": 1, "ETH 0": 2, "BTC 1": 1}),
+]
+SENT = [0, 5, 12, 16, 20, 76, 80]  # Seconds after the first record.
+
+
+def test_the_worked_example_and_a_kill_at_every_point_of_it():
+    """Kill the worker at every record: before the write, before the commit and after it. The next one finishes."""
+    records = []
+    for offset, (item, _, _) in enumerate(EXAMPLE, 40):
+        message = (
+            MarketTradeMessage.from_trades(exchange="coinbase", trades=[item]) if isinstance(item, Trade) else item
+        )
+        sent = datetime(2026, 1, 1, 12, 0, 50, tzinfo=timezone.utc) + timedelta(seconds=SENT[offset - 40])
+        records.append(
+            SimpleNamespace(
+                topic=TP.topic,
+                offset=offset,
+                timestamp=int(sent.timestamp() * 1000),
+                value=message.model_dump_json().encode(),
+            )
+        )
+
+    class Killed(Exception):
+        pass
+
+    def trades(db):
+        rows = {(row["product_id"][:3], row["timestamp"].minute): row["trades"] for row in db.rows}
+        return {f"{product} {minute}": count for (product, minute), count in rows.items()}
+
+    async def work(db, kafka, stop_at=None, point=None):
+        consumer = make_consumer(db)
+        consumer.group_id = "candle_builder"
+        consumer._partitions = {}
+        consumer._offsets = OffsetTracker()
+
+        async def commit(offsets):
+            if at == stop_at and point == "before the commit":
+                raise Killed
+            kafka["commit"] = offsets[TP]
+
+        consumer.consumer = Mock(
+            commit=commit,
+            committed=AsyncMock(return_value=kafka["commit"]),
+            end_offsets=AsyncMock(return_value={TP: 99}),
+        )
+        write = consumer._write
+
+        def write_or_die(*args):
+            if at == stop_at and point == "before the write":
+                raise Killed
+            write(*args)
+
+        consumer._write = write_or_die
+        seen = []
+        for record in [record for record in records if record.offset >= kafka["commit"]]:
+            at = record.offset
+            await consumer._process_batch({TP: [record]})
+            seen.append((kafka["commit"], trades(db)))
+            if at == stop_at:
+                raise Killed
+        return seen
+
+    def fresh():
+        db = FakeDatabase()
+        db.save_feed_state("", 0, datetime(1970, 1, 1, tzinfo=timezone.utc), datetime(1970, 1, 1, tzinfo=timezone.utc))
+        return db, {"commit": 40}
+
+    db, kafka = fresh()
+    assert asyncio.run(work(db, kafka)) == [(commit, stored) for _, commit, stored in EXAMPLE]
+    whole = db.dump()
+    assert [row["late_trades"] for row in db.rows] == [0, 1, 0]
+    assert [row["complete"] for row in db.rows] == [True, False, True]
+
+    for stop_at in range(40, 47):
+        for point in ("before the write", "before the commit", "after the commit"):
+            db, kafka = fresh()
+            with pytest.raises(Killed):
+                asyncio.run(work(db, kafka, stop_at, point))
+            before = trades(db)
+            for _, after in asyncio.run(work(db, kafka)):
+                # Never a partial candle in place of a fuller one, not even until the next record.
+                assert all(after[key] >= count for key, count in before.items()), (stop_at, point)
+            assert db.dump() == whole, (stop_at, point)

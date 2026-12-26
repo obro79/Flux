@@ -73,7 +73,7 @@ function renderEvidence(evidence) {
       "The first worker stopped with trades in memory. The second stopped after the PostgreSQL write and before the Kafka commit. The third replayed the six records and left one unchanged candle with VWAP " +
         r.candle.vwap +
         ".",
-      "python -m scripts.recovery_smoke --after-write --help",
+      "python -m scripts.recovery_smoke --help",
     ],
     [
       snapshots.skipped.raw.committed - snapshots.initial.raw.committed + " skipped",

@@ -36,12 +36,30 @@ curl -sS -o /dev/null -w '%{http_code}\n' "$base/metrics"
 
 Check that a liquid market's candle timestamps advance after a full minute plus grace, and that a WebSocket example from `/markets` receives updates.
 
+## Upgrade to candles that say whether they are complete
+
+The candle worker adds the columns and two small tables when it starts. Stop the old candle worker first. The API needs the new columns, so start the worker before it, as Compose does.
+
+- Rows from before the upgrade get `complete = false` and the reason `unchecked`. No later write changes them.
+- The first minutes after the upgrade are marked `gap`, about five after the first record that the new worker reads. The old worker did not note what it had stored.
+- An old worker must not run next to a new one. It would store candles that nothing may replace.
+
+To see what is marked:
+
+```sql
+SELECT exchange, product_id, timestamp, gap, late_trades, by_clock
+FROM candles_1m WHERE NOT complete ORDER BY timestamp DESC LIMIT 50;
+
+SELECT * FROM feed_gaps ORDER BY lost_from DESC LIMIT 50;
+```
+
 ## Triage
 
 | Signal | First checks |
 | --- | --- |
 | Liveness fails or Caddy returns 502 | Service state, Caddy logs, API startup errors. |
 | Readiness returns 503 | `checks` for Redis or PostgreSQL, connectivity, credentials, schema initialization. |
+| Many candles have the reason `clock` | The exchange's watermarks stopped or come more than 30 seconds late: feed connection, Kafka publish duration, consumer lag. |
 | Readiness passes but data is stale | Feed connections, Kafka publish duration, consumer lag, dead letters, candle flushes, WebSocket polling errors. Readiness does not test freshness. |
 
 Prometheus uses three scrape jobs for five targets. Configure external delivery for the [alert rules](../monitoring/alerts.yml) separately, and keep independent public probes.
@@ -52,6 +70,7 @@ Pause the rollout and keep the logs.
 
 1. If the old release ran all workers in one consumer, first run `prod stop quotes indicators` with the current Compose file, or they keep consuming partitions alongside it.
 2. Restore the previous configuration and images under the same Compose project. Confirm schema compatibility before starting the old consumer.
-3. With a compatible schema and previous images tagged locally, run `prod up -d --no-build --pull never` and repeat the checks. Otherwise stop writers and validate a coordinated restore of database and Kafka offsets in isolation first.
+3. A candle worker from before `complete` can run on the new schema. Its rows then count as `unchecked`.
+4. With a compatible schema and previous images tagged locally, run `prod up -d --no-build --pull never` and repeat the checks. Otherwise stop writers and validate a coordinated restore of database and Kafka offsets in isolation first.
 
 Do not delete volumes or reset offsets blindly. The [recovery exercise](RECOVERY.md) is a disposable test.
