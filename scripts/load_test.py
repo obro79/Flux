@@ -35,7 +35,7 @@ from aiokafka.admin import AIOKafkaAdminClient
 from scripts.benchmark import machine as system
 from scripts.recovery_smoke import local_dsn
 from scripts.snapshot_smoke import create_topic, validate_targets
-from services.market_data.models import MarketTradeMessage, Trade, market_key
+from services.market_data.models import MarketTradeMessage, Trade, Watermark, market_key
 from services.products import PRODUCTS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -49,6 +49,7 @@ SAMPLE = 0.5
 BEHIND_LIMIT = 1.0
 GENERATOR_LIMIT_MS = 10
 GRACE = 5
+CLOCK_WAIT = 30  # When a minute that no watermark closes is closed by the clock.
 PACIFIC = ZoneInfo("America/Los_Angeles")
 
 
@@ -166,11 +167,18 @@ def stamp(plan):
     return time.time_ns() // 1_000_000 + plan["workload"][-1]
 
 
+def watermark(venue, ms):
+    """The record with which an exchange's feed says how far it is complete. One a second, as in production."""
+    through = datetime(1970, 1, 1, tzinfo=UTC) + timedelta(milliseconds=ms)
+    return Watermark(exchange=venue, through=through).model_dump_json().encode()
+
+
 async def send_batched(plan, names, workload, log):
     """Put all messages that are due into one Kafka batch. Cheap enough to outrun every worker."""
     encode = encoder(names)
     payloads = [(market_key(*names[market]), encode(market, trades)) for market, trades, _ in workload]
     start, per_second = plan["start_ns"], plan["messages_per_second"]
+    marked = start
     acknowledgements = []
     async with AIOKafkaProducer(
         bootstrap_servers=plan["server"], enable_idempotence=True, max_batch_size=900_000
@@ -190,6 +198,13 @@ async def send_batched(plan, names, workload, log):
                 if batch.append(key=key, value=value, timestamp=stamp(plan)) is None:
                     break
                 sent += 1
+            if sent == due and (now - marked >= 1_000_000_000 or sent == len(payloads)):
+                marked = now
+                for venue in venues(plan["name"]):
+                    value = watermark(
+                        venue, start // 1_000_000 + (sent - 1) * 1000 // per_second + plan["workload"][-1]
+                    )
+                    batch.append(key=venue.encode(), value=value, timestamp=stamp(plan))
             entry[1] = sent
             log.append(entry)
             acknowledged = await producer.send_batch(batch, plan["name"], partition=0)
@@ -247,12 +262,17 @@ async def send_as_ingestion(plan, names, workload, log):
         adapter = Venue(venue)
         async with AIOKafkaProducer(bootstrap_servers=plan["server"], enable_idempotence=True) as producer:
             await ready(plan, producer)
+            marked = plan["start_ns"]
             for index, message in queue:
                 while (wait := schedule.due(index) - time.time_ns()) > 0:
                     await asyncio.sleep(wait / 1e9)
                 began = time.time_ns()
                 await adapter.publish(OneTopic(producer), message)
                 log.append((index, index + 1, began, time.time_ns()))
+                if schedule.due(index) - marked >= 1_000_000_000 or message is queue[-1][1]:
+                    marked = schedule.due(index)
+                    value = watermark(venue, marked // 1_000_000 + plan["workload"][-1])
+                    await producer.send_and_wait(plan["name"], value, timestamp_ms=stamp(plan))
 
     async with asyncio.TaskGroup() as group:
         for venue, queue in queues.items():
@@ -537,13 +557,13 @@ STAGES = (
     ("metrics endpoint", ("generate_latest", "ThreadingWSGIServer", "process_request_thread")),
     ("Kafka commit", ("commit", "_commit_safe_offsets")),
     ("Redis write", ("publish_to_redis",)),
-    ("PostgreSQL write", ("_insert_sealed",)),
+    ("PostgreSQL write", ("_write",)),
     ("JSON decoding", ("loads",)),
     ("Pydantic validation", ("model_validate",)),
     ("trade time check", ("validate_record_times", "record_time")),
     ("duplicate check", ("observe",)),
     ("indicator arithmetic", ("snapshot",)),
-    ("candle arithmetic", ("add_trade", "flush_ready", "can_seal", "minute_bucket")),
+    ("candle arithmetic", ("add_trade", "due", "bounds", "saved", "minute_bucket")),
     ("metric counters", ("inc", "labels", "_report_decisions")),
     ("offset tracking", ("defer_until_durable", "committable", "defer")),
     ("other work per trade", ("process_trade", "_parse", "_process_partition", "_process_batch")),
@@ -651,7 +671,9 @@ class Run:
             cursor.execute("SELECT count(*) FROM candles_1m GROUP BY timestamp ORDER BY timestamp DESC LIMIT 1")
             kill["newest_minute_rows"] = (cursor.fetchone() or (0,))[0]
         # Nobody else commits for this group until the new worker joins it.
-        kill["base"] = asyncio.run(committed(self.args.bootstrap_server, f"{self.name}_{ROLES[role]}"))
+        offset = asyncio.run(committed(self.args.bootstrap_server, f"{self.name}_{ROLES[role]}"))
+        # Every second of messages is followed by one watermark per exchange. Count only the messages.
+        kill["base"] = round(offset * self.per_second / (self.per_second + VENUES))
         self.kills.append(kill)
         self.start_worker(role)
 
@@ -823,17 +845,17 @@ class Run:
     def check_candles(self, cursor, names, workload, start_ms):
         watch = self.threads[1]
         args = self.args
-        # The wall clock seals the last minute once it is over and the grace time has passed.
+        # No watermark ends the last minute, so the clock closes it after CLOCK_WAIT.
         last_ms = start_ms + self.shift_ms + int(args.seconds * 1000)
         closed = last_ms // 60_000 + 1
-        if args.boundary_after:  # Stamped ahead of the clock, so only a later trade can seal a minute.
+        if args.boundary_after:  # Stamped ahead of the clock, so only a watermark can close a minute.
             closed = (last_ms - 1000 - GRACE * 1000) // 60_000
         oracle = Oracle()
         for market, trades, _ in messages(*workload):
             oracle.add(market, trades)
         limit = datetime.fromtimestamp(closed * 60, UTC)
         expected = {key: row for key, row in oracle.candles(names).items() if key[2] < limit}
-        deadline = max(time.time(), limit.timestamp() - self.shift_ms / 1000 + GRACE) + 20
+        deadline = max(time.time(), limit.timestamp() - self.shift_ms / 1000 + CLOCK_WAIT) + 20
         while time.time() < deadline and not expected.keys() <= watch.seen.keys():
             self.check_alive()
             time.sleep(0.1)
@@ -842,6 +864,8 @@ class Run:
             "SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap FROM candles_1m"
         )
         rows = cursor.fetchall()
+        cursor.execute("SELECT count(*) FROM candles_1m WHERE complete")
+        complete = cursor.fetchone()[0]
         # All markets of a minute are written in one burst: one delay per minute, until the last is readable.
         # Only minutes whose end and grace time fell inside the load count.
         ends = {}
@@ -849,7 +873,8 @@ class Run:
             end = (key[2] + timedelta(minutes=1)).timestamp() * 1000 - self.shift_ms
             if start_ms + args.warmup * 1000 < end < start_ms + (args.seconds - GRACE - 1) * 1000:
                 ends[end] = max(ends.get(end, 0), round(at / 1e9 - end / 1000, 3))
-        return {"candles": compare(expected, rows), "minute_end_to_last_candle_s": [ends[end] for end in sorted(ends)]}
+        candles = {**compare(expected, rows), "complete": complete}
+        return {"candles": candles, "minute_end_to_last_candle_s": [ends[end] for end in sorted(ends)]}
 
     def check_redis(self, names, workload):
         """Compare the final value of every market with the workload: last trade, and the mean of the last five."""

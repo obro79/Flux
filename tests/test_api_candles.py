@@ -29,6 +29,9 @@ def request(query="", resolution="1m", product="BTC-USD"):
                 "volume": 0.5,
                 "trades": 7,
                 "vwap": 100.25,
+                "complete": False,
+                "late_trades": 3,
+                "reasons": ["gap", "late"],
             }
         ]
 
@@ -57,6 +60,8 @@ def test_get_candles_returns_1m_rows():
     status, rows, read = request()
     assert status == 200
     assert rows[0]["trades"] == 7 and rows[0]["vwap"] == 100.25
+    assert rows[0]["complete"] is False
+    assert rows[0]["reasons"] == ["gap", "late"] and rows[0]["late_trades"] == 3
     read.assert_called_once_with("BTC-USD", 100, exchange="coinbase", resolution="1m", before=None)
 
 

@@ -1,0 +1,21 @@
+{
+ "runs": 20000,
+ "unmarked wrong candles": 0,
+ "candles": 191051,
+ "checks": 1448735,
+ "complete": 128812,
+ "complete longer bars": 52394,
+ "kills": 29705,
+ "longer bars": 136096,
+ "pauses": 7109,
+ "runs with ahead": 3144,
+ "runs with expired": 871,
+ "runs with late": 7917,
+ "runs with lost": 8047,
+ "runs with repeat": 14531,
+ "runs with silent": 2716,
+ "runs with slow": 7168,
+ "runs with unreadable": 3048,
+ "runs without trouble": 3415,
+ "wrong and marked": 18008
+}

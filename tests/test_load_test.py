@@ -180,6 +180,7 @@ def test_real_workers_survive_a_kill_at_a_low_rate(capsys, tmp_path):
     result = json.loads(capsys.readouterr().out)
     assert status == 0, result["problems"]
     assert result["candles"]["correct"] == result["candles"]["expected"] == load.MARKETS
+    assert result["candles"]["complete"] == load.MARKETS
     assert result["kills"][0]["role"] == "candles"
     assert result["kills"][0]["trades_read_again_at_least"] > 0
     assert json.loads(output.read_text())["runs"] == [result]

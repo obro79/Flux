@@ -107,6 +107,10 @@ def counter_value(counter, **labels) -> float:
     return counter.labels(**labels)._value.get()
 
 
+def fake_db():
+    return Mock(load_feed_state=Mock(return_value={}))
+
+
 def test_run_fans_out_every_trade_in_a_message() -> None:
     message = MarketTradeMessage.from_trades(
         exchange="coinbase",
@@ -189,7 +193,7 @@ def test_feed_state_is_read_in_order_and_is_not_a_trade() -> None:
 @pytest.mark.parametrize("worker", [TickerConsumer, RawConsumer, IndicatorEngineConsumer])
 def test_every_worker_passes_over_feed_state(worker) -> None:
     async def run() -> None:
-        consumer = worker(db=Mock()) if worker is TickerConsumer else worker()
+        consumer = worker(db=fake_db()) if worker is TickerConsumer else worker()
         consumer._offsets = OffsetTracker()
         consumer.dlq_producer = AsyncMock()
         consumer.redis = AsyncMock()
@@ -345,12 +349,15 @@ class KafkaLog(FakeKafkaConsumer):
     def highwater(self, tp):
         return self.fetched
 
+    async def committed(self, tp):
+        return None
+
     async def end_offsets(self, partitions):
         return dict.fromkeys(partitions, self.end)
 
 
 def test_minute_stays_open_while_kafka_holds_unread_trades_after_a_stall(monkeypatch):
-    db = Mock()
+    db = fake_db()
     kafka = KafkaLog([[trade_record("first", 0)], [trade_record("second", 1)], []], end=2)
     run_ticker(monkeypatch, kafka, db)
     [call] = db.insert_candle.call_args_list
@@ -359,7 +366,7 @@ def test_minute_stays_open_while_kafka_holds_unread_trades_after_a_stall(monkeyp
 
 
 def test_ticker_restart_rebuilds_unflushed_minute_before_commit(monkeypatch):
-    db = Mock()
+    db = fake_db()
     first, second = trade_record("first", 0), trade_record("second", 1)
     crashed = KafkaLog([[first]], end=2)
     run_ticker(monkeypatch, crashed, db)
@@ -382,32 +389,53 @@ def feed_record(offset, seconds, exchange="coinbase", sent=None):
     return record
 
 
+def watermark_record(offset, seconds, exchange="coinbase", sent=None):
+    record = feed_record(offset, seconds, exchange, sent)
+    through = make_trade("0", 1).time + timedelta(seconds=seconds)
+    record.value = Watermark(exchange=exchange, through=through).model_dump_json().encode()
+    return record
+
+
 def test_one_fast_venue_clock_does_not_close_the_minute_for_the_others(monkeypatch):
-    db = Mock()
+    db = fake_db()
     records = [
         feed_record(0, 0, sent=0),
         feed_record(1, 91, exchange="kraken", sent=1),  # Stamped 90 s ahead, within the allowed skew.
         feed_record(2, 2, sent=2),
         feed_record(3, 70, sent=70),
+        watermark_record(4, 70, sent=70),
     ]
-    run_ticker(monkeypatch, KafkaLog([records], end=5), db)
+    run_ticker(monkeypatch, KafkaLog([records], end=6), db)
     [call] = db.insert_candle.call_args_list
     assert call.args[0]["exchange"] == "coinbase"
     assert call.args[0]["trades"] == 2
 
 
+def test_a_watermark_closes_minutes_for_its_own_venue_only(monkeypatch):
+    db = fake_db()
+    records = [
+        feed_record(0, 0, sent=0),
+        feed_record(1, 0, exchange="kraken", sent=0),
+        watermark_record(2, 70, exchange="kraken", sent=70),
+        feed_record(3, 2, sent=71),
+    ]
+    run_ticker(monkeypatch, KafkaLog([records], end=5), db)
+    [call] = db.insert_candle.call_args_list
+    assert call.args[0]["exchange"] == "kraken"
+
+
 @pytest.mark.parametrize("timestamp", [None, -1])
 def test_event_time_closes_minutes_when_kafka_has_no_timestamp(monkeypatch, timestamp):
-    db = Mock()
-    records = [feed_record(0, 0), feed_record(1, 70)]
+    db = fake_db()
+    records = [feed_record(0, 0), feed_record(1, 70), watermark_record(2, 70)]
     for record in records:
         record.timestamp = timestamp
-    run_ticker(monkeypatch, KafkaLog([records], end=3), db)
+    run_ticker(monkeypatch, KafkaLog([records], end=4), db)
     db.insert_candle.assert_called_once()
 
 
 def test_unanswered_end_offset_request_leaves_the_minute_for_replay(monkeypatch):
-    db = Mock()
+    db = fake_db()
     kafka = KafkaLog([[trade_record("first", 0)]], end=1)
     kafka.end_offsets = AsyncMock(side_effect=KafkaTimeoutError)
     with pytest.raises(KafkaTimeoutError):

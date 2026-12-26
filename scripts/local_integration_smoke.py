@@ -180,13 +180,14 @@ async def run_smoke() -> None:
 
         product = f"SMOKE-{uuid4().hex}"
         # Use one message in the current minute. Historical minutes may already
-        # be sealed on a reused partition. Allow up to a minute plus grace.
+        # be settled on a reused partition. No watermark follows, so the clock closes
+        # the minute 30 seconds after its end.
         minute = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         await emit_payload(product, smoke_payload(product, minute))
         wait_for(
             f"exact candle for {product} at {minute.isoformat()}",
             lambda: candle_available(product, minute),
-            timeout=80,
+            timeout=110,
         )
 
         if not unsupported_resolution_is_400(product):

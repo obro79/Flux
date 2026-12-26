@@ -10,11 +10,12 @@ import pytest
 from aiokafka import TopicPartition
 from tenacity import RetryError, stop_after_attempt, wait_none
 
+from scripts.random_candles import FakeTable
 from services.consumer.offsets import OffsetTracker
-from services.consumer.ticker_consumer import TickerConsumer
+from services.consumer.ticker_consumer import PartitionState, TickerConsumer
 from services.database.database import Database
 from services.market_data.candles import CandleAggregator, minute_bucket
-from services.market_data.models import Trade
+from services.market_data.models import ConnectionLost, MarketTradeMessage, Trade, Watermark
 
 TP = TopicPartition("market_trades", 0)
 
@@ -40,24 +41,12 @@ def trade_at(
     )
 
 
-class FakeDatabase:
-    def __init__(self) -> None:
-        self._rows: dict[tuple[str, str, datetime], dict[str, object]] = {}
-
-    def insert_candle(self, candle: dict[str, object]) -> None:
-        key = (
-            str(candle["exchange"]),
-            str(candle["product_id"]),
-            candle["timestamp"],
-        )
-        self._rows.setdefault(key, candle.copy())
-
-    def disconnect(self) -> None:
-        return None
+class FakeDatabase(FakeTable):
+    """The rows in the order in which they were first stored."""
 
     @property
     def rows(self) -> list[dict[str, object]]:
-        return list(self._rows.values())
+        return list(self.by_key.values())
 
 
 def test_minute_bucket_normalizes_to_utc() -> None:
@@ -128,24 +117,156 @@ def make_consumer(db):
     consumer.consumer = Mock(end_offsets=AsyncMock(side_effect=lambda tps: dict.fromkeys(tps, 2)))
     consumer._record = SimpleNamespace(offset=0, timestamp=None)
     consumer.current_partition = TP
+    consumer._partitions = defaultdict(PartitionState)  # As if opened at the start of the topic.
     return consumer
+
+
+async def feed_says(consumer, through, *, exchange="coinbase"):
+    """The exchange's own word that everything up to this time has been read."""
+    await consumer.process_feed_state(Watermark(exchange=exchange, through=through))
 
 
 def read_everything(consumer):
     consumer._offsets.processed = defaultdict(lambda: 2)
 
 
-def test_late_trade_after_flush_is_rejected_before_persistence() -> None:
+def next_record(consumer):
+    """Move on to the next Kafka record, as the base class does."""
+    consumer._record = SimpleNamespace(offset=consumer._record.offset + 1, timestamp=None)
+    consumer._offsets.processed = {TP: consumer._record.offset + 1}
+    consumer.consumer.end_offsets = AsyncMock(return_value={TP: 10**6})
+
+
+def test_late_trade_corrects_the_stored_candle_until_the_minute_is_settled() -> None:
     async def run():
         db = FakeDatabase()
         consumer = make_consumer(db)
         await consumer.process_trade(trade_at("2026-04-13T22:39:10Z", trade_id="1", price=100, size=1))
-        await consumer.process_trade(trade_at("2026-04-13T22:40:05Z", product_id="ETH-USD"))
-        await consumer.process_trade(trade_at("2026-04-13T22:39:20Z", trade_id="2", price=101, size=2))
-        await consumer.process_trade(trade_at("2026-04-13T22:41:05Z", product_id="ETH-USD"))
+        await feed_says(consumer, "2026-04-13T22:40:05Z")
         await consumer.on_batch_end()
-        [candle] = [row for row in db.rows if row["product_id"] == "BTC-USD"]
-        assert (candle["open"], candle["close"], candle["volume"]) == (100, 100, 1)
+        [candle] = db.rows
+        assert (candle["close"], candle["volume"], candle["complete"]) == (100, 1, True)
+
+        next_record(consumer)
+        await consumer.process_trade(trade_at("2026-04-13T22:39:20Z", trade_id="2", price=101, size=2))
+        await consumer.on_batch_end()
+        [candle] = db.rows
+        assert (candle["open"], candle["close"], candle["volume"], candle["complete"]) == (100, 101, 3, True)
+        assert consumer._offsets.committable() == {TP: 0}  # Its trades are still needed for the next correction.
+
+        next_record(consumer)
+        await feed_says(consumer, "2026-04-13T22:41:05Z")
+        await consumer.on_batch_end()
+        assert consumer._offsets.committable() == {TP: 3}
+
+        for _ in range(2):  # Read twice, as after a crash before the commit. It counts once.
+            consumer._record = SimpleNamespace(offset=2, timestamp=None)
+            next_record(consumer)
+            await consumer.process_trade(trade_at("2026-04-13T22:39:30Z", trade_id="3", price=500, size=9))
+            await consumer.on_batch_end()
+            [candle] = db.rows
+            assert (candle["close"], candle["volume"], candle["late_trades"]) == (101, 3, 1)
+            assert not candle["complete"]
+
+    asyncio.run(run())
+
+
+def test_trade_for_a_settled_minute_without_a_candle_makes_one() -> None:
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        await feed_says(consumer, "2026-04-13T22:45:00Z")
+        await consumer.on_batch_end()
+        next_record(consumer)
+        await consumer.process_trade(trade_at("2026-04-13T22:39:20Z", trade_id="1", price=101, size=2))
+        await consumer.on_batch_end()
+        [candle] = db.rows
+        assert (candle["close"], candle["trades"], candle["complete"]) == (101, 1, True)
+        next_record(consumer)
+        await consumer.process_trade(trade_at("2026-04-13T22:39:21Z", trade_id="2", price=102, size=2))
+        await consumer.on_batch_end()
+        [candle] = db.rows
+        assert (candle["close"], candle["trades"], candle["late_trades"], candle["complete"]) == (101, 1, 1, False)
+
+    asyncio.run(run())
+
+
+def test_lost_connection_marks_the_minutes_it_touches_and_no_others() -> None:
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        for minute in range(4):
+            for exchange in ("coinbase", "kraken"):
+                await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:30Z", exchange=exchange))
+        await feed_says(consumer, "2020-01-01T00:01:05Z")
+        await consumer.on_batch_end()
+        lost = ConnectionLost(exchange="coinbase", start="2020-01-01T00:01:20Z", end="2020-01-01T00:02:10Z")
+        await consumer.process_feed_state(lost)
+        await feed_says(consumer, "2020-01-01T00:04:05Z")
+        await feed_says(consumer, "2020-01-01T00:04:05Z", exchange="kraken")
+        await consumer.on_batch_end()
+        marked = [(row["exchange"], row["timestamp"].minute) for row in db.rows if not row["complete"]]
+        assert marked == [("coinbase", 1), ("coinbase", 2)]
+        assert all(row["gap"] for row in db.rows if not row["complete"])
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ("last", "marks"),
+    [
+        ("2020-01-01T00:01:40Z", [False, True, True, False]),
+        # A trade from the end of the first minute may still have been on its way.
+        ("2020-01-01T00:01:04Z", [True, True, True, False]),
+    ],
+)
+def test_restarted_publisher_loses_everything_since_its_last_watermark(last, marks) -> None:
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        for minute in range(4):
+            await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:30Z"))
+        await feed_says(consumer, last)
+        await consumer.process_feed_state(ConnectionLost(exchange="coinbase", start=None, end="2020-01-01T00:02:50Z"))
+        await feed_says(consumer, "2020-01-01T00:04:05Z")
+        await consumer.on_batch_end()
+        assert [row["gap"] for row in db.rows] == marks
+
+    asyncio.run(run())
+
+
+def test_minute_closed_by_the_clock_is_marked_until_the_feed_confirms_it() -> None:
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        read_everything(consumer)
+        await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
+        with patch("services.consumer.ticker_consumer.datetime") as clock:
+            clock.now.return_value = datetime(2020, 1, 1, 0, 1, 29, tzinfo=timezone.utc)
+            await consumer.on_batch_end()
+            assert not db.rows  # The feed gets 30 seconds to say it first.
+            clock.now.return_value += timedelta(seconds=1)
+            await consumer.on_batch_end()
+            [candle] = db.rows
+            assert candle["by_clock"] and not candle["complete"]
+            await feed_says(consumer, "2020-01-01T00:01:05Z")
+            await consumer.on_batch_end()
+            [candle] = db.rows
+            assert candle["complete"]
+
+    asyncio.run(run())
+
+
+def test_watermark_ahead_of_its_own_record_does_not_close_the_future() -> None:
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        consumer._record.timestamp = int(datetime(2020, 1, 1, 0, 0, 40, tzinfo=timezone.utc).timestamp() * 1000)
+        await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
+        await feed_says(consumer, "9999-12-31T23:59:59-01:00")
+        await feed_says(consumer, "0001-01-01T00:00:00+01:00")
+        await consumer.on_batch_end()
+        assert not db.rows
 
     asyncio.run(run())
 
@@ -160,6 +281,7 @@ def test_backlog_uses_event_time_until_caught_up():
         assert not db.rows
         await consumer.process_trade(trade_at("2020-01-01T00:00:59Z", trade_id="2", price=102))
         await consumer.process_trade(trade_at("2020-01-01T00:01:05Z"))
+        await feed_says(consumer, "2020-01-01T00:01:05Z")
         await consumer.on_batch_end()
         assert len(db.rows) == 1
         assert db.rows[0]["trades"] == 2
@@ -177,8 +299,8 @@ def test_failed_write_preserves_sealed_rows_and_offsets(monkeypatch):
         consumer = make_consumer(db)
         consumer.defer_until_durable = Mock()
         consumer.mark_durable = Mock()
-        monkeypatch.setattr(consumer._insert_sealed.retry, "wait", wait_none())
-        monkeypatch.setattr(consumer._insert_sealed.retry, "stop", stop_after_attempt(2))
+        monkeypatch.setattr(consumer._write.retry, "wait", wait_none())
+        monkeypatch.setattr(consumer._write.retry, "stop", stop_after_attempt(2))
         first = trade_at("2020-01-01T00:00:00Z")
         key = (TP, "coinbase", "BTC-USD", first.time)
         await consumer.process_trade(first)
@@ -205,7 +327,7 @@ def test_revoke_resets_clock_and_shutdown_leaves_partial_minute_for_replay():
         consumer.mark_durable = Mock()
         await consumer.process_trade(trade_at("2020-01-01T00:00:00Z"))
         consumer.on_revoke()
-        assert not consumer._engines
+        assert not consumer._partitions
         await consumer.process_trade(trade_at("2019-01-01T00:00:00Z"))
         await consumer.on_batch_end()
         await consumer.on_stop()
@@ -227,6 +349,7 @@ def test_uneven_partition_backlogs_have_independent_watermarks():
         assert not db.rows
         await consumer.process_trade(trade_at("2020-01-01T00:00:10Z", exchange="kraken", trade_id="2"))
         await consumer.process_trade(trade_at("2020-01-01T00:01:05Z", exchange="kraken"))
+        await feed_says(consumer, "2020-01-01T00:01:05Z", exchange="kraken")
         await consumer.on_batch_end()
         assert len(db.rows) == 1
         assert db.rows[0]["trades"] == 2
@@ -235,35 +358,43 @@ def test_uneven_partition_backlogs_have_independent_watermarks():
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("split", [0, 1, 2])
+@pytest.mark.parametrize("split", range(5))
 @pytest.mark.parametrize("restart", [False, True])
 def test_event_time_is_independent_of_poll_boundaries_and_restart(split, restart):
     async def run():
         db = FakeDatabase()
         consumer = make_consumer(db)
-        trades = [
+        records = [
             trade_at("2020-01-01T00:00:10Z", trade_id="1", price=100),
             trade_at("2020-01-01T00:01:06Z", trade_id="2", price=101),
+            Watermark(exchange="coinbase", through="2020-01-01T00:01:06Z"),
             trade_at("2020-01-01T00:00:55Z", trade_id="3", price=102),
         ]
-        with patch.object(db, "insert_candle", wraps=db.insert_candle) as write:
-            for trade in trades[:split]:
-                await consumer.process_trade(trade)
-            assert not write.called
-            await consumer.on_batch_end()
-            start = split
-            if restart:
-                await consumer.on_stop()
-                consumer = make_consumer(db)
-                # Offset 0 can be committed only after the first minute is durable.
-                start = 1 if db.rows else 0
-            for trade in trades[start:]:
-                await consumer.process_trade(trade)
-            read_everything(consumer)
-            await consumer.on_batch_end()
-            await consumer.on_batch_end()
-            assert write.call_count == 2
-            assert [(row["volume"], row["vwap"]) for row in db.rows] == [(1, 100), (1, 101)]
+
+        async def read(records, offset):
+            for place, record in enumerate(records, offset):
+                consumer._record = SimpleNamespace(offset=place, timestamp=None)
+                await (consumer.process_trade if isinstance(record, Trade) else consumer.process_feed_state)(record)
+                consumer._offsets.processed = {TP: place + 1}
+            consumer._offsets.processed.setdefault(TP, 0)
+
+        end = consumer.consumer.end_offsets = AsyncMock(return_value={TP: 5})
+        await read(records[:split], 0)
+        assert not db.rows
+        await consumer.on_batch_end()
+        assert len(db.rows) == (split > 2)
+        start = split
+        if restart:
+            # The first minute can still be corrected, so no worker has committed past its first trade.
+            assert consumer._offsets.committable() == {TP: 0}
+            await consumer.on_stop()
+            consumer = make_consumer(db)
+            consumer.consumer.end_offsets, start = end, 0
+        await read(records[start:], start)
+        end.return_value = {TP: consumer._offsets.processed[TP]}
+        await consumer.on_batch_end()
+        await consumer.on_batch_end()
+        assert [(row["volume"], row["vwap"], row["complete"]) for row in db.rows] == [(2, 101, True), (1, 101, False)]
 
     asyncio.run(run())
 
@@ -271,18 +402,22 @@ def test_event_time_is_independent_of_poll_boundaries_and_restart(split, restart
 def test_failed_batch_is_resent_from_its_first_row(monkeypatch):
     async def run():
         db = Mock()
-        db.insert_candle.side_effect = [None, OSError, None, None]
+        db.insert_candle.side_effect = [None, OSError, None, None, None]
         consumer = make_consumer(db)
         consumer.mark_durable = Mock()
-        monkeypatch.setattr(consumer._insert_sealed.retry, "stop", stop_after_attempt(1))
+        monkeypatch.setattr(consumer._write.retry, "stop", stop_after_attempt(1))
         for minute in range(3):
             await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:10Z"))
+        await feed_says(consumer, "2020-01-01T00:02:10Z")
         db.insert_candle.assert_not_called()
         with pytest.raises(RetryError):
             await consumer.on_batch_end()
         consumer.mark_durable.assert_not_called()
         await consumer.on_batch_end()
         assert [call.args[0]["timestamp"].minute for call in db.insert_candle.call_args_list] == [0, 1, 0, 1]
+        assert consumer.mark_durable.call_count == 1  # The newer one can still be corrected.
+        await feed_says(consumer, "2020-01-01T00:03:05Z")
+        await consumer.on_batch_end()
         assert consumer.mark_durable.call_count == 2
 
     asyncio.run(run())
@@ -293,13 +428,13 @@ def session(dies_after: int | None = None):
     connection, inserts = MagicMock(closed=0), []
 
     def execute(_sql, params=None):
-        if params is None:
-            return  # schema setup
+        if not isinstance(params, dict):
+            return  # schema setup and feed_state
         if len(inserts) == dies_after:
             connection.closed = 2
             connection.cursor.side_effect = psycopg2.InterfaceError("connection already closed")
             raise psycopg2.OperationalError("server closed the connection unexpectedly")
-        inserts.append(params[2].minute)
+        inserts.append(params["timestamp"].minute)
 
     connection.cursor.return_value.__enter__.return_value.execute.side_effect = execute
     connection.cursor.return_value.__exit__.return_value = False
@@ -315,11 +450,12 @@ def test_lost_database_session_is_reopened_and_the_whole_batch_sent_again(monkey
     async def run():
         consumer = make_consumer(Database())
         consumer.mark_durable = Mock()
-        monkeypatch.setattr(consumer._insert_sealed.retry, "wait", wait_none())
+        monkeypatch.setattr(consumer._write.retry, "wait", wait_none())
         for minute in range(3):
             await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:10Z"))
+        await feed_says(consumer, "2020-01-01T00:02:10Z")
         await consumer.on_batch_end()
-        assert consumer.mark_durable.call_count == 2
+        assert consumer.mark_durable.call_count == 1  # The newer one can still be corrected.
 
     asyncio.run(run())
     # A failover can lose a row the old session acknowledged, so the new one gets both.
@@ -364,11 +500,11 @@ def test_minute_that_ends_while_kafka_is_answering_stays_open():
         await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
         await consumer.process_trade(trade_at("2020-01-01T00:01:01Z"))
         with patch("services.consumer.ticker_consumer.datetime") as clock:
-            clock.now.return_value = datetime(2020, 1, 1, 0, 2, 4, tzinfo=timezone.utc)
+            clock.now.return_value = datetime(2020, 1, 1, 0, 2, 29, tzinfo=timezone.utc)
 
             async def slow_answer(partitions):
                 # A trade for 00:01 can reach Kafka after it answered and before we read the clock again.
-                clock.now.return_value = datetime(2020, 1, 1, 0, 2, 6, tzinfo=timezone.utc)
+                clock.now.return_value = datetime(2020, 1, 1, 0, 2, 31, tzinfo=timezone.utc)
                 return dict.fromkeys(partitions, 2)
 
             consumer.consumer.end_offsets = slow_answer
@@ -391,7 +527,7 @@ def test_shutdown_waits_for_the_write_in_progress_before_disconnecting():
         consumer = make_consumer(Mock(insert_candle=insert, disconnect=lambda: events.append("disconnected")))
         consumer.mark_durable = Mock()
         await consumer.process_trade(trade_at("2020-01-01T00:00:10Z"))
-        await consumer.process_trade(trade_at("2020-01-01T00:01:10Z"))
+        await feed_says(consumer, "2020-01-01T00:01:10Z")
 
         async def work():
             try:
@@ -410,3 +546,96 @@ def test_shutdown_waits_for_the_write_in_progress_before_disconnecting():
 
     asyncio.run(run())
     assert events == ["stored", "disconnected"]
+
+
+# The table in docs/ARCHITECTURE.md: what is read, the commit after it, and trades by stored candle.
+EXAMPLE = [
+    (trade_at("2026-01-01T12:00:50Z", trade_id="b1"), 40, {}),
+    (trade_at("2026-01-01T12:00:55Z", trade_id="e1", product_id="ETH-USD"), 40, {}),
+    (trade_at("2026-01-01T12:01:02Z", trade_id="b2"), 40, {}),
+    (Watermark(exchange="coinbase", through="2026-01-01T12:01:06Z"), 40, {"BTC 0": 1, "ETH 0": 1}),
+    (trade_at("2026-01-01T12:00:58Z", trade_id="e2", product_id="ETH-USD"), 40, {"BTC 0": 1, "ETH 0": 2}),
+    (Watermark(exchange="coinbase", through="2026-01-01T12:02:06Z"), 42, {"BTC 0": 1, "ETH 0": 2, "BTC 1": 1}),
+    (trade_at("2026-01-01T12:00:59Z", trade_id="e3", product_id="ETH-USD"), 42, {"BTC 0": 1, "ETH 0": 2, "BTC 1": 1}),
+]
+SENT = [0, 5, 12, 16, 20, 76, 80]  # Seconds after the first record.
+
+
+def test_the_worked_example_and_a_kill_at_every_point_of_it():
+    """Kill the worker at every record: before the write, before the commit and after it. The next one finishes."""
+    records = []
+    for offset, (item, _, _) in enumerate(EXAMPLE, 40):
+        message = (
+            MarketTradeMessage.from_trades(exchange="coinbase", trades=[item]) if isinstance(item, Trade) else item
+        )
+        sent = datetime(2026, 1, 1, 12, 0, 50, tzinfo=timezone.utc) + timedelta(seconds=SENT[offset - 40])
+        records.append(
+            SimpleNamespace(
+                topic=TP.topic,
+                offset=offset,
+                timestamp=int(sent.timestamp() * 1000),
+                value=message.model_dump_json().encode(),
+            )
+        )
+
+    class Killed(Exception):
+        pass
+
+    def trades(db):
+        rows = {(row["product_id"][:3], row["timestamp"].minute): row["trades"] for row in db.rows}
+        return {f"{product} {minute}": count for (product, minute), count in rows.items()}
+
+    async def work(db, kafka, stop_at=None, point=None):
+        consumer = make_consumer(db)
+        consumer.group_id = "candle_builder"
+        consumer._partitions = {}
+        consumer._offsets = OffsetTracker()
+
+        async def commit(offsets):
+            if at == stop_at and point == "before the commit":
+                raise Killed
+            kafka["commit"] = offsets[TP]
+
+        consumer.consumer = Mock(
+            commit=commit,
+            committed=AsyncMock(return_value=kafka["commit"]),
+            end_offsets=AsyncMock(return_value={TP: 99}),
+        )
+        write = consumer._write
+
+        def write_or_die(*args):
+            if at == stop_at and point == "before the write":
+                raise Killed
+            write(*args)
+
+        consumer._write = write_or_die
+        seen = []
+        for record in [record for record in records if record.offset >= kafka["commit"]]:
+            at = record.offset
+            await consumer._process_batch({TP: [record]})
+            seen.append((kafka["commit"], trades(db)))
+            if at == stop_at:
+                raise Killed
+        return seen
+
+    def fresh():
+        db = FakeDatabase()
+        db.save_feed_state("", 0, datetime(1970, 1, 1, tzinfo=timezone.utc), datetime(1970, 1, 1, tzinfo=timezone.utc))
+        return db, {"commit": 40}
+
+    db, kafka = fresh()
+    assert asyncio.run(work(db, kafka)) == [(commit, stored) for _, commit, stored in EXAMPLE]
+    whole = db.dump()
+    assert [row["late_trades"] for row in db.rows] == [0, 1, 0]
+    assert [row["complete"] for row in db.rows] == [True, False, True]
+
+    for stop_at in range(40, 47):
+        for point in ("before the write", "before the commit", "after the commit"):
+            db, kafka = fresh()
+            with pytest.raises(Killed):
+                asyncio.run(work(db, kafka, stop_at, point))
+            before = trades(db)
+            for _, after in asyncio.run(work(db, kafka)):
+                # Never a partial candle in place of a fuller one, not even until the next record.
+                assert all(after[key] >= count for key, count in before.items()), (stop_at, point)
+            assert db.dump() == whole, (stop_at, point)

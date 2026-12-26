@@ -9,63 +9,73 @@ import pytest
 from aiokafka import TopicPartition
 
 from scripts import recovery_smoke as smoke
+from scripts.random_candles import FakeTable
 from services.consumer import ticker_consumer
 from services.consumer.offsets import OffsetTracker
 
 
-@pytest.mark.parametrize("phase", ["normal", "after-write", "replay"])
-def test_worker_checkpoints_follow_real_batch_order(monkeypatch, capsys, phase):
+@pytest.mark.parametrize("step", [step for step in smoke.STEPS if step.read[0] == 0])
+def test_worker_stops_at_its_point_and_not_one_step_later(monkeypatch, capsys, step):
     topic = "isolated"
     tp = TopicPartition(topic, 0)
     start = datetime.now(UTC).replace(second=0, microsecond=0) + timedelta(minutes=3)
-    trades = [
-        ("a", 10, 100, 2),
-        ("b", 30, 120, 1),
-        ("b", 30, 120, 1),
-        ("c", 20, 90, 3),
-        ("d", 50, 110, 2),
-        ("next", 66, 999, 1),
-    ]
-    sent = int((start + timedelta(seconds=66)).timestamp() * 1000)
     records = [
-        SimpleNamespace(topic=topic, offset=i, timestamp=sent, value=smoke.payload(start, *trade))
-        for i, trade in enumerate(trades)
+        SimpleNamespace(
+            topic=topic,
+            offset=offset,
+            timestamp=int((start + timedelta(seconds=seconds)).timestamp() * 1000),
+            value=record(start).model_dump_json().encode(),
+        )
+        for offset, (seconds, record) in enumerate(smoke.RECORDS)
     ]
     calls = []
-    db = Mock()
-    db.insert_candle.side_effect = lambda row: calls.append(("write", row["vwap"]))
-    kafka = Mock()
-    kafka.assignment.return_value = {tp}
-    kafka.committed = AsyncMock(side_effect=lambda _: next((v for k, v in reversed(calls) if k == "commit"), 0))
+
+    class Table(FakeTable):
+        def insert_candle(self, candle):
+            super().insert_candle(candle)
+            calls.append("candle")
+
+        def save_feed_state(self, *args):
+            calls.append("state")
+
+    kafka = Mock(committed=AsyncMock(return_value=None))
     kafka.commit = AsyncMock(side_effect=lambda offsets: calls.append(("commit", offsets[tp])))
+    db = Table()
 
     async def batches(self):
         self.consumer = kafka
         self.group_id = topic
         self._offsets = OffsetTracker()
-        await self._process_batch({tp: records[:2]})
-        await self._process_batch({tp: records[2:]})
+        for index in range(0, len(records), 2):
+            await self._process_batch({tp: records[index : index + 2]})
 
     monkeypatch.setattr(ticker_consumer.BaseConsumer, "__init__", lambda self, **kwargs: None)
     monkeypatch.setattr(ticker_consumer, "Database", lambda: db)
     monkeypatch.setattr(smoke.TickerConsumer, "run", batches)
-    monkeypatch.setattr(smoke.sys, "stdin", io.StringIO("resume\n"))
-    asyncio.run(smoke.worker(topic, phase))
-    reports = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
-    assert reports[0] == (list(range(6)) if phase == "replay" else [2, 0, ["a", "b"]])
-    expected = [("commit", 0), ("write", 101.25)]
-    if phase != "after-write":
-        expected.append(("commit", 5))
-    assert calls == expected
-    assert reports[1] == [6, 0 if phase == "after-write" else 5, ["next"]]
+    monkeypatch.setattr(smoke.sys, "stdin", io.StringIO(""))
+    asyncio.run(smoke.worker(topic, step.point, str(step.position)))
+    [report] = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert report["read"] == list(range(step.position + step.position % 2))
+    if step.point == smoke.STORED:
+        assert calls[-1] == "candle"
+    elif step.point == smoke.WRITTEN:
+        assert calls[-1] in ("candle", "state")
+    else:
+        assert calls[-1] == ("commit", step.committed)
 
 
-def test_duplicate_persisted_rows_fail_verification():
+def test_any_other_row_fails_verification():
     cursor = Mock()
     start = datetime.now(UTC)
-    cursor.fetchall.return_value = [("demo", "BTC-USD", start, 100, 120, 90, 110, 8, 4, 101.25)] * 2
-    with pytest.raises(RuntimeError, match="Unexpected recovered candles"):
-        smoke.read_candle(cursor, start)
+    row = ("demo", "BTC-USD", start, *smoke.FULL)
+    following = ("demo", "BTC-USD", start + timedelta(minutes=1), 999, 999, 999, 999, 1, 1, 999, True, 0)
+    for rows in ([row], [row, following]):
+        cursor.fetchall.return_value = rows
+        assert smoke.read_candle(cursor, start) == smoke.FULL
+    for rows in ([row, row], [following], [row, following, following]):
+        cursor.fetchall.return_value = rows
+        with pytest.raises(RuntimeError, match="Unexpected candles"):
+            smoke.read_candle(cursor, start)
 
 
 @pytest.mark.parametrize(

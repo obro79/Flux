@@ -86,6 +86,9 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
     async def process_feed_state(self, state: FeedState) -> None:
         """What the publisher says about its own feed, in topic order with the trades. Ignored by default."""
 
+    async def process_rejected(self, exchange: str) -> None:
+        """The current record went to the dead letter queue, with any trades in it. exchange can be "unknown"."""
+
     async def on_start(self) -> None:
         """Hook for subclasses to run setup after Kafka connects."""
 
@@ -186,6 +189,7 @@ class BaseConsumer(aiokafka.ConsumerRebalanceListener):
                 error_type=type(exc).__name__,
                 exchange=self.exchange_label(exchange),
             ).inc()
+            await self.process_rejected(exchange)
             return None
         messages_consumed_total.labels(
             consumer_group=self.group_id,

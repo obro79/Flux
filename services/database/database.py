@@ -10,19 +10,41 @@ from services.utils import retry_policy
 RESOLUTIONS = {"1m": 1, "5m": 5, "15m": 15, "1h": 60}
 MAX_CANDLES = 1000
 
-_MINUTES = """
-    SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap
-    FROM candles_1m
-    WHERE exchange = %(exchange)s AND product_id = %(product)s
-      AND timestamp < COALESCE(%(before)s, 'infinity'::timestamptz)
+# Why a candle may be wrong. Empty exactly when it is complete.
+_REASONS = """
+    array_remove(ARRAY[
+        CASE WHEN gap THEN 'gap' END,
+        CASE WHEN late_trades > 0 THEN 'late' END,
+        CASE WHEN by_clock THEN 'clock' END,
+        CASE WHEN unchecked THEN 'unchecked' END,
+        CASE WHEN unfinished THEN 'unfinished' END
+    ], NULL) AS reasons
+"""
+
+# A row from before these columns existed is not complete and gives no reason.
+_UNCHECKED = "NOT complete AND NOT gap AND NOT by_clock AND late_trades = 0"
+
+_MINUTES = f"""
+    SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap,
+           complete, late_trades, {_REASONS}
+    FROM (
+        SELECT *, {_UNCHECKED} AS unchecked, false AS unfinished
+        FROM candles_1m
+        WHERE exchange = %(exchange)s AND product_id = %(product)s
+          AND timestamp < COALESCE(%(before)s, 'infinity'::timestamptz)
+        ORDER BY timestamp DESC
+        LIMIT %(limit)s
+    ) AS minutes
     ORDER BY timestamp DESC
-    LIMIT %(limit)s
 """
 
 # The primary key supports a backwards scan. Each bucket can contain at most
 # 'minutes' rows, so even a sparse series needs no more than limit * minutes
 # inputs to cover the requested buckets in full.
-_ROLLUP = """
+#
+# A minute without a row says nothing about itself, so a longer bar also asks
+# feed_gaps and feed_state about the whole of its time.
+_ROLLUP = f"""
     WITH recent AS (
         SELECT *, date_bin(%(stride)s, timestamp, 'epoch'::timestamptz) AS bucket
         FROM candles_1m
@@ -33,22 +55,105 @@ _ROLLUP = """
           )
         ORDER BY timestamp DESC
         LIMIT %(source_limit)s
+    ), bars AS (
+        SELECT exchange, product_id, bucket AS timestamp,
+               (array_agg(open ORDER BY timestamp))[1] AS open,
+               max(high) AS high, min(low) AS low,
+               (array_agg(close ORDER BY timestamp DESC))[1] AS close,
+               sum(volume) AS volume,
+               CASE WHEN count(trades) = count(*) THEN sum(trades)::bigint END AS trades,
+               CASE WHEN count(vwap) = count(*) THEN
+                   sum(vwap * volume) / NULLIF(sum(volume), 0)
+               END AS vwap,
+               bool_or(gap) AS gap, bool_or(by_clock) AS by_clock, bool_or({_UNCHECKED}) AS unchecked,
+               sum(late_trades)::bigint AS late_trades,
+               (array_agg(kafka_partition ORDER BY timestamp DESC))[1] AS kafka_partition
+        FROM recent
+        GROUP BY exchange, product_id, bucket
+        ORDER BY bucket DESC
+        LIMIT %(limit)s
+    ), judged AS (
+        SELECT bars.exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap,
+               late_trades, unchecked,
+               gap OR EXISTS (
+                   SELECT FROM feed_gaps
+                   WHERE feed_gaps.exchange = bars.exchange
+                     AND lost_from < timestamp + %(stride)s AND lost_to >= timestamp
+               ) AS gap,
+               by_clock OR closed_to < timestamp + %(stride)s AND settled_to >= timestamp + %(stride)s AS by_clock,
+               COALESCE(
+                   GREATEST(closed_to, settled_to) < timestamp + %(stride)s, kafka_partition IS NOT NULL
+               ) AS unfinished
+        FROM bars
+        LEFT JOIN feed_state USING (exchange, kafka_partition)
     )
-    SELECT exchange, product_id, bucket AS timestamp,
-           (array_agg(open ORDER BY timestamp))[1] AS open,
-           max(high) AS high, min(low) AS low,
-           (array_agg(close ORDER BY timestamp DESC))[1] AS close,
-           sum(volume) AS volume,
-           CASE WHEN count(trades) = count(*) THEN sum(trades)::bigint END AS trades,
-           CASE WHEN count(vwap) = count(*) THEN
-               sum(vwap * volume) / NULLIF(sum(volume), 0)
-           END AS vwap
-    FROM recent
-    GROUP BY exchange, product_id, bucket
-    ORDER BY bucket DESC
-    LIMIT %(limit)s
+    SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap,
+           cardinality(reasons) = 0 AS complete, late_trades, reasons
+    FROM (SELECT *, {_REASONS} FROM judged) AS explained
+    ORDER BY timestamp DESC
 """
 
+# A candle is made of every trade of its minute in the Kafka records first_offset to next_offset - 1.
+# So a candle from a range that holds the stored range has all of its trades, and only then may it
+# replace it. A restarted worker that read only the end of a minute can never do that.
+_INSERT = """
+    INSERT INTO candles_1m AS stored (
+        exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap,
+        kafka_partition, first_offset, next_offset, gap, by_clock, complete
+    )
+    SELECT %(exchange)s, %(product_id)s, %(timestamp)s, %(open)s, %(high)s, %(low)s, %(close)s, %(volume)s,
+           %(trades)s, %(vwap)s, %(kafka_partition)s, %(first_offset)s, %(next_offset)s,
+           lost.gap, %(by_clock)s, NOT lost.gap AND NOT %(by_clock)s AND %(first_offset)s::bigint IS NOT NULL
+    FROM (
+        SELECT EXISTS (
+            SELECT FROM feed_gaps
+            WHERE exchange = %(exchange)s
+              AND lost_from < %(timestamp)s::timestamptz + interval '1 minute' AND lost_to >= %(timestamp)s
+        ) AS gap
+    ) AS lost
+    ON CONFLICT (exchange, product_id, timestamp)
+"""
+_KEY = "exchange = %(exchange)s AND product_id = %(product_id)s AND timestamp = %(timestamp)s"
+_REPLACE = f"""
+    {_INSERT} DO UPDATE SET
+        open = EXCLUDED.open, high = EXCLUDED.high, low = EXCLUDED.low, close = EXCLUDED.close,
+        volume = EXCLUDED.volume, trades = EXCLUDED.trades, vwap = EXCLUDED.vwap,
+        first_offset = EXCLUDED.first_offset, next_offset = EXCLUDED.next_offset,
+        late_trades = 0,
+        gap = stored.gap OR EXCLUDED.gap,
+        by_clock = stored.by_clock AND EXCLUDED.by_clock,
+        complete = NOT (stored.gap OR EXCLUDED.gap) AND NOT (stored.by_clock AND EXCLUDED.by_clock)
+    WHERE stored.kafka_partition = EXCLUDED.kafka_partition
+      AND stored.first_offset >= EXCLUDED.first_offset AND stored.next_offset <= EXCLUDED.next_offset
+"""
+# Neither range holds the other, so each side can have trades that the other lacks.
+_MARK_UNJOINABLE = f"""
+    UPDATE candles_1m SET gap = true, complete = false
+    WHERE {_KEY}
+      AND (kafka_partition <> %(kafka_partition)s
+           OR first_offset < %(first_offset)s AND next_offset < %(next_offset)s
+           OR first_offset > %(first_offset)s AND next_offset > %(next_offset)s)
+"""
+# Records before next_offset are in the candle or were counted before, so a replay counts nothing twice.
+_COUNT_LATE = f"""
+    UPDATE candles_1m SET
+        late_trades = late_trades + (
+            SELECT count(*) FROM unnest(%(offsets)s::bigint[]) AS late(at)
+            WHERE at >= next_offset OR kafka_partition <> %(kafka_partition)s
+        ),
+        next_offset = CASE WHEN kafka_partition = %(kafka_partition)s THEN %(next_offset)s ELSE next_offset END,
+        complete = false
+    WHERE {_KEY} AND (next_offset <= %(last)s OR kafka_partition <> %(kafka_partition)s)
+"""
+
+_UNTRACKED = {
+    "trades": None,
+    "vwap": None,
+    "kafka_partition": None,
+    "first_offset": None,
+    "next_offset": None,
+    "by_clock": False,
+}
 
 _POOL_SIZE = 4
 _POOL_WAIT_SECONDS = 1.0
@@ -209,34 +314,102 @@ class Database:
                         ALTER TABLE candles_1m ADD PRIMARY KEY (exchange, product_id, timestamp);
                     END IF;
                 END $$;
+
+                -- A row that is already here is not complete, and gives no reason: nobody kept track.
+                ALTER TABLE candles_1m
+                ADD COLUMN IF NOT EXISTS complete BOOLEAN NOT NULL DEFAULT false,
+                ADD COLUMN IF NOT EXISTS gap BOOLEAN NOT NULL DEFAULT false,
+                ADD COLUMN IF NOT EXISTS by_clock BOOLEAN NOT NULL DEFAULT false,
+                ADD COLUMN IF NOT EXISTS late_trades BIGINT NOT NULL DEFAULT 0,
+                ADD COLUMN IF NOT EXISTS kafka_partition INTEGER,
+                ADD COLUMN IF NOT EXISTS first_offset BIGINT,
+                ADD COLUMN IF NOT EXISTS next_offset BIGINT;
+
+                -- For marking the candles of all products when a connection was lost.
+                CREATE INDEX IF NOT EXISTS candles_1m_time ON candles_1m (timestamp);
+
+                CREATE TABLE IF NOT EXISTS feed_gaps (
+                    exchange TEXT NOT NULL,
+                    lost_from TIMESTAMPTZ NOT NULL,
+                    lost_to TIMESTAMPTZ NOT NULL,
+                    PRIMARY KEY (exchange, lost_from)
+                );
+
+                CREATE TABLE IF NOT EXISTS feed_state (
+                    exchange TEXT NOT NULL,
+                    kafka_partition INTEGER NOT NULL,
+                    closed_to TIMESTAMPTZ NOT NULL,
+                    settled_to TIMESTAMPTZ NOT NULL,
+                    PRIMARY KEY (exchange, kafka_partition)
+                );
                 """
             )
 
-    def insert_candle(self, candle):
+    def _write_cursor(self):
         if self._pool is not None:
             raise psycopg2.InterfaceError("Database is read-only")
         if self.connection.closed:
             self.connection = self.connect()  # One try. The caller owns the retries.
-        with self.connection.cursor() as cursor:
+        return self.connection.cursor()
+
+    def insert_candle(self, candle: dict) -> None:
+        """Store a candle, or replace the stored one if this one was made from at least the same records.
+
+        Without offsets it is stored as unchecked and replaces nothing.
+        """
+        row = {**_UNTRACKED, **candle}
+        with self._write_cursor() as cursor:
+            cursor.execute(_REPLACE, row)
+            if cursor.rowcount == 0:
+                cursor.execute(_MARK_UNJOINABLE, row)
+
+    def add_late_trades(self, candle: dict, offsets: list[int]) -> None:
+        """Count refused trades on their stored candle. If there is none, they are all there is: store them."""
+        row = {**_UNTRACKED, **candle, "offsets": offsets, "last": max(offsets)}
+        with self._write_cursor() as cursor:
+            cursor.execute(f"{_INSERT} DO NOTHING", row)
+            if cursor.rowcount == 0:
+                cursor.execute(_COUNT_LATE, row)
+
+    def insert_gap(self, exchange: str, lost_from: datetime, lost_to: datetime) -> None:
+        """Trades of this time may be missing. Marks the stored candles, and insert_candle() marks later ones."""
+        with self._write_cursor() as cursor:
+            row = {"exchange": exchange, "from": lost_from, "to": lost_to}
             cursor.execute(
                 """
-                INSERT INTO candles_1m (exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (exchange, product_id, timestamp) DO NOTHING
+                INSERT INTO feed_gaps AS known VALUES (%(exchange)s, %(from)s, %(to)s)
+                ON CONFLICT (exchange, lost_from) DO UPDATE SET lost_to = GREATEST(known.lost_to, EXCLUDED.lost_to)
                 """,
-                (
-                    candle["exchange"],
-                    candle["product_id"],
-                    candle["timestamp"],
-                    candle["open"],
-                    candle["high"],
-                    candle["low"],
-                    candle["close"],
-                    candle["volume"],
-                    candle.get("trades"),
-                    candle.get("vwap"),
-                ),
+                row,
             )
+            cursor.execute(
+                """
+                UPDATE candles_1m SET gap = true, complete = false
+                WHERE exchange = %(exchange)s AND NOT gap AND kafka_partition IS NOT NULL
+                  AND timestamp > %(from)s::timestamptz - interval '1 minute' AND timestamp <= %(to)s
+                """,
+                row,
+            )
+
+    def save_feed_state(self, exchange: str, partition: int, closed_to: datetime, settled_to: datetime) -> None:
+        with self._write_cursor() as cursor:
+            cursor.execute(
+                """
+                INSERT INTO feed_state AS known VALUES (%s, %s, %s, %s)
+                ON CONFLICT (exchange, kafka_partition) DO UPDATE SET
+                    closed_to = GREATEST(known.closed_to, EXCLUDED.closed_to),
+                    settled_to = GREATEST(known.settled_to, EXCLUDED.settled_to)
+                """,
+                (exchange, partition, closed_to, settled_to),
+            )
+
+    def load_feed_state(self, partition: int) -> dict[str, tuple[datetime, datetime]]:
+        """closed_to and settled_to of each exchange in this partition."""
+        with self._write_cursor() as cursor:
+            cursor.execute(
+                "SELECT exchange, closed_to, settled_to FROM feed_state WHERE kafka_partition = %s", (partition,)
+            )
+            return {exchange: (closed_to, settled_to) for exchange, closed_to, settled_to in cursor.fetchall()}
 
     def get_candles(
         self,

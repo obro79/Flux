@@ -1,0 +1,247 @@
+{
+  "ok": true,
+  "topic_group_schema": "flux_smoke_97adb07034ab4838b1e90ec8e0ef978f",
+  "kills": [
+    {
+      "point": "read",
+      "position": 2,
+      "read": [
+        0,
+        1
+      ],
+      "committed": 0,
+      "candle": null,
+      "in_memory": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "point": "stored",
+      "position": 6,
+      "read": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "committed": 0,
+      "candle": [
+        100.0,
+        120.0,
+        90.0,
+        120.0,
+        6.0,
+        3,
+        98.33333333333333,
+        true,
+        0
+      ],
+      "in_memory": [
+        "a",
+        "b",
+        "c",
+        "next"
+      ]
+    },
+    {
+      "point": "written",
+      "position": 6,
+      "read": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "committed": 0,
+      "candle": [
+        100.0,
+        120.0,
+        90.0,
+        120.0,
+        6.0,
+        3,
+        98.33333333333333,
+        true,
+        0
+      ],
+      "in_memory": [
+        "a",
+        "b",
+        "c",
+        "next"
+      ]
+    },
+    {
+      "point": "stored",
+      "position": 7,
+      "read": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "committed": 0,
+      "candle": [
+        100.0,
+        120.0,
+        90.0,
+        110.0,
+        8.0,
+        4,
+        101.25,
+        true,
+        0
+      ],
+      "in_memory": [
+        "a",
+        "b",
+        "c",
+        "d",
+        "next"
+      ]
+    },
+    {
+      "point": "written",
+      "position": 8,
+      "read": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "committed": 0,
+      "candle": [
+        100.0,
+        120.0,
+        90.0,
+        110.0,
+        8.0,
+        4,
+        101.25,
+        true,
+        0
+      ],
+      "in_memory": [
+        "next"
+      ]
+    },
+    {
+      "point": "read",
+      "position": 8,
+      "read": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "committed": 4,
+      "candle": [
+        100.0,
+        120.0,
+        90.0,
+        110.0,
+        8.0,
+        4,
+        101.25,
+        true,
+        0
+      ],
+      "in_memory": [
+        "next"
+      ]
+    },
+    {
+      "point": "read",
+      "position": 8,
+      "read": [
+        4,
+        5,
+        6,
+        7
+      ],
+      "committed": 4,
+      "candle": [
+        100.0,
+        120.0,
+        90.0,
+        110.0,
+        8.0,
+        4,
+        101.25,
+        true,
+        0
+      ],
+      "in_memory": [
+        "next"
+      ]
+    },
+    {
+      "point": "counted",
+      "position": 9,
+      "read": [
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "committed": 4,
+      "candle": [
+        100.0,
+        120.0,
+        90.0,
+        110.0,
+        8.0,
+        4,
+        101.25,
+        false,
+        1
+      ],
+      "in_memory": [
+        "next"
+      ]
+    },
+    {
+      "point": "read",
+      "position": 9,
+      "read": [
+        4,
+        5,
+        6,
+        7,
+        8
+      ],
+      "committed": 4,
+      "candle": [
+        100.0,
+        120.0,
+        90.0,
+        110.0,
+        8.0,
+        4,
+        101.25,
+        false,
+        1
+      ],
+      "in_memory": [
+        "next"
+      ]
+    }
+  ]
+}
