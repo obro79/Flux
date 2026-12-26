@@ -1,14 +1,17 @@
 import os
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from uuid import uuid4
 
 import psycopg2
 import pytest
 from psycopg2 import sql
 
+from scripts.random_candles import FakeTable, RealTable, try_seed, try_seeds
 from services.database.database import Database
 
 START = datetime(2026, 4, 13, 22, tzinfo=UTC)
+RUNS = int(os.getenv("FLUX_RANDOM_RUNS", "100"))
 
 
 @pytest.fixture
@@ -85,6 +88,9 @@ def test_migrate_and_roll_up(database):
             "volume": 4,
             "trades": 4,
             "vwap": 12.5,
+            "complete": False,
+            "late_trades": 0,
+            "reasons": ["unchecked"],  # Stored without saying which Kafka records it was made from.
         }
     ]
     assert get("BTC-USD", resolution="5m", before=rows[1]["timestamp"])[0]["timestamp"] == START
@@ -135,3 +141,148 @@ def test_insert_after_a_dropped_session_reconnects_and_commits(database, monkeyp
     writer.insert_candle(candle)
     writer.disconnect()
     assert len(database.get_candles("ETH-USD", exchange="demo")) == 1
+
+
+def tracked(first, following, trades=2, minute=1, **changes):
+    """A candle made from the Kafka records first to following - 1."""
+    values = dict.fromkeys(("open", "high", "low", "close", "volume", "vwap"), float(trades))
+    return {
+        "exchange": "kraken",
+        "product_id": "BTC-USD",
+        "timestamp": START + timedelta(minutes=minute),
+        **values,
+        "trades": trades,
+        "by_clock": False,
+        "kafka_partition": 0,
+        "first_offset": first,
+        "next_offset": following,
+        **changes,
+    }
+
+
+def stored(database, resolution="1m"):
+    return [
+        (row["trades"], row["late_trades"], row["reasons"])
+        for row in database.get_candles("BTC-USD", exchange="kraken", resolution=resolution)
+    ]
+
+
+def test_rows_from_before_the_columns_say_that_nobody_checked_them(database):
+    [row] = database.get_candles("BTC-USD")
+    assert (row["complete"], row["reasons"], row["late_trades"]) == (False, ["unchecked"], 0)
+    old = tracked(5, 9, exchange="coinbase", minute=0)
+    database.insert_candle(old)  # Nobody knows what the old row was made from, so nothing may replace it.
+    database.insert_gap("coinbase", START - timedelta(days=1), START + timedelta(days=1))
+    database.add_late_trades(old, [7])
+    assert database.get_candles("BTC-USD") == [row]
+
+
+def test_init_sql_and_the_migration_make_the_same_tables(database):
+    def shape(cursor):
+        cursor.execute(
+            """SELECT table_name, column_name, data_type, is_nullable, column_default
+            FROM information_schema.columns WHERE table_schema = current_schema() ORDER BY 1, 2"""
+        )
+        columns = cursor.fetchall()
+        cursor.execute(
+            """SELECT tablename, regexp_replace(indexdef, 'ON .*\\.', 'ON ') FROM pg_indexes
+            WHERE schemaname = current_schema() ORDER BY 1, 2"""
+        )
+        return columns, cursor.fetchall()
+
+    with database.connection.cursor() as cursor:
+        cursor.execute("DROP TABLE candles_1m, feed_gaps, feed_state")
+        database.ensure_schema()
+        migrated = shape(cursor)
+        cursor.execute("DROP TABLE candles_1m, feed_gaps, feed_state")
+        cursor.execute(Path("docker/postgres/init.sql").read_text())
+        assert shape(cursor) == migrated
+
+
+@pytest.mark.parametrize(
+    ("first", "following", "expected"),
+    [
+        (10, 20, (3, 0, [])),  # The same records.
+        (10, 25, (3, 0, [])),  # More of them.
+        (8, 20, (3, 0, [])),
+        (10, 19, (2, 0, [])),  # Fewer. This is the worker that starts again.
+        (12, 20, (2, 0, [])),
+        (12, 15, (2, 0, [])),
+        (12, 25, (2, 0, ["gap"])),  # Neither holds the other: both can have a trade that the other lacks.
+        (8, 15, (2, 0, ["gap"])),
+        (30, 40, (2, 0, ["gap"])),
+    ],
+)
+def test_only_a_candle_from_all_the_same_records_replaces_the_stored_one(database, first, following, expected):
+    database.insert_candle(tracked(10, 20))
+    database.insert_candle(tracked(first, following, trades=3))
+    assert stored(database) == [expected]
+
+
+def test_records_of_two_partitions_cannot_be_compared(database):
+    database.insert_candle(tracked(10, 20))
+    database.insert_candle(tracked(1, 99, trades=3, kafka_partition=1))
+    assert stored(database) == [(2, 0, ["gap"])]
+    database.add_late_trades(tracked(5, 6, trades=1, kafka_partition=1), [5])
+    assert stored(database) == [(2, 1, ["gap", "late"])]
+
+
+def test_a_late_trade_is_counted_once_per_record(database):
+    database.insert_candle(tracked(10, 20))
+    late = tracked(15, 30, trades=3)
+    for _ in range(2):
+        database.add_late_trades(late, [15, 22, 22])  # The first is in the candle already.
+        assert stored(database) == [(2, 2, ["late"])]
+    database.insert_candle(tracked(10, 30, trades=4))  # Made with the late trades.
+    assert stored(database) == [(4, 0, [])]
+
+
+def test_a_gap_marks_candles_stored_before_and_after_it(database):
+    for minute in (1, 2, 3):
+        database.insert_candle(tracked(10, 20, minute=minute, by_clock=minute == 2))
+    database.insert_gap("kraken", START + timedelta(minutes=2, seconds=30), START + timedelta(minutes=2, seconds=40))
+    database.insert_gap("kraken", START + timedelta(minutes=2, seconds=30), START + timedelta(minutes=2, seconds=35))
+    database.insert_gap("coinbase", START, START + timedelta(hours=1))
+    assert [reasons for *_, reasons in stored(database)] == [[], ["gap", "clock"], []]
+    database.insert_candle(tracked(10, 20, minute=2))
+    assert [reasons for *_, reasons in stored(database)] == [[], ["gap"], []]
+
+
+def test_a_longer_bar_waits_for_its_end_and_knows_of_gaps_between_its_rows(database):
+    for minute in (5, 9):
+        database.insert_candle(tracked(10, 20, minute=minute))
+    assert stored(database, "5m") == [(4, 0, ["unfinished"])]
+    end = START + timedelta(minutes=10)
+    database.save_feed_state("kraken", 0, end - timedelta(minutes=1), end - timedelta(minutes=2))
+    assert stored(database, "5m") == [(4, 0, ["unfinished"])]
+    database.save_feed_state("kraken", 0, START, end)  # The clock gave up on the last minute, the feed said nothing.
+    assert stored(database, "5m") == [(4, 0, ["clock"])]
+    database.save_feed_state("kraken", 0, end, START)
+    assert stored(database, "5m") == [(4, 0, [])]
+    database.insert_gap("kraken", START + timedelta(minutes=7), START + timedelta(minutes=7, seconds=9))
+    assert stored(database) == [(2, 0, []), (2, 0, [])]
+    assert stored(database, "5m") == [(4, 0, ["gap"])]
+
+
+def test_random_runs_store_no_unmarked_wrong_candle():
+    url = os.getenv("FLUX_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set FLUX_TEST_DATABASE_URL for the PostgreSQL integration test")
+    total = try_seeds(range(RUNS), url)
+    assert total["complete"] > total["wrong and marked"] > 0
+    assert total["complete longer bars"] > 0
+
+
+def test_the_fake_table_does_what_the_sql_does(database):
+    """The tests without PostgreSQL use it, so it must not be kinder or stricter."""
+    database.dump = lambda: RealTable.dump(database)
+    for seed in range(40):
+        with database.connection.cursor() as cursor:
+            cursor.execute("TRUNCATE candles_1m, feed_gaps, feed_state")
+        fake = FakeTable()
+        try_seed(seed, fake)
+        try_seed(seed, database)
+        assert database.dump() == fake.dump()
+        with database.connection.cursor() as cursor:
+            cursor.execute("SELECT * FROM feed_gaps")
+            assert {(exchange, start): end for exchange, start, end in cursor.fetchall()} == fake.gaps

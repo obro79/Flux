@@ -1,9 +1,9 @@
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Literal
 
 import psycopg2
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import AwareDatetime, BaseModel
+from pydantic import AwareDatetime, BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
 from services.database.database import MAX_CANDLES, RESOLUTIONS
@@ -23,6 +23,15 @@ class Candle(BaseModel):
     volume: float
     trades: int | None = None
     vwap: float | None = None
+    complete: bool = Field(description="False if a trade of this time is missing or could be. Then reasons says why.")
+    reasons: list[Literal["gap", "late", "clock", "unchecked", "unfinished"]] = Field(
+        description="gap: the connection to the exchange, or records after it, were lost for part of this time. "
+        "late: late_trades trades came too late to be counted. "
+        "clock: the exchange's feed never confirmed the end of the minute. "
+        "unchecked: stored by a version that did not keep track. "
+        "unfinished: a longer bar that is not over yet."
+    )
+    late_trades: int = Field(description="Trades of this time that came too late and are not in the candle.")
 
 
 @router.get(

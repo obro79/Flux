@@ -28,6 +28,10 @@ candle_trades_total = Counter(
     "Trade decisions made by the candle builder",
     labelnames=("result",),
 )
+candle_corrections_total = Counter(
+    "candle_corrections_total",
+    "Candles written again because a trade or the feed's own word came after they were stored",
+)
 candle_flushes_total = Counter(
     "candle_flushes_total",
     "Candle writes acknowledged by PostgreSQL, including idempotent retries",

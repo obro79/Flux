@@ -8,6 +8,7 @@ import re
 import signal
 import sys
 from contextlib import asynccontextmanager, closing
+from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from uuid import uuid4
@@ -18,7 +19,7 @@ from aiokafka.admin import AIOKafkaAdminClient, NewTopic
 from psycopg2.extensions import make_dsn, parse_dsn
 
 from services.consumer.ticker_consumer import TickerConsumer
-from services.market_data.models import MarketTradeMessage, Trade, market_key
+from services.market_data.models import MarketTradeMessage, Trade, Watermark, market_key
 
 ROOT = Path(__file__).resolve().parents[1]
 KEY = market_key("demo", "BTC-USD")
@@ -35,44 +36,57 @@ def local_dsn(server, url, name):
     )
 
 
-async def worker(name, phase="normal"):
+# What the worker does, by the name of the point right after it.
+READ = "read"  # A whole batch, with its commit.
+STORED = "stored"  # A candle. The rest of the batch's writes are still to come.
+COUNTED = "counted"  # A trade that came too late, on its candle.
+WRITTEN = "written"  # Everything of a batch, but not the commit.
+
+
+async def worker(name, point, position):
+    """Run the normal worker until it has read up to this position and passes this point. Then wait to be killed."""
     tp = TopicPartition(name, 0)
-    replayed = []
+    read = []
 
     class Probe(TickerConsumer):
-        checkpoint = 6 if phase == "replay" else 2
+        def reached(self, passed):
+            if passed != point or self._offsets.processed.get(tp, 0) < int(position):
+                return False
+            feeds = self._partitions[tp].feeds.values()
+            open_ids = sorted(tid for feed in feeds for candle in feed.candles.values() for tid in candle.trades.ids)
+            print(json.dumps({"read": read, "in_memory": open_ids}), flush=True)
+            return True
 
-        async def report(self):
-            position = self._offsets.processed[tp]
-            ids = sorted(tid for buf in self._engines[tp].buffers.values() for tid in buf.ids)
-            print(json.dumps([position, await self.consumer.committed(tp), ids]), flush=True)
+        def stop_after(self, method, passed):
+            def call(*args):
+                method(*args)
+                if self.reached(passed):
+                    sys.stdin.readline()
+                    raise asyncio.CancelledError  # Go no further, even if the parent is gone.
+
+            return call
+
+        async def _process_partition(self, partition, records):
+            read.extend(record.offset for record in records)
+            await super()._process_partition(partition, records)
 
         async def on_batch_end(self):
             # BaseConsumer calls this hook before computing and committing offsets.
             await super().on_batch_end()
-            if phase == "after-write" and self._offsets.processed.get(tp) == 6:
-                await self.report()
-                # Never allow a commit here, even if the parent exits and closes stdin.
+            if self.reached(WRITTEN):
                 await asyncio.to_thread(sys.stdin.readline)
                 raise asyncio.CancelledError
 
         async def _process_batch(self, batch):
             await super()._process_batch(batch)
-            if phase == "replay":
-                replayed.extend(record.offset for record in batch.get(tp, ()))
-            if self._offsets.processed.get(tp, 0) < self.checkpoint:
-                return
-            if phase == "replay":
-                print(json.dumps(replayed), flush=True)
-            await self.report()
-            if self.checkpoint == 2:
-                self.checkpoint = 6
-                if await asyncio.to_thread(sys.stdin.readline) == "resume\n":
-                    return
-            raise asyncio.CancelledError
+            if self.reached(READ):
+                await asyncio.to_thread(sys.stdin.readline)
+                raise asyncio.CancelledError
 
     consumer = Probe(group_id=name)
     consumer.topic = name
+    consumer.db.insert_candle = consumer.stop_after(consumer.db.insert_candle, STORED)
+    consumer.db.add_late_trades = consumer.stop_after(consumer.db.add_late_trades, COUNTED)
     try:
         await consumer.run()
     except asyncio.CancelledError:
@@ -80,13 +94,14 @@ async def worker(name, phase="normal"):
 
 
 @asynccontextmanager
-async def launch(name, server, dsn, phase="normal"):
+async def launch(name, server, dsn, point, position):
     process = await asyncio.create_subprocess_exec(
         sys.executable,
         "-c",
         "import asyncio,sys; from scripts.recovery_smoke import worker; asyncio.run(worker(*sys.argv[1:]))",
         name,
-        phase,
+        point,
+        str(position),
         cwd=ROOT,
         stdin=asyncio.subprocess.PIPE,
         stdout=asyncio.subprocess.PIPE,
@@ -107,31 +122,68 @@ async def read_checkpoint(process):
     return json.loads(line)
 
 
-async def observe(process, expected):
-    actual = await read_checkpoint(process)
-    if actual != expected:
-        raise RuntimeError(f"Expected [position, commit, open IDs] {expected}, got {actual}")
-    return dict(zip(("position", "committed", "open_ids"), actual, strict=True))
-
-
-def payload(start, tid, seconds, price, size):
-    trade = Trade(
+def trade(tid, seconds, price, size):
+    return lambda start: MarketTradeMessage.from_trades(
         exchange="demo",
-        product_id="BTC-USD",
-        trade_id=tid,
-        time=start + timedelta(seconds=seconds),
-        price=price,
-        size=size,
-        side="BUY",
+        trades=[
+            Trade(
+                exchange="demo",
+                product_id="BTC-USD",
+                trade_id=tid,
+                time=start + timedelta(seconds=seconds),
+                price=price,
+                size=size,
+                side="BUY",
+            )
+        ],
     )
-    return MarketTradeMessage.from_trades(exchange="demo", trades=[trade]).model_dump_json().encode()
 
 
-async def finish(process):
-    final = await observe(process, [6, 5, ["next"]])
-    if await asyncio.wait_for(process.wait(), 10):
-        raise RuntimeError("Restarted worker failed on shutdown")
-    return final
+def watermark(seconds):
+    return lambda start: Watermark(exchange="demo", through=start + timedelta(seconds=seconds))
+
+
+# (second at which it is sent, what), by offset. The minute under test ends at second 60.
+RECORDS = [
+    (10, trade("a", 10, 100, 2)),
+    (30, trade("b", 30, 120, 1)),
+    (31, trade("b", 30, 120, 1)),
+    (32, trade("c", 20, 90, 3)),
+    (66, trade("next", 66, 999, 1)),
+    (67, watermark(66)),  # Closes the minute.
+    (70, trade("d", 50, 110, 2)),  # Late, but in time to correct it.
+    (127, watermark(126)),  # Settles the minute and closes the next one.
+    (128, trade("e", 40, 500, 9)),  # Too late.
+]
+# open, high, low, close, volume, trades, vwap, complete, late_trades
+WITHOUT_D = (100, 120, 90, 120, 6, 3, 590 / 6, True, 0)
+FULL = (100, 120, 90, 110, 8, 4, 101.25, True, 0)
+ONE_REFUSED = (*FULL[:7], False, 1)
+
+
+@dataclass(frozen=True)
+class Step:
+    """Start a worker, SIGKILL it at this point, and see what is left."""
+
+    point: str
+    position: int  # Records in Kafka at that time, all of them read.
+    read: list[int]  # The offsets this worker read.
+    committed: int  # Kafka's commit after the kill.
+    candle: tuple | None  # The row after the kill.
+
+
+STEPS = [
+    Step(READ, 2, [0, 1], 0, None),
+    Step(STORED, 6, [0, 1, 2, 3, 4, 5], 0, WITHOUT_D),
+    Step(WRITTEN, 6, [0, 1, 2, 3, 4, 5], 0, WITHOUT_D),
+    Step(STORED, 7, [0, 1, 2, 3, 4, 5, 6], 0, FULL),
+    Step(WRITTEN, 8, [0, 1, 2, 3, 4, 5, 6, 7], 0, FULL),
+    Step(READ, 8, [0, 1, 2, 3, 4, 5, 6, 7], 4, FULL),
+    # This worker reads d and not a, b and c. Its candle would be partial.
+    Step(READ, 8, [4, 5, 6, 7], 4, FULL),
+    Step(COUNTED, 9, [4, 5, 6, 7, 8], 4, ONE_REFUSED),
+    Step(READ, 9, [4, 5, 6, 7, 8], 4, ONE_REFUSED),
+]
 
 
 async def crash(process):
@@ -141,72 +193,45 @@ async def crash(process):
 
 
 def read_candle(cursor, start):
+    """The row of the minute under test. The only other row allowed is that of the next minute."""
     cursor.execute(
-        "SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap FROM candles_1m"
+        """SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap, complete, late_trades
+        FROM candles_1m ORDER BY timestamp"""
     )
     rows = cursor.fetchall()
-    if rows != [("demo", "BTC-USD", start, 100, 120, 90, 110, 8, 4, 101.25)]:
-        raise RuntimeError(f"Unexpected recovered candles: {rows}")
-    return dict(zip([col.name for col in cursor.description], rows[0], strict=True))
+    following = ("demo", "BTC-USD", start + timedelta(minutes=1), 999, 999, 999, 999, 1, 1, 999, True, 0)
+    if rows and rows[0][:3] != ("demo", "BTC-USD", start) or rows[1:] not in ([], [following]):
+        raise RuntimeError(f"Unexpected candles: {rows}")
+    return rows[0][3:] if rows else None
 
 
-async def exercise(name, server, dsn, cursor, producer, *, after_write=False):
+async def exercise(name, server, dsn, cursor, producer, admin):
     start = datetime.now(timezone.utc).replace(second=0, microsecond=0) + timedelta(minutes=3)
-    a = payload(start, "a", 10, 100, 2)
-    b = payload(start, "b", 30, 120, 1)
-    # A trade cannot move the clock past its Kafka timestamp, so stamp the records ahead too.
-    sent = int((start + timedelta(seconds=66)).timestamp() * 1000)
-    for value in (a, b):
-        await producer.send_and_wait(name, value, key=KEY, timestamp_ms=sent)
-
-    initial = [2, 0, ["a", "b"]]
-    async with launch(name, server, dsn) as first:
-        before = await observe(first, initial)
-        cursor.execute("SELECT count(*) FROM candles_1m")
-        if cursor.fetchone() != (0,):
-            raise RuntimeError("Open minute persisted before crash")
-        await crash(first)
-
-    extra = {}
-    phase = "after-write" if after_write else "normal"
-    async with launch(name, server, dsn, phase) as second:
-        replay = await observe(second, initial)
-        for value in (
-            b,
-            payload(start, "c", 20, 90, 3),
-            payload(start, "d", 50, 110, 2),
-            payload(start, "next", 66, 999, 1),
-        ):
-            await producer.send_and_wait(name, value, key=KEY, timestamp_ms=sent)
-        second.stdin.write(b"resume\n")
-        await second.stdin.drain()
-        if after_write:
-            extra["before_second_sigkill"] = await observe(second, [6, 0, ["next"]])
-            extra["candle_before_replay"] = read_candle(cursor, start)
-            await crash(second)
-        else:
-            after = await finish(second)
-
-    if after_write:
-        async with launch(name, server, dsn, "replay") as third:
-            offsets = await read_checkpoint(third)
-            if offsets != list(range(6)):
-                raise RuntimeError(f"Expected replay of offsets 0 through 5, got {offsets}")
-            extra["replayed_offsets"] = offsets
-            after = await finish(third)
-
-    row = read_candle(cursor, start)
-    if after_write and row != extra["candle_before_replay"]:
-        raise RuntimeError("Replay changed the persisted candle")
-    return dict(
-        ok=True, topic_group_schema=name, before_sigkill=before, replay=replay, final=after, candle=row, **extra
-    )
+    results = []
+    sent = 0
+    for step in STEPS:
+        for seconds, record in RECORDS[sent : step.position]:
+            stamp = int((start + timedelta(seconds=seconds)).timestamp() * 1000)
+            await producer.send_and_wait(
+                name, record(start).model_dump_json().encode(), key=KEY, timestamp_ms=stamp, partition=0
+            )
+        sent = step.position
+        async with launch(name, server, dsn, step.point, step.position) as process:
+            report = await read_checkpoint(process)
+            await crash(process)
+        offsets = await admin.list_consumer_group_offsets(name)
+        committed = next((entry.offset for entry in offsets.values()), 0)
+        found = Step(step.point, step.position, report["read"], committed, read_candle(cursor, start))
+        if found != step:
+            raise RuntimeError(f"Expected {step}, got {found}")
+        results.append({**asdict(found), "in_memory": report["in_memory"]})
+    return {"ok": True, "topic_group_schema": name, "kills": results}
 
 
-async def run(server, url, *, after_write=False):
+async def run(server, url):
     name = "flux_smoke_" + uuid4().hex
     dsn = local_dsn(server, url, name)
-    async with asyncio.timeout(120):
+    async with asyncio.timeout(400):
         admin = AIOKafkaAdminClient(bootstrap_servers=server)
         try:
             await admin.start()
@@ -216,26 +241,19 @@ async def run(server, url, *, after_write=False):
             result = await admin.create_topics([NewTopic(name, 1, 1)])
             if any(error[1] for error in result.topic_errors):
                 raise RuntimeError(f"Topic creation failed: {result.topic_errors}")
+
+            with closing(psycopg2.connect(dsn)) as conn, conn.cursor() as cursor:
+                conn.autocommit = True
+                cursor.execute(f"CREATE SCHEMA {name}")
+                async with AIOKafkaProducer(bootstrap_servers=server, acks="all") as producer:
+                    return await exercise(name, server, dsn, cursor, producer, admin)
         finally:
             await admin.close()
-
-        with closing(psycopg2.connect(dsn)) as conn, conn.cursor() as cursor:
-            conn.autocommit = True
-            cursor.execute(f"CREATE SCHEMA {name}")
-            async with AIOKafkaProducer(bootstrap_servers=server, acks="all") as producer:
-                return await exercise(name, server, dsn, cursor, producer, after_write=after_write)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bootstrap-server", required=True)
     parser.add_argument("--database-url", required=True)
-    parser.add_argument(
-        "--after-write", action="store_true", help="also crash after the insert and before offset commit"
-    )
     args = parser.parse_args()
-    print(
-        json.dumps(
-            asyncio.run(run(args.bootstrap_server, args.database_url, after_write=args.after_write)), default=str
-        )
-    )
+    print(json.dumps(asyncio.run(run(args.bootstrap_server, args.database_url))))
