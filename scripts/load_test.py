@@ -104,7 +104,8 @@ file.delete.delay.ms=1000
 group.initial.rebalance.delay.ms={1000 * join_seconds}
 """)
     environment = dict(os.environ, LOG_DIR=str(root / "kafka-logs"))
-    cluster = base64.urlsafe_b64encode(uuid4().bytes).decode().rstrip("=")
+    # The first byte keeps the name from starting with a dash, which would read as an option.
+    cluster = base64.urlsafe_b64encode(b"F" + uuid4().bytes[1:]).decode().rstrip("=")
     children = {}
 
     def finish(*command):
@@ -812,7 +813,8 @@ class Run:
         share = 1 if args.shape == "steady" else (1 + 2 / QUIET) / 3
         count = int(per_second * args.seconds * share)
         # Messages carry their planned time, so choose the start before the generator builds them.
-        self.build_seconds = 4 + count * args.trades_per_message * (60e-6 if args.publisher == "real" else 25e-6)
+        # Generous, because a generator that is not ready in time ends the run.
+        self.build_seconds = 8 + count * args.trades_per_message * (120e-6 if args.publisher == "real" else 25e-6)
         self.per_second, self.count = per_second, count
         names = worker_names(args.roles, args.workers)
         self.ports = {name: args.metrics_port + index for index, name in enumerate(names)}
