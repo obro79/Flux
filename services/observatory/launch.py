@@ -25,6 +25,7 @@ def configure(root: Path) -> Path:
         DATABASE_URL=f"postgresql://flux@{HOST}:15532/postgres",
         REDIS_URL=f"redis://{HOST}:16479",
         KAFKA_BOOTSTRAP_SERVERS=BROKER,
+        KAFKA_PARTITIONS="1",  # One worker of each group. More partitions would only cost memory.
         SUPPORTED_EXCHANGES="coinbase,kraken,bitstamp,bitfinex",
         SUPPORTED_PRODUCTS=",".join(PRODUCTS),
         DEMO_FALLBACK_ENABLED="false",
