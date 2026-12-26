@@ -43,6 +43,7 @@ The candle worker adds the columns and two small tables when it starts. Stop the
 - Rows from before the upgrade get `complete = false` and the reason `unchecked`. No later write changes them.
 - The first minutes after the upgrade are marked `gap`, about five after the first record that the new worker reads. The old worker did not note what it had stored.
 - An old worker must not run next to a new one. It would store candles that nothing may replace.
+- Start all new workers before the new ingestion process. An old worker sends every watermark to the dead-letter topic.
 
 To see what is marked:
 
@@ -74,10 +75,10 @@ With `run.py`, set `WORKER_COPIES`. Prometheus looks for two copies, on ports 80
 
 Flux creates `market_trades` with `KAFKA_PARTITIONS` partitions, eight unless set. **A topic that already exists keeps the number it has**, and Flux only logs a warning if that is fewer. A topic from before this setting has one, so all but one worker of each group stand by.
 
-Adding partitions moves markets to other partitions. If a minute is open at that moment, two workers each get a part of it, and the first part to be stored stays. So empty the pipeline first. No trades are collected in the meantime, and the minutes in which it stops and starts are incomplete.
+Adding partitions moves markets to other partitions. If a minute is open at that moment, two workers each get a part of it. The first part to be stored stays, and it is marked `gap` only when the second part arrives, so for a short time a partial candle can claim to be complete. So stop the publishers and empty the pipeline first. No trades are collected in the meantime, and the minutes in which it stops and starts are marked.
 
 1. Stop everything that publishes: `prod stop ingestion demo-fallback`.
-2. Wait at least 70 seconds, so that the last minute ends and is stored. `LAG` must be 0 in every row, because it counts the records of open minutes too:
+2. Wait about six minutes. Without watermarks only the clock settles the last minute, five minutes after its end, and until then the candle workers hold their offsets back. `LAG` must be 0 in every row, because it counts the records of those minutes too:
    `prod exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:29092 --describe --all-groups`
 3. Stop all the workers: `prod stop consumer consumer-2 quotes quotes-2 indicators indicators-2`. **Wait at least 15 seconds.** A worker that comes back sooner gets its old partitions, and nobody reads the new ones.
 4. `prod exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --alter --topic market_trades --partitions 8`

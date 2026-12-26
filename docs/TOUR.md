@@ -6,7 +6,7 @@ Start with [the offset rule](ARCHITECTURE.md#the-offset-rule), which is the core
 |---|---|
 | **Pipeline** | |
 | [Architecture](ARCHITECTURE.md) | How a trade gets from an exchange into a candle, what survives a crash and what does not |
-| [Crash test](RECOVERY.md) | What happens when a worker is killed at the two worst moments |
+| [Crash test](RECOVERY.md) | What happens when a worker is killed at the worst moments |
 | [Exchange feeds](EXCHANGES.md) | How the four exchanges differ, and what a lost connection costs |
 | [Benchmarks](BENCHMARK.md) | How fast the parts are, and what the timers leave out |
 | [Indicators](INDICATORS.md) | The ten formulas, and what moving two of them to Rust gained |

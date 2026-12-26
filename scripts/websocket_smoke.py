@@ -101,7 +101,7 @@ async def api(env):
                 try:
                     await observed(port, 0)
                     break
-                except ConnectionRefusedError:
+                except (ConnectionRefusedError, TimeoutError):  # The socket listens before the app has started.
                     await asyncio.sleep(0.05)
             else:
                 raise RuntimeError("Uvicorn exited before startup")

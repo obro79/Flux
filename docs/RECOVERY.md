@@ -56,7 +56,7 @@ uv run python -m scripts.recovery_smoke \
   --database-url postgresql://flux@127.0.0.1:15432/postgres
 ```
 
-It takes about a minute and a half, mostly Kafka waiting to be sure that a killed worker is dead. A failed check exits with an error. [CI](../.github/workflows/ci.yml) runs it on every change.
+It takes about ten seconds. Every worker has the same name, so Kafka gives it the partition of the killed one at once. A failed check exits with an error. [CI](../.github/workflows/ci.yml) runs it on every change.
 
 ## What it does not test
 

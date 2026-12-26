@@ -4,7 +4,7 @@ Open **Pipeline Overview** in Grafana. Start with Service Health and check the t
 
 ## When a price or indicator looks wrong
 
-1. **Feed.** Check open sockets, time since last frame and pending Kafka send age. A pending send blocks reads on that venue. See [feed diagnostics](EXCHANGES.md#diagnosing-a-stalled-feed).
+1. **Feed.** Check open sockets, time since last frame and pending Kafka send age. The adapter reads on while sends are pending, until 1,000 messages wait for Kafka. See [feed diagnostics](EXCHANGES.md#diagnosing-a-stalled-feed).
 2. **Consumers.** Compare publish and consume rates, then lag and dead letters by group. Rates count Kafka envelopes, which can hold several trades. **Offsets Held for Durability** shows processed offsets not yet committed. Minutes that can still be corrected hold their offsets at zero lag, normally about two minutes of records. `candle_trades_total{result="late"}` counts trades that came too late, and `candle_corrections_total` candles that were stored again because a trade came late.
 3. **Writes.** Compare **Redis Snapshot Write p95** with **Consumer Batch p95** and **Kafka Commit p95**. They measure different populations, so subtracting them does not isolate computation time.
 4. **Delivery.** Check WebSocket subscribers, pollers, superseded frames and polling failures. A client can miss an [intermediate update](WEBSOCKETS.md).

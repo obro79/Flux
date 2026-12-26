@@ -115,8 +115,9 @@ async def emit_payload(product: str, payload: bytes) -> None:
 def prometheus_targets_up(*jobs: str) -> bool:
     _, payload = request_json("http://127.0.0.1:9090/api/v1/targets")
     active_targets = payload["data"]["activeTargets"]
-    health_by_job = {target["labels"].get("job"): target.get("health") for target in active_targets}
-    return all(health_by_job.get(job) == "up" for job in jobs)
+    # Prometheus also looks for a second copy of the workers, which this test does not start.
+    up = {target["labels"].get("job") for target in active_targets if target.get("health") == "up"}
+    return up.issuperset(jobs)
 
 
 def dlq_total() -> float:

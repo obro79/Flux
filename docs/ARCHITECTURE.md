@@ -90,7 +90,7 @@ Now stop the worker at the worst moments:
 
 - [One test](../tests/test_ticker_consumer.py) runs this example and kills the worker at every record: before the write, before the commit and after it.
 - [The crash test](RECOVERY.md) kills a real worker with SIGKILL nine times against a real Kafka and PostgreSQL, also after the commit. [CI](../.github/workflows/ci.yml) repeats it.
-- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable and expired records and wrong clocks. It kills and pauses workers between any two steps, and lets a paused one go on writing after another took over. After every step it compares each candle that claims to be complete with one made from the full list of trades. In [20,000 runs](results/random-candles.json) on a real PostgreSQL, with 29,705 kills, 18,008 of 191,051 candles were wrong. All of them said so.
+- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable and expired records, wrong clocks and a topic that gets a second partition. It kills and pauses workers between any two steps, and lets a paused one go on writing after another took over. After every step it compares each candle that claims to be complete with one made from the full list of trades. In [20,000 runs](results/random-candles.json) on a real PostgreSQL, with 30,106 kills, 21,247 of 187,737 candles were wrong. All of them said so.
 
 ## What this does not protect
 

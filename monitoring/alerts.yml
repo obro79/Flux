@@ -91,7 +91,7 @@ groups:
           severity: critical
         annotations:
           summary: Kafka send is still waiting for acknowledgment
-          description: Check broker health and connectivity from {{ $labels.instance }}. The {{ $labels.exchange }} adapter cannot read more trades until its send returns.
+          description: Check broker health and connectivity from {{ $labels.instance }}. The {{ $labels.exchange }} adapter reads on until 1,000 messages wait for Kafka, and then stops reading. Its candles are closed by the clock and marked until Kafka confirms again.
 
       - alert: SnapshotTradeConflict
         expr: |
