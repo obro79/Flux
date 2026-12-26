@@ -39,6 +39,7 @@ Every number links to its recorded file. They are separate checks of single part
 | Check | Result | Page |
 |---|---|---|
 | [Worker killed nine times](results/recovery-kills.json) | One correct candle after every kill | [Crash test](RECOVERY.md) |
+| [20,000 random feeds with kills](results/random-candles.json) | No wrong candle without a mark | [Architecture](ARCHITECTURE.md#how-this-is-tested) |
 | [Candle engine](results/engine.json) | 986,764 trades a second, 600 of 600 candles match | [Benchmarks](BENCHMARK.md#candle-engine) |
 | [1,000 WebSocket clients](results/websocket.json) | All got the update, on one machine and without Kafka | [WebSocket prices](WEBSOCKETS.md) |
 | [Repeated records](results/snapshots.json) | Both Redis workers skipped an exact repeat and a changed one, and moved on | [Dashboard](TELEMETRY.md#snapshot-decisions) |
