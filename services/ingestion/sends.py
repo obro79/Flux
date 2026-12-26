@@ -8,8 +8,8 @@ from aiokafka.errors import KafkaError
 from prometheus_client import Counter
 
 from services.ingestion import metrics
+from services.topics import TRADES as TOPIC
 
-TOPIC = "market_trades"
 MAX_UNCONFIRMED = 1000
 
 

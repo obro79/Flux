@@ -60,4 +60,7 @@ It takes about a minute and a half, mostly Kafka waiting to be sure that a kille
 
 ## What it does not test
 
-A Kafka or database failure, two workers sharing the work, more than one market, or the exchange connections. The [random test](../scripts/random_candles.py) has several exchanges, markets and workers, with a fake Kafka. The tests for a partition that moves to another worker use a [fake Kafka](../tests/test_base_consumer_run.py).
+A Kafka or database failure, two workers sharing the work, more than one market, or the exchange connections. Two other tests cover part of that:
+
+- [Several workers](../tests/test_worker_group.py) share 48 markets on a real Kafka while one joins, two are killed and one is stopped.
+- The [random test](../scripts/random_candles.py) has several exchanges, markets and partitions, and a second worker that takes over from a paused one, with a fake Kafka.

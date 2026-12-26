@@ -6,8 +6,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from services import config
-from services.config import csv_env, kafka_bootstrap_servers
+from services.config import csv_env, kafka_bootstrap_servers, kafka_partitions, worker_copies, worker_name
 
 
 def test_csv_env_ignores_empty_items(monkeypatch) -> None:
@@ -20,6 +22,30 @@ def test_kafka_bootstrap_servers_uses_env(monkeypatch) -> None:
     monkeypatch.setenv("KAFKA_BOOTSTRAP_SERVERS", "kafka:29092")
 
     assert kafka_bootstrap_servers() == "kafka:29092"
+
+
+def test_worker_settings_have_defaults_and_can_be_set(monkeypatch):
+    for name in ("KAFKA_PARTITIONS", "WORKER_COPIES", "WORKER_NAME"):
+        monkeypatch.delenv(name, raising=False)
+    assert (kafka_partitions(), worker_copies(), worker_name()) == (8, 2, "1")
+    monkeypatch.setenv("KAFKA_PARTITIONS", "12")
+    monkeypatch.setenv("WORKER_COPIES", "3")
+    monkeypatch.setenv("WORKER_NAME", "rack-2.b_7")
+    assert (kafka_partitions(), worker_copies(), worker_name()) == (12, 3, "rack-2.b_7")
+
+
+@pytest.mark.parametrize(
+    "read,name,value",
+    [
+        *((kafka_partitions, "KAFKA_PARTITIONS", value) for value in ("", "0", "-1", "2.5", "many")),
+        (worker_copies, "WORKER_COPIES", "0"),
+        *((worker_name, "WORKER_NAME", value) for value in ("", "a b", "a:b", ".", "x" * 101)),
+    ],
+)
+def test_a_wrong_worker_setting_names_itself(monkeypatch, read, name, value):
+    monkeypatch.setenv(name, value)
+    with pytest.raises(ValueError, match=name):
+        read()
 
 
 def test_settings_use_project_dotenv_without_overriding_process(tmp_path):

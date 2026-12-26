@@ -271,6 +271,9 @@ class Database:
                 """
                 SET TIME ZONE 'UTC';
 
+                -- Workers can start together, and two at once cannot create the same table.
+                SELECT pg_advisory_xact_lock(hashtext('candles_1m schema'));
+
                 CREATE TABLE IF NOT EXISTS candles_1m (
                     exchange TEXT NOT NULL DEFAULT 'coinbase',
                     product_id TEXT NOT NULL,

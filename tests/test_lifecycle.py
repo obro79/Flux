@@ -65,10 +65,14 @@ def test_worker_exit_cancels_siblings_and_closes_metrics(monkeypatch, failed):
 def test_launcher_stops_siblings_and_escalates_only_after_timeout(monkeypatch):
     processes = {}
     signals = []
+    copies = []
+    monkeypatch.setenv("WORKER_COPIES", "2")
 
-    async def spawn(*command, start_new_session):
+    async def spawn(*command, env, start_new_session):
         assert start_new_session
         pid = len(processes) + 1
+        if "services.consumer.main" in command:
+            copies.append((env["WORKER_NAME"], command[-1]))
         result = asyncio.get_running_loop().create_future()
         if pid == 2:
             result.set_result(7)
@@ -91,7 +95,9 @@ def test_launcher_stops_siblings_and_escalates_only_after_timeout(monkeypatch):
     monkeypatch.setattr(run, "SHUTDOWN_SECONDS", 0.01)
     with pytest.raises(RuntimeError, match="services.consumer.main exited unexpectedly with status 7"):
         asyncio.run(asyncio.wait_for(run.run_all(), timeout=1))
-    assert signals == [(1, signal.SIGTERM), (2, signal.SIGTERM), (3, signal.SIGTERM), (3, signal.SIGKILL)]
+    assert signals[:4] == [(pid, signal.SIGTERM) for pid in (1, 2, 3, 4)]
+    assert sorted(signals[4:]) == [(3, signal.SIGKILL), (4, signal.SIGKILL)]
+    assert copies == [("1", "8002"), ("2", "8003")]
     assert all(process.done() for process in processes.values())
 
 
@@ -112,6 +118,9 @@ def test_consumer_constructs_only_selected_roles_before_metrics(monkeypatch, rol
     def indicators():
         return Worker("indicators")
 
+    async def topics():
+        events.append("topics")
+
     def bind(port, addr):
         events.append((addr, port))
         return Mock(), None
@@ -120,6 +129,7 @@ def test_consumer_constructs_only_selected_roles_before_metrics(monkeypatch, rol
     monkeypatch.setattr(consumer, "RawConsumer", lambda: Worker("quotes"))
     monkeypatch.setattr(consumer, "IndicatorEngineConsumer", indicators)
     monkeypatch.setattr(consumer, "start_http_server", bind)
+    monkeypatch.setattr(consumer, "ensure_topics", topics)
     with pytest.raises(ExceptionGroup, match="TaskGroup"):
         if role == "all":
             asyncio.run(consumer.main())
@@ -128,4 +138,4 @@ def test_consumer_constructs_only_selected_roles_before_metrics(monkeypatch, rol
 
     expected = ["candles", "quotes", "indicators"] if role == "all" else [role]
     address = ("0.0.0.0", 8002) if role == "all" else ("127.0.0.1", 18002)
-    assert events == [*expected, address, *(f"run {name}" for name in expected)]
+    assert events == [*expected, address, "topics", *(f"run {name}" for name in expected)]

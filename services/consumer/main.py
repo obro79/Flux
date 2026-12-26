@@ -7,6 +7,7 @@ from services.consumer.indicator_consumer import IndicatorEngineConsumer
 from services.consumer.raw_consumer import RawConsumer
 from services.consumer.ticker_consumer import TickerConsumer
 from services.lifecycle import run_service, run_workers
+from services.topics import ensure_topics
 
 
 async def main(role: str = "all", metrics_host: str = "0.0.0.0", metrics_port: int = 8002) -> None:
@@ -19,6 +20,8 @@ async def main(role: str = "all", metrics_host: str = "0.0.0.0", metrics_port: i
     # The candles listener gates API startup after the writer initializes the schema.
     server, _ = start_http_server(metrics_port, addr=metrics_host)
     try:
+        # A worker that asks for a missing topic makes Kafka create it, with the broker's number of partitions.
+        await ensure_topics()
         await run_workers({name: worker.run() for name, worker in workers.items()})
     finally:
         server.shutdown()

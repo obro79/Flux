@@ -108,7 +108,7 @@ A mark can also be **too careful**:
 - One unreadable record marks every minute that is not settled, and five more. A lost connection marks all products of its exchange.
 - A repeat of a trade that comes after its minute is settled counts as late, because the IDs are forgotten by then.
 - The demo publisher sends no watermarks, so its candles are always marked `clock`.
-- After changing the number of partitions, a minute that is split over two of them is marked.
+- If the topic gets more partitions while a minute is open, its trades can end up in two of them. That minute is marked. Flux never does this by itself. [How to do it by hand](OPERATIONS.md#more-partitions).
 
 Missed trades are not fetched later. Kafka must still hold the offsets that a worker goes back to. If it does not, the candles that could be affected are marked `gap`.
 
@@ -134,7 +134,7 @@ A record that any group cannot read goes to a second topic, `market_trades.dlq`.
 
 ### Into Kafka
 
-Each exchange has an [adapter](../services/ingestion/exchanges/base.py) that reconnects with growing pauses, from 1 to 60 seconds. It turns the exchange's message into one [common format](../services/market_data/models.py), groups trades by product and waits until Kafka has confirmed them before it reads on. [Exchange feeds](EXCHANGES.md) lists how the four differ.
+Each exchange has an [adapter](../services/ingestion/exchanges/base.py) that reconnects with growing pauses, from 1 to 60 seconds. It turns the exchange's message into one [common format](../services/market_data/models.py), groups trades by product and sends them without waiting for each confirmation, at most 1,000 at a time. Once a second it asks the exchange how far the feed is complete, and when Kafka has confirmed everything up to there, it writes a watermark to every partition. [Exchange feeds](EXCHANGES.md) lists how the four differ.
 
 ### Out of Kafka
 
@@ -145,9 +145,21 @@ Each exchange has an [adapter](../services/ingestion/exchanges/base.py) that rec
 | A good record | Processes every trade in it. |
 | A record that is not valid, or a trade more than five minutes ahead of its Kafka timestamp | Sends it to the dead-letter topic, waits for the confirmation, moves on. The candle worker marks the minutes that it could belong to. |
 | A database, Redis or commit error | Stops. The next start reads again from the last commit. |
-| The partition is taken away while a batch is running | Stops without committing. |
+| Another worker joins or leaves while a batch is running | Finishes the batch and commits it, then lets go of its partitions. After 20 seconds it gives up and stops without committing. |
 
 A failed candle write is tried five times, with a new database connection if the old one is lost. Then the worker stops. Production Compose starts it again. `run.py` does not: it stops all its processes.
+
+### Several workers
+
+Each group can have several workers. Kafka gives every partition to exactly one of them, and a market's key always leads to the same partition, so **one worker sees all trades of a market**. `run.py` starts two copies of the workers (`WORKER_COPIES`), and production Compose runs two containers for each group. Copies beyond the number of partitions stand by.
+
+**Each copy has a fixed name**, `WORKER_NAME`. A worker that is killed and started again under its name gets its partitions back at once, and the others notice nothing. Without a name Kafka waits ten seconds to be sure that the old one is dead. It still waits that long when a worker does not come back, or was stopped for good.
+
+Two workers with one name would push each other out for ever. The first one therefore stops, and its error names the group and the setting. If something restarts it, it takes the name back and the other one stops, so the logs keep repeating the error until the names differ.
+
+**Each partition closes its minutes alone.** The records about the feed go to every partition, so a worker needs nothing from the others, and one that is behind does not hold them up. `feed_state` has a row for each exchange and partition.
+
+When a worker joins or leaves for good, Kafka shares out all partitions again. Every worker finishes its batch, forgets the minutes that are not settled and reads them again from the last commit, like after a restart. Indicators [warm up again](INDICATORS.md) in every market. [A test](../tests/test_worker_group.py) changes the group five times during 30 minutes of made-up trades and compares every candle.
 
 ### Candles
 

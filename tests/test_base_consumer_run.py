@@ -1,5 +1,6 @@
 import asyncio
 import json
+from contextlib import suppress
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock
@@ -7,9 +8,9 @@ from unittest.mock import AsyncMock, Mock
 import aiokafka
 import pytest
 from aiokafka import ConsumerStoppedError, TopicPartition
-from aiokafka.errors import KafkaTimeoutError
+from aiokafka.errors import CommitFailedError, KafkaTimeoutError
 
-from services.consumer.base_consumer import BaseConsumer
+from services.consumer.base_consumer import BaseConsumer, NameTaken
 from services.consumer.indicator_consumer import IndicatorEngineConsumer
 from services.consumer.metrics import dlq_messages_total, messages_consumed_total
 from services.consumer.offsets import OffsetTracker
@@ -92,6 +93,15 @@ class RecordingConsumer(BaseConsumer):
         self.trades: list[Trade] = []
         self.started_hook = False
         self.stopped_hook = False
+
+    # Answers that need a real Kafka.
+    member, taken = True, False
+
+    def is_member(self) -> bool:
+        return self.member
+
+    async def name_is_taken(self) -> bool:
+        return self.taken
 
     async def process_trade(self, trade: Trade) -> None:
         self.trades.append(trade)
@@ -309,7 +319,7 @@ def test_reassignment_during_sink_write_prevents_stale_commit() -> None:
     class Revoked(RecordingConsumer):
         async def process_trade(self, trade):
             await super().process_trade(trade)
-            self.consumer.listener.on_partitions_revoked({TP})
+            self.on_partitions_revoked({TP})
 
     consumer = Revoked([trade_record("1", 0), trade_record("2", 1)], "revoked")
     with pytest.raises(RuntimeError, match="assignment changed"):
@@ -318,10 +328,79 @@ def test_reassignment_during_sink_write_prevents_stale_commit() -> None:
     assert [trade.trade_id for trade in consumer.trades] == ["1"]  # Stops at the first record.
 
 
+class SlowConsumer(RecordingConsumer):
+    """Kafka asks for the partition back while the first batch is being stored."""
+
+    async def on_batch_end(self):
+        if self.trades and not self.consumer.commits:
+            self.handover = asyncio.create_task(self.consumer.listener.on_partitions_revoked({TP}))
+            await asyncio.sleep(0.05)
+            assert not self.handover.done()
+
+    def on_revoke(self):
+        self.commits_at_handover = list(self.consumer.commits)
+
+
+def test_a_worker_finishes_and_commits_its_batch_before_it_lets_go():
+    consumer = SlowConsumer([trade_record("1", 0), trade_record("2", 1)], "handover")
+    consumer.consumer.batches.append([])
+
+    async def run():
+        await consumer.run()
+        await consumer.handover
+
+    asyncio.run(run())
+    assert consumer.commits_at_handover == [{TP: 2}]
+
+
+@pytest.mark.parametrize("taken", [False, True])
+def test_a_worker_that_kafka_struck_off_stops_its_batch_at_once(taken):
+    class StruckOff(RecordingConsumer):
+        async def process_trade(self, trade):
+            await super().process_trade(trade)
+            self.member, self.taken = False, taken
+            with suppress(asyncio.CancelledError):  # The listener's way to keep aiokafka from joining again.
+                await self.consumer.listener.on_partitions_revoked({TP})
+            await asyncio.sleep(0)
+
+    consumer = StruckOff([trade_record("1", 0), trade_record("2", 1)], "struck_off")
+    expected = "under the name 'west', so this one stops" if taken else "assignment changed"
+    consumer.name = "west"
+    with pytest.raises(RuntimeError, match=expected):
+        asyncio.run(asyncio.wait_for(consumer.run(), 5))
+    assert consumer.consumer.commits == []
+    assert [trade.trade_id for trade in consumer.trades] == ["1"]
+    assert consumer.consumer.stopped and consumer.stopped_hook
+
+
+def test_a_refused_commit_names_the_worker_that_took_the_name():
+    consumer = RecordingConsumer([trade_record("1", 0)], "refused_commit")
+    consumer.name, consumer.taken = "west", True
+    consumer.consumer.commit = AsyncMock(side_effect=CommitFailedError("rebalanced"))
+    with pytest.raises(NameTaken, match="WORKER_NAME") as caught:
+        asyncio.run(consumer.run())
+    assert isinstance(caught.value.__cause__, CommitFailedError)
+
+
+def test_a_batch_that_takes_too_long_is_dropped_without_a_commit(monkeypatch):
+    monkeypatch.setattr("services.consumer.base_consumer.FINISH_BATCH_SECONDS", 0.01)
+    consumer = SlowConsumer([trade_record("1", 0)], "handover_timeout")
+
+    async def on_batch_end():
+        asyncio.create_task(consumer.consumer.listener.on_partitions_revoked({TP}))
+        await asyncio.sleep(0.1)
+
+    consumer.on_batch_end = on_batch_end
+    with pytest.raises(RuntimeError, match="assignment changed"):
+        asyncio.run(consumer.run())
+    assert consumer.consumer.commits == []
+
+
 def run_ticker(monkeypatch, kafka, db):
     factory = Mock(return_value=kafka)
     monkeypatch.setattr(aiokafka, "AIOKafkaConsumer", factory)
     monkeypatch.setattr(aiokafka, "AIOKafkaProducer", lambda **kwargs: FakeProducer())
+    monkeypatch.setattr(TickerConsumer, "name_is_taken", AsyncMock(return_value=False))
     asyncio.run(TickerConsumer(db=db).run())
     assert factory.call_args.kwargs["enable_auto_commit"] is False
 
@@ -463,7 +542,7 @@ def test_idle_revoke_drops_uncommitted_frontier():
     class ReassigningKafka(FakeKafkaConsumer):
         async def getmany(self, **kwargs):
             if len(self.batches) == 1:
-                self.listener.on_partitions_revoked({TP})
+                await self.listener.on_partitions_revoked({TP})
                 self.listener.on_partitions_assigned({TP})
             return await super().getmany(**kwargs)
 

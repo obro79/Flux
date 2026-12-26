@@ -1,4 +1,16 @@
+from functools import cache
+
 from prometheus_client import Counter, Gauge, Histogram, Info
+
+
+@cache
+def series(metric, *labels: str):
+    """metric.labels(...), looked up once. Finding a counter costs more than adding to it.
+
+    Only for labels with few values. A series given to remove() must not be kept here.
+    """
+    return metric.labels(*labels)
+
 
 indicator_moments = Info("indicator_moments", "Rolling statistics backend for the indicator catalog")
 

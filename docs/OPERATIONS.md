@@ -2,7 +2,7 @@
 
 Caddy publishes TCP 80 and 443. The API shares an edge network with Caddy and a private network with the pipeline. Only Caddy's fixed address can supply client IP and scheme headers, so keep Caddy directly internet-facing. Check that `172.30.254.0/29` is unused. If it overlaps a host or VPN route, change both the subnet and the `&caddy_ip` address before launch.
 
-Ingestion publishes trades to Kafka. The `consumer` service builds candles, initializes the PostgreSQL schema and opens its metrics listener. `quotes` and `indicators` run independently and use Redis. Compose waits for that listener before starting the API, and for API readiness before starting Caddy. After startup, an unhealthy probe alone neither restarts a container nor removes it from Caddy.
+Ingestion publishes trades to Kafka. The `consumer` service builds candles, initializes the PostgreSQL schema and opens its metrics listener. `quotes` and `indicators` run independently and use Redis. Each has a second container, `consumer-2`, `quotes-2` and `indicators-2`, that takes half of the markets. Compose waits for that listener before starting the API, and for API readiness before starting Caddy. After startup, an unhealthy probe alone neither restarts a container nor removes it from Caddy.
 
 ## Before a release
 
@@ -21,7 +21,7 @@ prod() { docker compose -f docker-compose.prod.yaml --env-file .env.production "
 prod config --quiet
 make prod-up
 prod ps -a
-prod logs --tail=100 consumer quotes indicators api caddy
+prod logs --tail=100 consumer consumer-2 quotes quotes-2 indicators indicators-2 api caddy
 ```
 
 A disabled demo publisher exits successfully. Once TLS is up, run `make prod-smoke` on the host. It stops at the first transport error or non-200 status. Then check from an external client, with your domain. Expect three successes, HTTPS and WSS examples in the markets response, and a final 404.
@@ -62,13 +62,34 @@ SELECT * FROM feed_gaps ORDER BY lost_from DESC LIMIT 50;
 | Many candles have the reason `clock` | The exchange's watermarks stopped or come more than 30 seconds late: feed connection, Kafka publish duration, consumer lag. |
 | Readiness passes but data is stale | Feed connections, Kafka publish duration, consumer lag, dead letters, candle flushes, WebSocket polling errors. Readiness does not test freshness. |
 
-Prometheus uses three scrape jobs for five targets. Configure external delivery for the [alert rules](../monitoring/alerts.yml) separately, and keep independent public probes.
+Prometheus uses three scrape jobs for eight targets. Configure external delivery for the [alert rules](../monitoring/alerts.yml) separately, and keep independent public probes.
+
+## More workers
+
+Copy the `consumer-2`, `quotes-2` or `indicators-2` service in the Compose file, give the copy the next `WORKER_NAME`, and add it to [Prometheus](../monitoring/prometheus.prod.yml). Do not use `--scale`: it gives every copy the same name, and they stop each other with an error that says so. Workers beyond the number of partitions stand by without work.
+
+With `run.py`, set `WORKER_COPIES`. Prometheus looks for two copies, on ports 8002 and 8003.
+
+## More partitions
+
+Flux creates `market_trades` with `KAFKA_PARTITIONS` partitions, eight unless set. **A topic that already exists keeps the number it has**, and Flux only logs a warning if that is fewer. A topic from before this setting has one, so all but one worker of each group stand by.
+
+Adding partitions moves markets to other partitions. If a minute is open at that moment, two workers each get a part of it, and the first part to be stored stays. So empty the pipeline first. No trades are collected in the meantime, and the minutes in which it stops and starts are incomplete.
+
+1. Stop everything that publishes: `prod stop ingestion demo-fallback`.
+2. Wait at least 70 seconds, so that the last minute ends and is stored. `LAG` must be 0 in every row, because it counts the records of open minutes too:
+   `prod exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:29092 --describe --all-groups`
+3. Stop all the workers: `prod stop consumer consumer-2 quotes quotes-2 indicators indicators-2`. **Wait at least 15 seconds.** A worker that comes back sooner gets its old partitions, and nobody reads the new ones.
+4. `prod exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --alter --topic market_trades --partitions 8`
+5. `make prod-up`, then run the command of step 2 again. Every partition must have a consumer.
+
+The number of partitions can never be reduced.
 
 ## Rollback
 
 Pause the rollout and keep the logs.
 
-1. If the old release ran all workers in one consumer, first run `prod stop quotes indicators` with the current Compose file, or they keep consuming partitions alongside it.
+1. If the old release ran all workers in one consumer, first run `prod stop consumer-2 quotes quotes-2 indicators indicators-2` with the current Compose file, or they keep consuming partitions alongside it.
 2. Restore the previous configuration and images under the same Compose project. Confirm schema compatibility before starting the old consumer.
 3. A candle worker from before `complete` can run on the new schema. Its rows then count as `unchecked`.
 4. With a compatible schema and previous images tagged locally, run `prod up -d --no-build --pull never` and repeat the checks. Otherwise stop writers and validate a coordinated restore of database and Kafka offsets in isolation first.

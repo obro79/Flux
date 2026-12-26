@@ -7,7 +7,7 @@ from aiokafka import TopicPartition
 from pydantic import TypeAdapter, ValidationError
 
 from services.consumer.base_consumer import MAX_TRADE_SKEW, BaseConsumer, record_time
-from services.consumer.metrics import candle_corrections_total, candle_flushes_total, candle_trades_total
+from services.consumer.metrics import candle_corrections_total, candle_flushes_total, candle_trades_total, series
 from services.database.database import Database
 from services.market_data.candles import EPOCH, LiveCandles, minute_bucket
 from services.market_data.models import FeedState, Identifier, Trade, Watermark
@@ -90,7 +90,7 @@ class TickerConsumer(BaseConsumer):
 
     async def process_trade(self, trade: Trade) -> None:
         result = self._feed(trade.exchange).add_trade(trade, self._record.offset)
-        candle_trades_total.labels(result=result).inc()
+        series(candle_trades_total, result).inc()
         if result == "accepted":
             minute = minute_bucket(trade.time)
             self.defer_until_durable((self.current_partition, trade.exchange, trade.product_id, minute))

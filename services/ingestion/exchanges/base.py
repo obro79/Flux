@@ -12,8 +12,8 @@ from typing import Any
 
 import websockets
 from aiokafka import AIOKafkaProducer
-from aiokafka.admin import AIOKafkaAdminClient, NewTopic
-from aiokafka.errors import KafkaError, TopicAlreadyExistsError, for_code
+from aiokafka.admin import AIOKafkaAdminClient
+from aiokafka.errors import KafkaError
 from websockets.exceptions import ConnectionClosed, WebSocketException
 from websockets.protocol import State
 
@@ -21,6 +21,7 @@ from services.config import kafka_bootstrap_servers
 from services.ingestion import metrics
 from services.ingestion.sends import TOPIC, Sends
 from services.market_data.models import ConnectionLost, FeedState, MarketTradeMessage, Trade, Watermark, market_key
+from services.topics import create_missing_topics
 
 logger = logging.getLogger(__name__)
 PRODUCER_STOP_SECONDS = 5
@@ -82,16 +83,7 @@ class BaseExchange(ABC):
         admin = AIOKafkaAdminClient(bootstrap_servers=self.bootstrap_servers)
         try:
             await admin.start()
-            existing = await admin.list_topics()
-            new_topics = [NewTopic(name=t, num_partitions=1, replication_factor=1) for t in topics if t not in existing]
-            if new_topics:
-                response = await admin.create_topics(new_topics)
-                for topic, code, *detail in response.topic_errors:
-                    # Other adapters can create the topic after list_topics().
-                    if code and code != TopicAlreadyExistsError.errno:
-                        error = for_code(code)
-                        reason = detail[0] if detail and detail[0] else error.message
-                        raise error(f"Cannot create {topic}: {reason}")
+            await create_missing_topics(admin, topics)
         finally:
             await admin.close()
 

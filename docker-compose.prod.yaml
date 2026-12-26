@@ -10,12 +10,15 @@ x-worker: &worker
     retries: 5
 
 x-worker-env: &worker-env
+  # Its fixed name in the Kafka group. Each copy needs its own, so do not use --scale.
+  WORKER_NAME: "1"
+  KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-8}
   KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
   SUPPORTED_EXCHANGES: ${SUPPORTED_EXCHANGES:-coinbase,kraken,bitstamp,bitfinex}
 
 x-snapshot-worker: &snapshot-worker
   <<: *worker
-  environment:
+  environment: &snapshot-env
     <<: *worker-env
     REDIS_URL: ${REDIS_URL:?}
   depends_on:
@@ -57,15 +60,16 @@ services:
     restart: unless-stopped
     environment:
       KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:-kafka:29092}
+      KAFKA_PARTITIONS: ${KAFKA_PARTITIONS:-8}
     command: python -m services.ingestion.main
     depends_on:
       kafka:
         condition: service_healthy
 
   # Keep the existing name for the schema-owning candle worker.
-  consumer:
+  consumer: &candles
     <<: *worker
-    environment:
+    environment: &candles-env
       <<: *worker-env
       DATABASE_URL: ${DATABASE_URL:?}
     command: python -m services.consumer.main --role candles
@@ -75,13 +79,31 @@ services:
       postgres:
         condition: service_healthy
 
-  quotes:
+  consumer-2:
+    <<: *candles
+    environment:
+      <<: *candles-env
+      WORKER_NAME: "2"
+
+  quotes: &quotes
     <<: *snapshot-worker
     command: python -m services.consumer.main --role quotes
 
-  indicators:
+  quotes-2:
+    <<: *quotes
+    environment:
+      <<: *snapshot-env
+      WORKER_NAME: "2"
+
+  indicators: &indicators
     <<: *snapshot-worker
     command: python -m services.consumer.main --role indicators
+
+  indicators-2:
+    <<: *indicators
+    environment:
+      <<: *snapshot-env
+      WORKER_NAME: "2"
 
   demo-fallback:
     build: .
@@ -163,6 +185,8 @@ services:
       KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
       KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
       KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Flux makes its topics itself. This covers a program that writes before Flux has started.
+      KAFKA_NUM_PARTITIONS: ${KAFKA_PARTITIONS:-8}
     volumes:
       - kafka-data:/var/lib/kafka/data
 

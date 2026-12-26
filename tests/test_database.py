@@ -286,3 +286,25 @@ def test_the_fake_table_does_what_the_sql_does(database):
         with database.connection.cursor() as cursor:
             cursor.execute("SELECT * FROM feed_gaps")
             assert {(exchange, start): end for exchange, start, end in cursor.fetchall()} == fake.gaps
+
+
+def test_several_writers_can_create_the_schema_at_once(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+
+    url = os.getenv("FLUX_TEST_DATABASE_URL")
+    if not url:
+        pytest.skip("Set FLUX_TEST_DATABASE_URL for the PostgreSQL integration test")
+    connection = psycopg2.connect(url)
+    connection.autocommit = True
+    with connection.cursor() as cursor, ThreadPoolExecutor(6) as pool:
+        for _ in range(10):
+            name = "flux_test_" + uuid4().hex
+            cursor.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(name)))
+            try:
+                dsn = psycopg2.extensions.make_dsn(url, options=f"-c search_path={name}")
+                monkeypatch.setenv("DATABASE_URL", dsn)
+                for database in pool.map(lambda _: Database(), range(6)):
+                    database.disconnect()
+            finally:
+                cursor.execute(sql.SQL("DROP SCHEMA {} CASCADE").format(sql.Identifier(name)))
+    connection.close()

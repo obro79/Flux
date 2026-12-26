@@ -5,6 +5,7 @@ from services.config import redis_url
 from services.consumer.base_consumer import METRIC_EXCHANGES, BaseConsumer
 from services.consumer.metrics import (
     redis_writes_total,
+    series,
     snapshot_dedup_entries,
     snapshot_dedup_evictions_total,
     snapshot_trades_total,
@@ -45,10 +46,10 @@ class SnapshotConsumer(BaseConsumer):
 
     def _report_decisions(self) -> None:
         for (exchange, result), count in self._decisions.items():
-            snapshot_trades_total.labels(self.group_id, exchange, result).inc(count)
+            series(snapshot_trades_total, self.group_id, exchange, result).inc(count)
         self._decisions.clear()
-        snapshot_dedup_entries.labels(self.group_id).set(len(self.recent))
-        snapshot_dedup_evictions_total.labels(self.group_id).inc(self.recent.evictions - self._reported_evictions)
+        series(snapshot_dedup_entries, self.group_id).set(len(self.recent))
+        series(snapshot_dedup_evictions_total, self.group_id).inc(self.recent.evictions - self._reported_evictions)
         self._reported_evictions = self.recent.evictions
 
     async def on_batch_end(self) -> None:
@@ -59,19 +60,20 @@ class SnapshotConsumer(BaseConsumer):
         values, missing = {}, []
         writes = Counter()
         for (exchange, product), snapshot in self._pending.items():
+            market = f"{self.keyspace}:{exchange}:{product}:"
+            before = len(values)
             for name, value in snapshot.items():
-                key = f"{self.keyspace}:{exchange}:{product}:{name}"
                 if value is None:
-                    missing.append(key)
+                    missing.append(market + name)
                 else:
-                    values[key] = value
-                    writes[exchange] += 1
+                    values[market + name] = value
+            writes[exchange] += len(values) - before
         if values or missing:
-            with snapshot_write_duration_seconds.labels(self.group_id).time():
+            with series(snapshot_write_duration_seconds, self.group_id).time():
                 await self.publish_to_redis(values, missing)
         self._pending.clear()
         for exchange, count in writes.items():
-            redis_writes_total.labels(self.group_id, self.exchange_label(exchange), self.keyspace).inc(count)
+            series(redis_writes_total, self.group_id, self.exchange_label(exchange), self.keyspace).inc(count)
 
     async def publish_to_redis(self, values: dict[str, float], missing: list[str]) -> None:
         self._check_assignment()
@@ -91,4 +93,4 @@ class SnapshotConsumer(BaseConsumer):
         self._decisions.clear()
         self.recent.clear()
         self._reported_evictions = self.recent.evictions
-        snapshot_dedup_entries.labels(self.group_id).set(0)
+        series(snapshot_dedup_entries, self.group_id).set(0)
