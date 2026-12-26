@@ -92,7 +92,7 @@ Now stop the worker at the worst moments:
 
 - [One test](../tests/test_ticker_consumer.py) runs this example and kills the worker at every record: before the write, before the commit and after it.
 - [The crash test](RECOVERY.md) kills a real worker with SIGKILL nine times against a real Kafka and PostgreSQL, also after the commit. [CI](../.github/workflows/ci.yml) repeats it.
-- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable records, records that Kafka deletes before they are read, wrong clocks and a topic that gets a second partition. It kills and pauses workers between any two steps, and lets a paused one go on writing after another took over. After every step it compares each candle that claims to be complete with one made from the full list of trades. It leaves out only a trade that came after its minute was settled and that the worker has not read yet. In [20,000 runs](results/random-candles.json) on a real PostgreSQL, with 30,106 kills, 21,247 of 187,737 candles were wrong. All of them said so.
+- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable records, records that Kafka deletes before they are read, wrong clocks and a topic that gets a second partition. It kills and pauses workers between any two steps, and lets a paused one go on writing after another took over. After every step it compares each candle that claims to be complete with one made from the full list of trades. It leaves out only a trade that came after its minute was settled and that the worker has not read yet. In [20,000 runs](results/random-candles.json) on a real PostgreSQL, with 30,097 kills, 21,795 of 186,989 candles were wrong. All of them said so.
 
 ## What this does not protect
 
@@ -142,7 +142,7 @@ Each exchange has an [adapter](../services/ingestion/exchanges/base.py) that rec
 
 ### Out of Kafka
 
-[BaseConsumer](../services/consumer/base_consumer.py) reads up to 500 records at a time, processes them, writes, and then commits at most once.
+[BaseConsumer](../services/consumer/base_consumer.py) reads up to 2,000 records at a time, processes them, writes, and then commits at most once.
 
 | What arrives or fails | What the worker does |
 |---|---|

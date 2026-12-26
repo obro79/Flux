@@ -1,4 +1,5 @@
 import asyncio
+from collections import Counter
 from contextlib import suppress
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -49,6 +50,7 @@ class TickerConsumer(BaseConsumer):
         self.db = db or Database()
         self.grace = flush_grace_period
         self._partitions: dict[TopicPartition, PartitionState] = {}
+        self._results: Counter[str] = Counter()  # Counted here and added to the metric once a batch.
         self._gaps: list[tuple[str, datetime, datetime]] = []  # Waiting to be stored.
 
     async def _process_partition(self, partition: TopicPartition, records: list) -> None:
@@ -101,7 +103,7 @@ class TickerConsumer(BaseConsumer):
 
     async def process_trade(self, trade: Trade) -> None:
         result = self._feed(trade.exchange).add_trade(trade, self._record.offset)
-        series(candle_trades_total, result).inc()
+        self._results[result] += 1
         if result == "accepted":
             # The candles of a minute settle together, so the first of its trades holds the offset for all.
             self.defer_until_durable((self.current_partition, trade.exchange, minute_bucket(trade.time)))
@@ -147,6 +149,9 @@ class TickerConsumer(BaseConsumer):
                     self._gaps.append((exchange, minute, minute))
 
     async def on_batch_end(self) -> None:
+        for result, count in self._results.items():
+            series(candle_trades_total, result).inc(count)
+        self._results.clear()
         await self._read_clock()
         candles, late, bounds, moved = [], [], [], []
         for partition, state in self._partitions.items():

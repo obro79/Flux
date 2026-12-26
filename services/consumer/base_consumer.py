@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 from abc import abstractmethod
+from collections import Counter
 from collections.abc import Hashable
 from contextlib import AsyncExitStack, suppress
 from datetime import UTC, datetime, timedelta
@@ -38,6 +39,9 @@ MAX_TRADE_SKEW = timedelta(minutes=5)
 SESSION_SECONDS = 10
 REBALANCE_SECONDS = 30
 FINISH_BATCH_SECONDS = 20
+# Each batch costs one commit and one write to Redis, so a worker that is behind gets ahead faster with large ones.
+# It still answers Kafka and lets go of a partition within a fraction of a second.
+MAX_RECORDS = 2000
 
 
 def record_time(timestamp_ms: int | None) -> datetime:
@@ -277,7 +281,6 @@ class BaseConsumer:
             ).inc()
             await self.process_rejected(exchange, message)
             return None
-        series(messages_consumed_total, self.group_id, record.topic, self.exchange_label(message.exchange)).inc()
         return message
 
     def _observe_age(self, message: MarketTradeMessage) -> None:
@@ -289,10 +292,12 @@ class BaseConsumer:
     async def _process_partition(self, partition: aiokafka.TopicPartition, records: list) -> None:
         self.current_partition = partition
         age_observed = False
+        consumed: Counter[str] = Counter()  # Adding to the metric once for each record would cost much more.
         for record in records:
             self._record = record
             message = await self._parse(record)
             if isinstance(message, MarketTradeMessage):
+                consumed[message.exchange] += 1
                 if not age_observed:
                     self._observe_age(message)
                     age_observed = True
@@ -303,6 +308,8 @@ class BaseConsumer:
                 await self.process_feed_state(message)
             self._check_assignment()
             self._offsets.processed[partition] = record.offset + 1
+        for exchange, count in consumed.items():
+            series(messages_consumed_total, self.group_id, partition.topic, self.exchange_label(exchange)).inc(count)
 
     async def _commit_safe_offsets(self) -> None:
         offsets = self._offsets.committable()
@@ -339,7 +346,7 @@ class BaseConsumer:
         self._reader = asyncio.current_task()
         try:
             while True:
-                batch = await self.consumer.getmany(timeout_ms=1000, max_records=500)
+                batch = await self.consumer.getmany(timeout_ms=1000, max_records=MAX_RECORDS)
                 await self._process_batch(batch)
         except aiokafka.ConsumerStoppedError:
             pass

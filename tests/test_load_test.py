@@ -130,7 +130,7 @@ def test_a_slow_worker_is_not_hidden_by_a_fast_one():
     run = object.__new__(load.Run)
     run.args = load.parse(["--native", "--partitions", "2", "--workers", "2"])
     run.schedule, run.count, run.kills = load.Schedule(0, 1000, 100), 1000, []
-    run.ports = dict.fromkeys(load.worker_names(["quotes"], 2))
+    run.ports = dict.fromkeys(load.worker_names(["quotes"], [2]))
     run.partitions = {"quotes": [0], "quotes-2": [1]}
     run.placed = [index % 2 for index in range(1000)]
     blank = {"late": 0, "dead_letters": 0, "memory": None, "cpu": None}
@@ -165,12 +165,20 @@ def test_every_connection_carries_one_exchange():
     assert [load.connection_of(market, 4) for market in (0, 11, 12, 47)] == [0, 0, 1, 3]
 
 
+def test_each_group_can_have_its_own_number_of_workers():
+    args = load.parse(["--native", "--workers", "2", "1", "3"])
+    names = ["candles", "candles-2", "quotes", "indicators", "indicators-2", "indicators-3"]
+    assert load.worker_names(args.roles, args.workers) == names
+    assert load.parse(["--native"]).workers == [1, 1, 1]
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
         [],
         ["--native", "--database-url", "postgresql://127.0.0.1/db"],
         ["--native", "--kill", "candles", "--workers", "2"],
+        ["--native", "--workers", "2", "3"],
         ["--native", "--shape", "burst", "--rate", "1010"],
         ["--native", "--connections", "6"],
     ],

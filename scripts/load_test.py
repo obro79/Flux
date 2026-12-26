@@ -580,7 +580,11 @@ def create_tables(cursor):
 
 def worker_names(roles, workers):
     """The first copy of a worker carries the name of its role, the next are called candles-2 and so on."""
-    return [role if copy == 1 else f"{role}-{copy}" for role in roles for copy in range(1, workers + 1)]
+    return [
+        role if copy == 1 else f"{role}-{copy}"
+        for role, count in zip(roles, workers, strict=True)
+        for copy in range(1, count + 1)
+    ]
 
 
 def role_of(name):
@@ -1122,7 +1126,9 @@ class Run:
             "shape": args.shape,
             "publisher": args.publisher,
             "partitions": args.partitions,
-            "workers_per_group": args.workers,
+            "workers_per_group": args.workers[0]
+            if len(set(args.workers)) == 1
+            else dict(zip(args.roles, args.workers, strict=True)),
             "trades_per_message": args.trades_per_message,
             "seconds": args.seconds,
             "warmup_seconds": args.warmup,
@@ -1410,7 +1416,13 @@ def parse(argv=None):
         help="burst: a third of the time at a twentieth of the rate, then a jump to all of it, then quiet again",
     )
     parser.add_argument("--partitions", type=int, default=1)
-    parser.add_argument("--workers", type=int, default=1, help="processes in each group, which share the partitions")
+    parser.add_argument(
+        "--workers",
+        type=int,
+        nargs="+",
+        default=[1],
+        help="processes in each group, which share the partitions: one number for all, or one for each role",
+    )
     parser.add_argument("--trades-per-message", type=int, default=1)
     parser.add_argument(
         "--publisher",
@@ -1452,7 +1464,11 @@ def parse(argv=None):
             parser.error(f"--rate must be a multiple of --trades-per-message, and of {QUIET} times that for a burst")
     if not set(args.kill) <= set(args.roles):
         parser.error("--kill needs a role that runs")
-    if args.kill and (args.partitions, args.workers, args.shape) != (1, 1, "steady"):
+    if len(args.workers) == 1:
+        args.workers = args.workers * len(args.roles)
+    if len(args.workers) != len(args.roles):
+        parser.error("--workers takes one number, or one for each of --roles")
+    if args.kill and (args.partitions, {*args.workers}, args.shape) != (1, {1}, "steady"):
         parser.error("--kill works with one partition, one worker for each group and a steady load")
     if args.connections < VENUES or args.connections % VENUES or args.connections > MARKETS:
         parser.error(f"--connections must be a multiple of {VENUES}, up to {MARKETS}")

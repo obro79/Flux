@@ -202,21 +202,16 @@ def test_feed_state_is_read_in_order_and_is_not_a_trade() -> None:
 
 def test_feed_state_is_not_counted_as_a_consumed_message() -> None:
     """The dashboard compares this rate with the publish rate, which counts trades only."""
-    where = dict(consumer_group="counting", topic="market_trades", exchange="coinbase")
+    where = dict(consumer_group="counting", topic=TP.topic, exchange="coinbase")
+    time = datetime(2000, 1, 1, tzinfo=UTC)
+    items = (
+        Watermark(exchange="coinbase", through=time),
+        ConnectionLost(exchange="coinbase", start=None, end=time),
+        MarketTradeMessage.from_trades(exchange="coinbase", trades=[make_trade("1", 1)]),
+    )
+    records = [kafka_message(item.model_dump_json().encode(), offset) for offset, item in enumerate(items)]
     before = counter_value(messages_consumed_total, **where)
-
-    async def run():
-        consumer = BaseConsumer.__new__(BaseConsumer)
-        consumer.group_id = "counting"
-        time = datetime(2000, 1, 1, tzinfo=UTC)
-        for item in (
-            Watermark(exchange="coinbase", through=time),
-            ConnectionLost(exchange="coinbase", start=None, end=time),
-            MarketTradeMessage.from_trades(exchange="coinbase", trades=[make_trade("1", 1)]),
-        ):
-            assert await consumer._parse(kafka_message(item.model_dump_json().encode(), 0)) == item
-
-    asyncio.run(run())
+    asyncio.run(RecordingConsumer(records, "counting").run())
     assert counter_value(messages_consumed_total, **where) == before + 1
 
 
