@@ -1,23 +1,24 @@
 # How much the whole pipeline carries
 
-The [candle engine benchmark](BENCHMARK.md) measures one part in memory. This one measures the path from Kafka to the databases: a real local Kafka broker, the three real workers from `services/consumer/` as separate processes, then Redis and PostgreSQL. The trades are made up, except in the last part. Nothing here connects to an exchange.
+The [candle engine benchmark](BENCHMARK.md) measures one part in memory. This one measures the path from Kafka to the databases: a real local Kafka broker, the three real workers from `services/consumer/` as separate processes, then Redis and PostgreSQL. The trades are made up, except for the Nasdaq day. Nothing here connects to an exchange.
 
-There are three parts: [the limit on a small cloud machine](#conditions), [ten times that rate on a laptop](#ten-times-the-rate-on-a-laptop), and [one real day of Nasdaq](#a-real-day-of-nasdaq), which is the only one with real trades.
+There are four parts: [the limit on a small cloud machine](#conditions), [ten times that rate on a laptop](#ten-times-the-rate-on-a-laptop), [one real day of Nasdaq](#a-real-day-of-nasdaq), and [a shorter check of the code as it is now](#the-code-as-it-is-now). The first three ran on older code.
 
 **In short, on a shared 4-core cloud machine:**
 
 - The three workers kept up with **12,000 trades a second** in every run, and with 14,000 in two of three. The indicator worker is the first to fall behind. At 12,000, half of the prices were readable in Redis within 10.7 to 13.0 ms and 99% within 33 to 68 ms.
-- The production code that puts trades *into* Kafka is much slower. **1,500 a second** is the highest rate it held every time. At 3,000 it never kept up.
-- **When that publisher falls behind, candles are stored wrong.** In three runs of 140 seconds at 3,000 a second, all 432 candles were wrong. See [the publisher](#the-publisher-is-the-limit).
-- A worker killed with SIGKILL lost no candle in any run. It took 14 to 46 seconds to catch up at 8,000 trades a second. About 10 of those are Kafka waiting to be sure the old worker is dead.
+- The production code that put trades *into* Kafka was much slower. **1,500 a second** was the highest rate it held every time. At 3,000 it never kept up.
+- **When that publisher fell behind, candles were stored wrong.** In three runs of 140 seconds at 3,000 a second, all 432 candles were wrong. See [the publisher](#the-publisher-is-the-limit).
+- A worker killed with SIGKILL lost no candle in any run. It took 14 to 46 seconds to catch up at 8,000 trades a second. About 10 of those were Kafka waiting to be sure the old worker is dead.
 
-**These runs are from before candles said whether they are complete.** Since then minutes close by the exchange's own [watermarks](ARCHITECTURE.md#what-the-exchanges-own-feed-says). A publisher that is behind also sends its watermarks late, so a minute stays open for it, up to 30 seconds. A candle closed without the watermark is marked. A restarted candle worker now reads about two minutes again instead of one, so its times after a kill would be longer.
-
+**These runs are from before candles said whether they are complete.** Since then minutes close by the exchange's own [watermarks](ARCHITECTURE.md#what-the-exchanges-own-feed-says). A publisher that is behind also sends its watermarks late, so a minute stays open for it, up to 30 seconds. A candle closed without the watermark is marked. The publisher no longer waits for each confirmation, and a restarted worker gets its partitions back at once. [With all of that](#the-code-as-it-is-now) the main results were checked again.
 
 **In short, with a real day of Nasdaq on a busy laptop:**
 
 - All 7,038,481 trades of the day, in 7,744 stocks, went through the pipeline as fast as it would go, with several connections and workers. **905,246 of 905,246 candles** equal a separate calculation.
-- At the day's own speed, the open and the close came out right with 16 connections. **Set up as Flux runs today, with one partition and few connections, the close did not:** the publisher fell 16 seconds behind and 3,099 of 23,117 candles were wrong or missing.
+- At the day's own speed, the open and the close came out right with 16 connections. **Set up as Flux ran then, with one partition and few connections, the close did not:** the publisher fell 16 seconds behind and 3,099 of 23,117 candles were wrong or missing.
+
+**The code as it is now** got the same close right, in all 23,117 candles, with four connections. See [the last part](#the-code-as-it-is-now).
 
 Every run is in [load.json](results/load.json).
 
@@ -62,7 +63,7 @@ It prints one JSON line per run. The exit code is nonzero if a candle or a final
 
 **Redis delay** ends when a separate process can read the price back. It polls all 48 markets about 350 times a second, so up to 3 ms of each delay is the wait for the next poll. The trade's place in its market is hidden in the last decimals of its size, so one value read shows exactly how far the worker has come. A trade that is overwritten before the next poll counts from the moment a newer one is seen.
 
-**Candle delay** runs from the end of a minute until its *last* candle is visible in PostgreSQL to another connection, checked every 20 ms. **Five seconds of it are by design**: the worker waits that long for late trades.
+**Candle delay** runs from the end of a minute until its *last* candle is visible in PostgreSQL to another connection, checked every 20 ms. **Five seconds of it are by design**: a minute closes when a watermark is five seconds past its end. Watermarks come once a second, so now it can be up to six.
 
 **Kept up** means that no worker was ever more than one second behind the timetable after a 10-second warm-up, and that its typical lag did not grow between the first and second half of the run. The capacity quoted is the highest rate that passed in *every* run. A rate the pipeline reaches while falling behind is not a capacity.
 
@@ -112,7 +113,7 @@ A fast generator sends every trade that is due in one batch, so the workers are 
 
 ## The publisher is the limit
 
-`BaseExchange.publish()` sends one message and waits for Kafka to confirm it before sending the next. Here four connections do that at once in one process, as `services/ingestion/main.py` does. Each run also passes the trades through the production models.
+This was measured when `BaseExchange.publish()` sent one message and waited for Kafka to confirm it before sending the next. It no longer waits. Here four connections do that at once in one process, as `services/ingestion/main.py` does. Each run also passes the trades through the production models.
 
 | Trades a second | Kept up | With the earlier runs | 99% of trades sent within |
 |---:|:---:|:---:|---:|
@@ -124,7 +125,7 @@ A fast generator sends every trade that is due in one batch, so the workers are 
 
 With real feeds the limit in trades is somewhat higher, because exchanges often put several trades in one message. The recorded live sample held about two, and about 29 trades a second in all. That is far below the limit on an ordinary day, but a sharp market move is not an ordinary day.
 
-**Falling behind damages candles.** Trades that wait in the publisher have not reached Kafka yet. Once the candle worker has read everything in Kafka, it closes a minute by the clock, five seconds after the minute ends. It cannot know that more trades from that minute are on their way. They arrive late and are refused, and the candle is already stored without them. The only sign is the `result="late"` count in the worker's metrics.
+**Falling behind damaged candles.** At that time a minute was closed by the clock alone. Trades that wait in the publisher have not reached Kafka yet. Once the candle worker had read everything in Kafka, it closed a minute five seconds after its end. It could not know that more trades from that minute were on their way. They arrived late and were refused, and the candle was already stored without them. The only sign was the `result="late"` count in the worker's metrics.
 
 | 140 s at 3,000 a second | Publisher behind by up to | Late trades refused, of 420,000 | Candles correct |
 |---|---:|---:|---:|
@@ -145,7 +146,7 @@ All at 8,000 trades a second, with the other workers running. The script starts 
 | Indicators, 3 kills | 10.1–10.6 s | 19.2–22.6 s |
 | Candles, 3 kills while writing a minute | 8.3–9.0 s | 34.7–46.4 s |
 
-**Most of the first ten seconds are Kafka's.** A killed worker cannot say goodbye, so the broker keeps its partition reserved until the 10-second session timeout runs out.
+**Most of the first ten seconds were Kafka's.** A killed worker cannot say goodbye, so the broker keeps its partition reserved until the 10-second session timeout runs out. Workers have fixed names now, so [this wait is gone](#the-code-as-it-is-now).
 
 **The candle worker takes longest because it reads the open minute again.** Unfinished minutes exist only in memory, and their Kafka offsets are held back for this reason. The more of the minute has passed, the more there is to read: from 101,000 trades to 360,000 in these runs. After a random kill, the minute in progress was complete up to 13.6 seconds after it ended, not 5. After a kill during the write it took 28 to 34 seconds.
 
@@ -171,9 +172,9 @@ Two runs at 12,000 trades a second, sampled with py-spy while Python code was ru
 
 **There is no single hot spot.** The largest shared cost is turning bytes into a checked trade: a fifth to a quarter of each worker's time. All three do it separately for the same messages. Writing to PostgreSQL hardly shows, because it happens once a minute and mostly waits. The profiler shows only time spent running Python, so waiting for the network is not in the table.
 
-## What would help
+## What helped
 
-Three small changes were tried in copies of the code. **None is in the repository.** Each ran in turns with the current code, using the same seeds, three runs each.
+Three small changes were tried in copies of the code. **All three are in the repository now.** The runs in this table are from before that. Each ran in turns with the current code, using the same seeds, three runs each.
 
 | Change | Before | After |
 |---|---|---|
@@ -181,7 +182,7 @@ Three small changes were tried in copies of the code. **None is in the repositor
 | Workers: decode and check JSON in one Pydantic step, and look up each counter once | 14,000 a second: 2 of 3. 20,000: 0 of 3 | 14,000: 3 of 3. 20,000: 1 of 3. 6 to 15% less processor time per trade at 14,000 |
 | Workers: give each a fixed name in its Kafka group | Reading again 7.9–10.6 s after a kill | 0.4–0.9 s |
 
-The third makes the whole recovery of the quote and indicator workers less than a second, instead of 14 to 23. The candle worker still has to read its minute again. In the two pairs of runs with about as much to read, it went from 19–20 s to 8. It also needs a different name for each copy of a worker, because two with the same name would push each other out.
+The third made the whole recovery of the quote and indicator workers less than a second, instead of 14 to 23. The candle worker still had to read its minute again. In the two pairs of runs with about as much to read, it went from 19–20 s to 8. It needs a different name for each copy of a worker, because two with the same name push each other out.
 
 ## Earlier measurements
 
@@ -263,7 +264,7 @@ The busiest second was not at the open. At 3:50:00 PM in New York, 21,211 trades
 
 A local WebSocket server plays the exchange. The adapter that reads it is written like those for the four crypto exchanges, and all it inherits from `BaseExchange` is unchanged: the reader, the JSON parsing, `publish()` and `run()`. The workers are started with their production command. Trades of one stock at the same instant go in one message, as they come from one incoming order.
 
-**At the day's own speed**, every trade is moved to the present by whole minutes, so each candle keeps its trades. **As fast as it goes**, Kafka is filled first and the workers start after that. They end minutes by the real clock once they have read everything, and for that clock 2019 is long over. The connections also wait for each other at the end of each minute, because one that ran ahead would end the minute for the others.
+**At the day's own speed**, every trade is moved to the present by whole minutes, so each candle keeps its trades. **As fast as it goes**, Kafka is filled first and the workers start after that. The connections wait for each other at the end of each minute, because one that ran ahead would end the minute for the others. The code as it is now needs one thing more: the records carry the day's own time, and the connections write watermarks for it. Otherwise the workers would take 2019 for long over.
 
 **The comparison** is a separate calculation from the trades file, in whole numbers, with first and last taken from the exchange's own order. It looks at every candle: open, high, low, close, volume, number of trades and VWAP.
 
@@ -276,11 +277,11 @@ A local WebSocket server plays the exchange. The adapter that reads it is writte
 | The close | **1, 1, 4** | 456,953 | **16.1 s** | **20,018 of 23,117** |
 | The close | 1, 1, 1 | 456,953 | – | connection lost |
 
-**The last two rows are close to how Flux runs today:** one partition, one copy of each worker, and one connection for each exchange. The workers were never further behind than the publisher. The publisher was the limit, for the reason [above](#the-publisher-is-the-limit): it waits for Kafka after each message. 21,559 trades reached Kafka after their minute was closed. 2,948 candles were stored without some of their trades and 151 were not stored at all.
+**The last two rows are close to how Flux ran at that time:** one partition, one copy of each worker, and one connection for each exchange. The workers were never further behind than the publisher. The publisher was the limit, for the reason [above](#the-publisher-is-the-limit): it waited for Kafka after each message. 21,559 trades reached Kafka after their minute was closed. 2,948 candles were stored without some of their trades and 151 were not stored at all.
 
 **With a single connection it got worse.** The WebSocket library got no answer to its keepalive ping in time and closed the connection, most likely because the publisher was too far behind in reading. On a real exchange the trades until the next connection would be lost. The replay stops there, so there is no comparison.
 
-**The setup with 16 connections came out right, with little to spare.** There, half of the messages were in Kafka within 10 to 24 ms, but at the open the slowest took 8.9 seconds. No candle was harmed, probably because that delay did not fall on the end of a minute, where the limit is five seconds. At the close the slowest took 4.3.
+**The setup with 16 connections came out right, with little to spare.** There, half of the messages were in Kafka within 10 to 24 ms, but at the open the slowest took 8.9 seconds. No candle was harmed, probably because that delay did not fall on the end of a minute, where the limit was five seconds. At the close the slowest took 4.3.
 
 **Each row is a single run, and the setups differ in more than connections.** The runs with 16 also had more partitions and workers, and ran at a lower priority on the laptop. They show that one setup got through and the other did not. They do not show how much each change contributes.
 
@@ -300,6 +301,31 @@ No trade was late and none was refused. The last price, size and five-trade aver
 **Read the speeds as "at least".** Other programs were compiling and testing on the laptop, and its load average was between 13 and 96. The publisher used 0.23 to 0.31 ms of processor time for each message, so one process cannot get past 3,200 to 4,400 messages a second. The battery also ran out between the publishing and the reading of the first part. The laptop slept for 21 minutes and the run went on after it.
 
 **Two workers starting on an empty database can stop each other.** Both create the candle table at once and PostgreSQL refuses one. Compose creates the table beforehand, and so does this script now.
+
+## The code as it is now
+
+Everything above ran on older code. Since then minutes close by the exchange's own watermarks, the publisher sends without waiting for each confirmation, a topic has 8 partitions, and each group has 2 workers with fixed names. These runs are from the same laptop, December 26, 2026, 11:19 AM to 12:02 PM Pacific. It was as busy as before, with a load average of 22 to 50, so the times are not capacities.
+
+| Run | Before | Now |
+|---|---|---|
+| Real publisher, 4 connections, 3,000 trades a second for 140 s | Never kept up, 0 of 432 candles right (cloud machine) | Kept up in 2 of 2, **384 of 384 right**, 99% in Kafka within 0.12 s |
+| Nasdaq close at its own speed, 4 connections | 20,018 of 23,117 right, slowest message 16.1 s | **23,117 of 23,117 right**, slowest message 0.55 s |
+| Nasdaq, 3:50 to 4:01 PM, as fast as it goes | – | **40,672 of 40,672 right**, all complete. 709,754 trades published at 9,700 a second and read at 20,200 or more |
+| 8,000 a second, 8 partitions, 2 workers per group | – | Kept up, 144 of 144 right |
+
+The first of the two publisher runs used one partition and one worker per group, the second 8 and 2. Each Nasdaq row is a single run.
+
+**Three runs at 8,000 a second with all three workers killed once** (one partition, one worker per group) stored 528 of 528 correct candles:
+
+| Killed | Reading again after | Caught up after | Before, on the cloud machine |
+|---|---:|---:|---:|
+| Candles | 1.7–2.2 s | 6.6–16.3 s | 18.9–29.8 s |
+| Quotes | 1.6–2.2 s | 1.6–3.1 s | 13.7–14.3 s |
+| Indicators | 1.4–2.0 s | 3.0–5.7 s | 19.2–22.6 s |
+
+The two machines differ, so only the missing ten-second wait is certain. The candle worker read 99,000 to 229,000 trades again. A further kill was meant to hit the middle of a write, but came just after the last row. The new worker read 359,000 trades again, needed 23.5 seconds, and all 48 candles were right.
+
+**No wrong candle claimed to be complete, because none was wrong.** In runs whose publisher stopped before the end, the last minute is right but marked `clock`: no watermark confirmed it.
 
 ## What this does not show
 

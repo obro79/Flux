@@ -26,6 +26,7 @@ flowchart LR
 | Candle worker killed nine times around storing, correcting and settling one minute | [One correct candle](docs/RECOVERY.md) after every kill, nothing lost or doubled. Nine made-up records in one market. CI repeats it with a real Kafka and PostgreSQL |
 | Candle engine alone, one thread, made-up trades | [987,000 trades a second](docs/BENCHMARK.md). 99% of updates took about 4.1 µs or less, not counting the closing of a minute |
 | Its candles against a separate, simpler calculation | [600 of 600 match](docs/BENCHMARK.md) |
+| Whole pipeline, one real Nasdaq close at its own speed: 457,000 trades in six minutes | [23,117 of 23,117 candles right](docs/LOAD.md#the-code-as-it-is-now), on one laptop |
 | One price update to 1,000 WebSocket clients on the same machine | [All 1,000 got it](docs/WEBSOCKETS.md), from one loop that reads Redis |
 
 The engine's speed leaves out decoding messages, Kafka, the network and the database. It is not the speed of the whole pipeline. For scale, a [recorded live run](docs/results/kafka-live.json) had 3,642 trades in under three minutes.
