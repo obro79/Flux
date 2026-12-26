@@ -20,6 +20,7 @@ from test_load_test import kafka
 
 from scripts import load_test as load
 from scripts.recovery_smoke import local_dsn
+from services.database.database import ALL_MINUTES
 from services.market_data.models import market_key
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -227,7 +228,7 @@ def test_candles_stay_right_while_workers_join_leave_and_die(group):
                 assert time.monotonic() < deadline, f"Committed {committed}, not {final}"
                 await asyncio.sleep(0.2)
             # No worker lost sight of anything, so no candle may be marked either.
-            group.cursor.execute("SELECT * FROM candles_1m WHERE NOT complete")
+            group.cursor.execute(f"SELECT * FROM ({ALL_MINUTES}) AS candles WHERE NOT complete")
             assert group.cursor.fetchall() == []
             group.cursor.execute(
                 "SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap FROM candles_1m"

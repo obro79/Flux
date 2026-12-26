@@ -1,4 +1,4 @@
-"""Stream trades in arrival order through the same candle engine as Kafka."""
+"""Stream trades in arrival order into candles, with the arithmetic that the Kafka worker uses."""
 
 import csv
 import math

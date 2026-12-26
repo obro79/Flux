@@ -6,7 +6,7 @@ The part worth your time is the first section: how the candle worker survives a 
 
 ## Every candle is right, or says that it may not be
 
-A candle can lack trades. The connection to the exchange was lost, or a trade came too late. Each stored candle therefore has `complete`, and if that is false, the reasons:
+A candle can lack trades. The connection to the exchange was lost, or a trade came too late. So the API says of each candle whether it is `complete`, and if not, why:
 
 | Reason | What happened |
 |---|---|
@@ -14,7 +14,9 @@ A candle can lack trades. The connection to the exchange was lost, or a trade ca
 | `late` | Trades came after the minute was settled. `late_trades` says how many are missing |
 | `clock` | The exchange's feed never confirmed that the minute was over, so the clock closed it |
 | `unchecked` | The row was stored by a version of Flux that did not keep track |
-| `unfinished` | Only for longer bars: their time is not over yet |
+| `unfinished` | Its time is not over, or ended only about a minute ago. A trade that comes now still corrects it |
+
+**So a one-minute candle can be read about 6 seconds after its end, and is complete about a minute later.** Only a trade that comes even later can still take `complete` away again. Until it arrives, nobody can know of it.
 
 ### What the exchange's own feed says
 
@@ -31,7 +33,7 @@ A minute goes through three stages:
 |---|---|---|
 | **Open** | with its first trade | is kept in memory only |
 | **Closed** | when a watermark is 5 seconds past the minute's end. The candle is stored | corrects the stored candle |
-| **Settled** | when a watermark is one more minute further | is refused, and counted on the stored candle |
+| **Settled** | when a watermark is one more minute further. Only now can the candle be `complete` | is refused, and counted on the stored candle |
 
 If the watermarks stop, the clock closes the minute 30 seconds after its end and marks it `clock`. If they come back, the mark goes away. Five minutes after its end, the clock settles it in any case. The clock is the time that Kafka put on the newest record, or the real time once the worker has read everything.
 
@@ -41,7 +43,7 @@ Until a minute is settled, the worker may need its trades again. If it told Kafk
 
 > **Commit the smallest offset that a candle which is not settled still needs. If there is none, commit the next offset to read.**
 
-The code is [25 lines](../services/consumer/offsets.py). It keeps one number for each candle, the offset of its first trade, however many trades follow. The price of corrections is that a restarted worker reads about two minutes again, not one.
+The code is [25 lines](../services/consumer/offsets.py). It keeps one number for each open minute of an exchange, the offset of its first trade, however many trades and markets follow. The price of corrections is that a restarted worker reads about two minutes again, not one.
 
 ### The range rule
 
@@ -59,7 +61,7 @@ This is safe because a larger range of the same records cannot have fewer trades
 
 PostgreSQL decides this in the same statement that writes, so two workers cannot get between the check and the write. A refused trade is counted only if its offset is not in the range yet, and moves `next_offset` past it. So a trade that is read twice is counted once.
 
-A row that is missing has no range to compare with. Two things protect that case. Offsets are held until a minute is settled, so a worker that starts again has all trades of every minute that is not. And the times up to which each exchange is closed and settled are stored in `feed_state`, after the candles and before the Kafka commit, so the next worker refuses the same trades as the last one.
+A row that is missing has no range to compare with. Two things protect that case. Offsets are held until a minute is settled, so a worker that starts again has all trades of every minute that is not. And the times up to which each exchange is closed and settled are stored in `feed_state`, after the candles and before the Kafka commit, so the next worker refuses the same trades as the last one. The API reads there whether a minute is settled, so no candle has to be written a second time for it.
 
 ### A worked example
 
@@ -75,7 +77,7 @@ One exchange, one partition, records read one at a time. A Kafka commit names th
 | 45 | Watermark 12:02:06 | BTC 12:01 [42, 46) | **42** |
 | 46 | ETH 12:00:59, too late | ETH 12:00 [41, 47), still two trades and `late_trades` 1 | 42 |
 
-Offset 43 closes 12:00. Offset 45 closes 12:01 and settles 12:00, and only then does the commit move. It moves to 42 and not to 46, because the BTC candle for 12:01 can still be corrected.
+Offset 43 closes 12:00. Offset 45 closes 12:01 and settles 12:00. Only then are the 12:00 candles complete, and only then does the commit move. It moves to 42 and not to 46, because the BTC candle for 12:01 can still be corrected.
 
 Now stop the worker at the worst moments:
 
@@ -90,27 +92,29 @@ Now stop the worker at the worst moments:
 
 - [One test](../tests/test_ticker_consumer.py) runs this example and kills the worker at every record: before the write, before the commit and after it.
 - [The crash test](RECOVERY.md) kills a real worker with SIGKILL nine times against a real Kafka and PostgreSQL, also after the commit. [CI](../.github/workflows/ci.yml) repeats it.
-- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable and expired records, wrong clocks and a topic that gets a second partition. It kills and pauses workers between any two steps, and lets a paused one go on writing after another took over. After every step it compares each candle that claims to be complete with one made from the full list of trades. In [20,000 runs](results/random-candles.json) on a real PostgreSQL, with 30,106 kills, 21,247 of 187,737 candles were wrong. All of them said so.
+- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable records, records that Kafka deletes before they are read, wrong clocks and a topic that gets a second partition. It kills and pauses workers between any two steps, and lets a paused one go on writing after another took over. After every step it compares each candle that claims to be complete with one made from the full list of trades. It leaves out only a trade that came after its minute was settled and that the worker has not read yet. In [20,000 runs](results/random-candles.json) on a real PostgreSQL, with 30,106 kills, 21,247 of 187,737 candles were wrong. All of them said so.
 
 ## What this does not protect
 
 A candle can be wrong **without a mark** in these cases:
 
-- **The feed is wrong about itself.** If an exchange leaves trades out without closing the connection, or its clock is off by more than 5 seconds around a lost connection, nobody notices. [The feeds](EXCHANGES.md) differ in what they promise.
+- **The feed is wrong about itself.** If an exchange leaves trades out without closing the connection, or its clock or that of the ingestion host is off by more than 5 seconds around a lost connection, nobody notices. [The feeds](EXCHANGES.md) differ in what they promise.
+- **An exchange's clock is more than a minute behind.** Its trades then come after their minute is settled. The candle claims to be complete until the first of them arrives, and is marked `late` from then on. With less than a minute, the candle is `unfinished` while the trades come.
 - **The ingestion process rejects a trade** because a field is invalid. It counts this in its metrics, but not on the candle.
 - **A trade that was both late and lost.** A gap marks the minutes in which the connection was down, not earlier ones whose trades were still on their way.
 - **PostgreSQL goes back in time**, from a backup or by a failover that lost rows, while Kafka's commit stays. Move the group's offset back to before the backup, or the rows in between stay missing and the minute at the edge can be partial. The same holds for moving offsets by hand and for a topic that was deleted and made again.
+- **Kafka loses records that it had confirmed**, for example when the only broker's host loses power. New records then get the same offsets. A running worker notices that the offsets went back and marks its candles. One that starts afterwards does not.
 
 A minute **without a row** had no trades, or none arrived. `feed_gaps` has the times of all lost connections. Longer bars look there, so a lost minute inside them is marked. The one-minute route shows only the rows that exist.
 
 A mark can also be **too careful**:
 
-- One unreadable record marks every minute that is not settled, and five more. A lost connection marks all products of its exchange.
+- One unreadable record marks every minute that is not settled, and five more. A lost connection marks all products of its exchange, and so does a market that the exchange confirms only after half a minute.
 - A repeat of a trade that comes after its minute is settled counts as late, because the IDs are forgotten by then.
 - The demo publisher sends no watermarks, so its candles are always marked `clock`.
 - If the topic gets more partitions while a minute is open, its trades can end up in two of them. That minute is marked. Flux never does this by itself. [How to do it by hand](OPERATIONS.md#more-partitions).
 
-Missed trades are not fetched later. Kafka must still hold the offsets that a worker goes back to. If it does not, the candles that could be affected are marked `gap`.
+Missed trades are not fetched later. Kafka must still hold the offsets that a worker goes back to. If it does not, the candles that could be affected are marked `gap`, also when a worker that is running has fallen that far behind.
 
 Delivery is at least once. Kafka and PostgreSQL do not share a transaction.
 
@@ -163,7 +167,7 @@ When a worker joins or leaves for good, Kafka shares out all partitions again. E
 
 ### Candles
 
-The [live worker](../services/consumer/ticker_consumer.py) and the [offline replay](CSV.md) use the same [candle code](../services/market_data/candles.py).
+The [live worker](../services/consumer/ticker_consumer.py) and the [offline replay](CSV.md) share the [arithmetic of a candle](../services/market_data/candles.py). They end a minute differently: the replay when a later trade has come, the live worker by the watermarks.
 
 - The minute comes from the exchange's trade time, not from the time of arrival. Open and close are the first and last trade by that time. If two trades have the same time, their IDs are compared as text, so `1000` counts as earlier than `999`.
 - A repeated trade ID is skipped until the minute is settled.

@@ -9,8 +9,8 @@ CREATE TABLE IF NOT EXISTS candles_1m (
     volume DOUBLE PRECISION NOT NULL,
     trades BIGINT,
     vwap DOUBLE PRECISION,
-    -- True only if no trade of the minute is known or suspected to be missing.
-    complete BOOLEAN NOT NULL DEFAULT false,
+    -- Why the candle may be wrong. It is complete if none of these holds and its minute is
+    -- settled in feed_state. The API works that out, see services/database/database.py.
     gap BOOLEAN NOT NULL DEFAULT false,
     by_clock BOOLEAN NOT NULL DEFAULT false,
     late_trades BIGINT NOT NULL DEFAULT 0,

@@ -1,6 +1,7 @@
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 from uuid import uuid4
 
 import psycopg2
@@ -160,6 +161,12 @@ def tracked(first, following, trades=2, minute=1, **changes):
     }
 
 
+def settle(database, *partitions):
+    """No trade can change any of the candles, so their other reasons show by themselves."""
+    for partition in partitions or (0, 1):
+        database.save_feed_state("kraken", partition, *[START + timedelta(days=1)] * 2)
+
+
 def stored(database, resolution="1m"):
     return [
         (row["trades"], row["late_trades"], row["reasons"])
@@ -214,12 +221,14 @@ def test_init_sql_and_the_migration_make_the_same_tables(database):
     ],
 )
 def test_only_a_candle_from_all_the_same_records_replaces_the_stored_one(database, first, following, expected):
+    settle(database)
     database.insert_candle(tracked(10, 20))
     database.insert_candle(tracked(first, following, trades=3))
     assert stored(database) == [expected]
 
 
 def test_records_of_two_partitions_cannot_be_compared(database):
+    settle(database)
     database.insert_candle(tracked(10, 20))
     database.insert_candle(tracked(1, 99, trades=3, kafka_partition=1))
     assert stored(database) == [(2, 0, ["gap"])]
@@ -228,6 +237,7 @@ def test_records_of_two_partitions_cannot_be_compared(database):
 
 
 def test_a_late_trade_from_another_partition_stays_marked_when_the_candle_is_stored_again(database):
+    settle(database)
     database.insert_candle(tracked(10, 20))
     database.add_late_trades(tracked(5, 6, trades=1, kafka_partition=1), [5])
     database.insert_candle(tracked(10, 20))  # The first partition's worker started again.
@@ -235,6 +245,7 @@ def test_a_late_trade_from_another_partition_stays_marked_when_the_candle_is_sto
 
 
 def test_a_late_trade_is_counted_once_per_record(database):
+    settle(database)
     database.insert_candle(tracked(10, 20))
     late = tracked(15, 30, trades=3)
     for _ in range(2):
@@ -245,6 +256,7 @@ def test_a_late_trade_is_counted_once_per_record(database):
 
 
 def test_a_gap_marks_candles_stored_before_and_after_it(database):
+    settle(database)
     for minute in (1, 2, 3):
         database.insert_candle(tracked(10, 20, minute=minute, by_clock=minute == 2))
     database.insert_gap("kraken", START + timedelta(minutes=2, seconds=30), START + timedelta(minutes=2, seconds=40))
@@ -253,6 +265,39 @@ def test_a_gap_marks_candles_stored_before_and_after_it(database):
     assert [reasons for *_, reasons in stored(database)] == [[], ["gap", "clock"], []]
     database.insert_candle(tracked(10, 20, minute=2))
     assert [reasons for *_, reasons in stored(database)] == [[], ["gap"], []]
+    # A worker that reads it again can end it by the clock before it comes to the watermark.
+    database.insert_candle(tracked(10, 20, minute=2, by_clock=True))
+    assert [reasons for *_, reasons in stored(database)] == [[], ["gap"], []]
+
+
+def test_a_candle_is_unfinished_until_its_minute_is_settled(database):
+    """Until then a late trade can still correct it, so it must not claim to be complete."""
+    end = START + timedelta(minutes=2)
+    database.insert_candle(tracked(10, 20))
+    assert stored(database) == [(2, 0, ["unfinished"])]
+    database.save_feed_state("kraken", 1, end, end)  # Another partition says nothing about it.
+    database.save_feed_state("kraken", 0, end, end - timedelta(minutes=1))
+    assert stored(database) == [(2, 0, ["unfinished"])]
+    database.save_feed_state("kraken", 0, end, end)
+    assert stored(database) == [(2, 0, [])]
+    assert database.get_candles("BTC-USD", exchange="kraken")[0]["complete"] is True
+
+
+def test_feed_state_never_goes_back(database):
+    late, early = START + timedelta(minutes=9), START
+    database.save_feed_state("kraken", 0, late, early)
+    database.save_feed_state("kraken", 0, early, late)  # A worker that reads the same records again.
+    assert database.load_feed_state() == {("kraken", 0): (late, late)}
+
+
+def test_readers_are_not_locked_out_while_the_index_is_built():
+    """Adding columns locks the table until the end of the transaction, and the index can take many seconds."""
+    writer = Database.__new__(Database)
+    writer._pool, writer.connection = None, MagicMock()
+    writer.ensure_schema()
+    execute = writer.connection.cursor.return_value.__enter__.return_value.execute
+    [builds] = [call.args[0] for call in execute.call_args_list if "CREATE INDEX" in call.args[0]]
+    assert "ALTER TABLE" not in builds and "pg_advisory_xact_lock" in builds
 
 
 def test_a_longer_bar_waits_for_its_end_and_knows_of_gaps_between_its_rows(database):

@@ -40,6 +40,8 @@ Each row is a new worker that starts where Kafka's commit is.
 
 Kill 7 is the one that an earlier version of this test left out. A candle built from what that worker read would have one trade instead of four.
 
+The candle counts as complete only from kill 5 on, when its minute is settled, and no longer after e.
+
 The commit stays at 4, because trade `next` belongs to a minute that is closed but not settled.
 
 The worker is the normal `TickerConsumer` with pauses added at the points where it is killed. The parent process reads the offsets from Kafka and the candle from PostgreSQL itself.

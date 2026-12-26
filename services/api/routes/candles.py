@@ -23,13 +23,17 @@ class Candle(BaseModel):
     volume: float
     trades: int | None = None
     vwap: float | None = None
-    complete: bool = Field(description="False if a trade of this time is missing or could be. Then reasons says why.")
+    complete: bool = Field(
+        description="True once no trade of this time is known or suspected to be missing, and none can correct it any "
+        "more. That is about a minute after its end. A trade that comes even later makes it false again. "
+        "If it is false, reasons says why."
+    )
     reasons: list[Literal["gap", "late", "clock", "unchecked", "unfinished"]] = Field(
         description="gap: the connection to the exchange, or records after it, were lost for part of this time. "
         "late: late_trades trades came too late to be counted. "
         "clock: the exchange's feed never confirmed the end of the minute. "
         "unchecked: stored by a version that did not keep track. "
-        "unfinished: a longer bar that is not over yet."
+        "unfinished: its time is not over, or ended so recently that a late trade still corrects it."
     )
     late_trades: int = Field(description="Trades of this time that came too late and are not in the candle.")
 

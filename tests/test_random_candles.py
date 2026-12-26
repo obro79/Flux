@@ -27,6 +27,11 @@ def ignore_late(self, candle, offsets):
     self.by_key.setdefault(self._key(candle), self._new(candle))
 
 
+async def ignore_missing_records(self, partition, records):
+    self._offsets.processed[partition] = records[0].offset
+    await TickerConsumer._real_process(self, partition, records)
+
+
 def bounds_before_candles(self, gaps, candles, late, bounds):
     for bound in bounds:
         self.db.save_feed_state(*bound)
@@ -42,10 +47,12 @@ def bounds_before_candles(self, gaps, candles, late, bounds):
         (TickerConsumer, "_write", bounds_before_candles),
         (TickerConsumer, "defer_until_durable", lambda *args: None),
         (TickerConsumer, "_doubt_everyone", lambda *args: None),
+        (TickerConsumer, "_process_partition", ignore_missing_records),
     ],
 )
 def test_the_check_notices_a_broken_rule(monkeypatch, owner, name, broken):
     monkeypatch.setattr(TickerConsumer, "_real_write", TickerConsumer._write, raising=False)
+    monkeypatch.setattr(TickerConsumer, "_real_process", TickerConsumer._process_partition, raising=False)
     monkeypatch.setattr(owner, name, broken)
     with pytest.raises(AssertionError, match="seed"):
         for seed in range(2000):

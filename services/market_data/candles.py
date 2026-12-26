@@ -131,9 +131,16 @@ class CandleAggregator:
 class LiveCandle:
     first_offset: int  # The first record that gave it a trade.
     trades: CandleBuffer = field(default_factory=CandleBuffer)
-    closed_by: Literal["feed", "clock"] | None = None
-    unsaved: bool = True  # The table does not have it like this yet.
     stored: bool = False
+
+
+@dataclass(slots=True)
+class LiveMinute:
+    """One minute of one exchange. Its candles are closed and settled together, so this is all that a batch looks at."""
+
+    closed_by: Literal["feed", "clock"] | None = None
+    candles: dict[str, LiveCandle] = field(default_factory=dict)  # By product.
+    unsaved: set[str] = field(default_factory=set)  # The table does not have these like this yet.
 
 
 @dataclass(slots=True)
@@ -156,36 +163,40 @@ class LiveCandles:
     clock_wait: timedelta = timedelta(seconds=30)
     give_up: timedelta = timedelta(minutes=5)
     told: datetime | None = None  # The last watermark read by this process.
-    elsewhere: datetime = EPOCH  # The furthest closed_to of this exchange in the other partitions, when we started.
     closed_to: datetime = EPOCH  # The feed itself closed every minute before this.
     settled_to: datetime = EPOCH  # Every minute before this is settled.
-    candles: dict[tuple[str, datetime], LiveCandle] = field(default_factory=dict)
+    minutes: dict[datetime, LiveMinute] = field(default_factory=dict)
     refused: dict[tuple[str, datetime], list[tuple[Trade, int]]] = field(default_factory=dict)
     corrections: int = 0  # How many of the candles in the last due() replace one that is stored.
 
     def add_trade(self, trade: Trade, offset: int) -> TradeResult:
-        key = trade.product_id, minute_bucket(trade.time)
-        candle = self.candles.get(key)
-        if candle is None:
-            if key[1] < self.settled_to:
-                self.refused.setdefault(key, []).append((trade, offset))
+        start, product = minute_bucket(trade.time), trade.product_id
+        minute = self.minutes.get(start)
+        if minute is None:
+            if start < self.settled_to:
+                self.refused.setdefault((product, start), []).append((trade, offset))
                 return "late"
-            self.candles[key] = candle = LiveCandle(offset)
+            self.minutes[start] = minute = LiveMinute()
+        candle = minute.candles.get(product)
+        if candle is None:
+            minute.candles[product] = candle = LiveCandle(offset)
         result = candle.trades.add_trade(trade)
         if result == "accepted":
-            candle.unsaved = True
+            minute.unsaved.add(product)
         return result
+
+    def skip_to(self, offset: int) -> None:
+        """Records before this one are missing. No candle may say that it holds all of them."""
+        for minute in self.minutes.values():
+            for candle in minute.candles.values():
+                candle.first_offset = offset
 
     def watermark(self, through: datetime) -> None:
         self.told = through if self.told is None else max(self.told, through)
 
     def last_word(self) -> datetime:
-        """Trades up to here are not lost, because a watermark came after them.
-
-        The first record of a new partition is often a lost connection with an unknown start. Then the word
-        given in the other partitions counts, or all candles that the exchange ever had would be in doubt.
-        """
-        return max(self.closed_to, self.elsewhere) if self.told is None else self.told - self.grace
+        """Trades up to here are not lost, because a watermark came after them."""
+        return self.closed_to if self.told is None else self.told - self.grace
 
     def sure_to(self) -> datetime:
         """Records that go missing now cannot hold a trade for a minute before this, unless it is late."""
@@ -203,8 +214,7 @@ class LiveCandles:
         """True if the clock, and not the feed, would have to close or settle a minute."""
         wait, give_up = minute_bucket(now - self.clock_wait), minute_bucket(now - self.give_up)
         return any(
-            minute < give_up or minute < wait and candle.closed_by is None
-            for (_, minute), candle in self.candles.items()
+            start < give_up or start < wait and minute.closed_by is None for start, minute in self.minutes.items()
         )
 
     def due(self, clock: datetime, partition: int, next_offset: int) -> list[dict[str, object]]:
@@ -214,32 +224,35 @@ class LiveCandles:
         by_clock = minute_bucket(clock - self.clock_wait)
         rows = []
         self.corrections = 0
-        for (product, minute), candle in self.candles.items():
-            if minute < by_feed and candle.closed_by != "feed":
-                candle.closed_by, candle.unsaved = "feed", True
-            elif minute < by_clock and candle.closed_by is None:
-                candle.closed_by = "clock"
-            if candle.closed_by and candle.unsaved:
-                self.corrections += candle.stored
-                by_the_clock = candle.closed_by == "clock"
-                rows.append(self._row(product, minute, candle, partition, next_offset, by_clock=by_the_clock))
+        for start, minute in self.minutes.items():
+            if start < by_feed and minute.closed_by != "feed":
+                minute.closed_by = "feed"
+                minute.unsaved.update(minute.candles)
+            elif start < by_clock and minute.closed_by is None:
+                minute.closed_by = "clock"
+            if minute.closed_by:
+                for product in sorted(minute.unsaved):
+                    candle = minute.candles[product]
+                    self.corrections += candle.stored
+                    by_the_clock = minute.closed_by == "clock"
+                    rows.append(self._row(product, start, candle, partition, next_offset, by_clock=by_the_clock))
         return rows
 
     def late(self, partition: int, next_offset: int, closed_to: datetime) -> list[tuple[dict[str, object], list[int]]]:
         """Refused trades by candle: the candle they make alone, and the offset of each."""
         rows = []
-        for (product, minute), trades in self.refused.items():
+        for (product, start), trades in self.refused.items():
             alone = LiveCandle(trades[0][1])
             offsets = [offset for trade, offset in trades if alone.trades.add_trade(trade) == "accepted"]
-            row = self._row(product, minute, alone, partition, next_offset, by_clock=minute >= closed_to)
+            row = self._row(product, start, alone, partition, next_offset, by_clock=start >= closed_to)
             rows.append((row, offsets))
         return rows
 
-    def _row(self, product: str, minute: datetime, candle: LiveCandle, partition: int, next_offset: int, *, by_clock):
+    def _row(self, product: str, start: datetime, candle: LiveCandle, partition: int, next_offset: int, *, by_clock):
         return {
             "exchange": self.exchange,
             "product_id": product,
-            "timestamp": minute,
+            "timestamp": start,
             **candle.trades.to_dict(),
             "by_clock": by_clock,
             "kafka_partition": partition,
@@ -247,14 +260,16 @@ class LiveCandles:
             "next_offset": next_offset,
         }
 
-    def saved(self, closed_to: datetime, settled_to: datetime) -> list[tuple[str, datetime]]:
-        """Everything returned by due() and late() is stored. Forget the settled minutes and return their keys."""
-        for candle in self.candles.values():
-            if candle.closed_by:
-                candle.unsaved, candle.stored = False, True
+    def saved(self, closed_to: datetime, settled_to: datetime) -> list[datetime]:
+        """Everything returned by due() and late() is stored. Forget the settled minutes and return them."""
+        for minute in self.minutes.values():
+            if minute.closed_by:
+                for product in minute.unsaved:
+                    minute.candles[product].stored = True
+                minute.unsaved.clear()
         self.refused.clear()
         self.closed_to, self.settled_to = closed_to, settled_to
-        settled = [key for key in self.candles if key[1] < settled_to]
-        for key in settled:
-            del self.candles[key]
+        settled = [start for start in self.minutes if start < settled_to]
+        for start in settled:
+            del self.minutes[start]
         return settled

@@ -40,7 +40,8 @@ Check that a liquid market's candle timestamps advance after a full minute plus 
 
 The candle worker adds the columns and two small tables when it starts. Stop the old candle worker first. The API needs the new columns, so start the worker before it, as Compose does.
 
-- Rows from before the upgrade get `complete = false` and the reason `unchecked`. No later write changes them.
+- The first start builds an index. Writers wait for it, a few seconds for each few million rows. Readers do not.
+- Rows from before the upgrade are not complete and get the reason `unchecked`. No later write changes them.
 - The first minutes after the upgrade are marked `gap`, about five after the first record that the new worker reads. The old worker did not note what it had stored.
 - An old worker must not run next to a new one. It would store candles that nothing may replace.
 - Start all new workers before the new ingestion process. An old worker sends every watermark to the dead-letter topic.
@@ -49,7 +50,7 @@ To see what is marked:
 
 ```sql
 SELECT exchange, product_id, timestamp, gap, late_trades, by_clock
-FROM candles_1m WHERE NOT complete ORDER BY timestamp DESC LIMIT 50;
+FROM candles_1m WHERE gap OR late_trades > 0 OR by_clock ORDER BY timestamp DESC LIMIT 50;
 
 SELECT * FROM feed_gaps ORDER BY lost_from DESC LIMIT 50;
 ```
@@ -75,7 +76,7 @@ With `run.py`, set `WORKER_COPIES`. Prometheus looks for two copies, on ports 80
 
 Flux creates `market_trades` with `KAFKA_PARTITIONS` partitions, eight unless set. **A topic that already exists keeps the number it has**, and Flux only logs a warning if that is fewer. A topic from before this setting has one, so all but one worker of each group stand by.
 
-Adding partitions moves markets to other partitions. If a minute is open at that moment, two workers each get a part of it. The first part to be stored stays, and it is marked `gap` only when the second part arrives, so for a short time a partial candle can claim to be complete. So stop the publishers and empty the pipeline first. No trades are collected in the meantime, and the minutes in which it stops and starts are marked.
+Adding partitions moves markets to other partitions. If a minute is open at that moment, two workers each get a part of it. The first part to be stored stays, and it is marked `gap` only when the second part arrives. If that is after the minute is settled, a partial candle claims to be complete until then. So stop the publishers and empty the pipeline first. No trades are collected in the meantime, and the minutes in which it stops and starts are marked.
 
 1. Stop everything that publishes: `prod stop ingestion demo-fallback`.
 2. Wait about six minutes. Without watermarks only the clock settles the last minute, five minutes after its end, and until then the candle workers hold their offsets back. `LAG` must be 0 in every row, because it counts the records of those minutes too:
@@ -92,7 +93,13 @@ Pause the rollout and keep the logs.
 
 1. If the old release ran all workers in one consumer, first run `prod stop consumer-2 quotes quotes-2 indicators indicators-2` with the current Compose file, or they keep consuming partitions alongside it.
 2. Restore the previous configuration and images under the same Compose project. Confirm schema compatibility before starting the old consumer.
-3. A candle worker from before `complete` can run on the new schema. Its rows then count as `unchecked`.
+3. A candle worker from before `complete` can run on the new schema. Its rows then count as `unchecked`. It cannot correct a candle that the new worker had stored but not settled. These stay `unfinished`. After the old worker has started, mark them for good, or they would count as complete after the next upgrade:
+
+   ```sql
+   UPDATE candles_1m SET gap = true FROM feed_state
+   WHERE feed_state.exchange = candles_1m.exchange AND feed_state.kafka_partition = candles_1m.kafka_partition
+     AND timestamp >= settled_to;
+   ```
 4. With a compatible schema and previous images tagged locally, run `prod up -d --no-build --pull never` and repeat the checks. Otherwise stop writers and validate a coordinated restore of database and Kafka offsets in isolation first.
 
 Do not delete volumes or reset offsets blindly. The [recovery exercise](RECOVERY.md) is a disposable test.

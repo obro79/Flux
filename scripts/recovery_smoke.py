@@ -19,6 +19,7 @@ from aiokafka.admin import AIOKafkaAdminClient, NewTopic
 from psycopg2.extensions import make_dsn, parse_dsn
 
 from services.consumer.ticker_consumer import TickerConsumer
+from services.database.database import ALL_MINUTES
 from services.market_data.models import MarketTradeMessage, Trade, Watermark, market_key
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -53,7 +54,13 @@ async def worker(name, point, position):
             if passed != point or self._offsets.processed.get(tp, 0) < int(position):
                 return False
             feeds = self._partitions[tp].feeds.values()
-            open_ids = sorted(tid for feed in feeds for candle in feed.candles.values() for tid in candle.trades.ids)
+            open_ids = sorted(
+                tid
+                for feed in feeds
+                for minute in feed.minutes.values()
+                for c in minute.candles.values()
+                for tid in c.trades.ids
+            )
             print(json.dumps({"read": read, "in_memory": open_ids}), flush=True)
             return True
 
@@ -156,8 +163,9 @@ RECORDS = [
     (128, trade("e", 40, 500, 9)),  # Too late.
 ]
 # open, high, low, close, volume, trades, vwap, complete, late_trades
-WITHOUT_D = (100, 120, 90, 120, 6, 3, 590 / 6, True, 0)
-FULL = (100, 120, 90, 110, 8, 4, 101.25, True, 0)
+WITHOUT_D = (100, 120, 90, 120, 6, 3, 590 / 6, False, 0)
+CORRECTED = (100, 120, 90, 110, 8, 4, 101.25, False, 0)
+FULL = (*CORRECTED[:7], True, 0)  # Complete once no trade can change it any more.
 ONE_REFUSED = (*FULL[:7], False, 1)
 
 
@@ -176,7 +184,7 @@ STEPS = [
     Step(READ, 2, [0, 1], 0, None),
     Step(STORED, 6, [0, 1, 2, 3, 4, 5], 0, WITHOUT_D),
     Step(WRITTEN, 6, [0, 1, 2, 3, 4, 5], 0, WITHOUT_D),
-    Step(STORED, 7, [0, 1, 2, 3, 4, 5, 6], 0, FULL),
+    Step(STORED, 7, [0, 1, 2, 3, 4, 5, 6], 0, CORRECTED),
     Step(WRITTEN, 8, [0, 1, 2, 3, 4, 5, 6, 7], 0, FULL),
     Step(READ, 8, [0, 1, 2, 3, 4, 5, 6, 7], 4, FULL),
     # This worker reads d and not a, b and c. Its candle would be partial.
@@ -195,11 +203,11 @@ async def crash(process):
 def read_candle(cursor, start):
     """The row of the minute under test. The only other row allowed is that of the next minute."""
     cursor.execute(
-        """SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap, complete, late_trades
-        FROM candles_1m ORDER BY timestamp"""
+        f"""SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap, complete, late_trades
+        FROM ({ALL_MINUTES}) AS candles ORDER BY timestamp"""
     )
     rows = cursor.fetchall()
-    following = ("demo", "BTC-USD", start + timedelta(minutes=1), 999, 999, 999, 999, 1, 1, 999, True, 0)
+    following = ("demo", "BTC-USD", start + timedelta(minutes=1), 999, 999, 999, 999, 1, 1, 999, False, 0)
     if rows and rows[0][:3] != ("demo", "BTC-USD", start) or rows[1:] not in ([], [following]):
         raise RuntimeError(f"Unexpected candles: {rows}")
     return rows[0][3:] if rows else None

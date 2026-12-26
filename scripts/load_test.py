@@ -38,6 +38,7 @@ from aiokafka.partitioner import DefaultPartitioner
 from scripts.benchmark import machine as system
 from scripts.recovery_smoke import local_dsn
 from scripts.snapshot_smoke import create_topic, validate_targets
+from services.database.database import ALL_MINUTES
 from services.market_data.models import MarketTradeMessage, Trade, Watermark, market_key
 from services.products import PRODUCTS
 
@@ -734,13 +735,20 @@ def compare(expected, rows):
 
 
 def check_table(expected, cursor):
-    """Compare every stored candle, and once more only those that claim to be complete. None of these may be wrong."""
-    columns = "exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap"
-    cursor.execute(f"SELECT {columns} FROM candles_1m")
-    result = compare(expected, cursor)
-    cursor.execute(f"SELECT {columns} FROM candles_1m WHERE complete")
-    claimed = compare(expected, cursor)
-    return {**result, "complete": claimed["stored"], "wrong_and_not_marked": claimed["stored"] - claimed["correct"]}
+    """Compare every stored candle, and once more those of which nothing is known to be missing.
+
+    None of these may be wrong, also not one that is unfinished. No trade is late here, so waiting would not help it.
+    """
+    cursor.execute(ALL_MINUTES)
+    rows = [(row[:10], row[-1]) for row in cursor]  # The ten values, and the reasons for doubt.
+    result = compare(expected, (row for row, _ in rows))
+    unmarked = compare(expected, (row for row, reasons in rows if reasons in ([], ["unfinished"])))
+    return {
+        **result,
+        "complete": sum(not reasons for _, reasons in rows),
+        "unfinished": sum(reasons == ["unfinished"] for _, reasons in rows),
+        "wrong_and_not_marked": unmarked["stored"] - unmarked["correct"],
+    }
 
 
 class Schedule:

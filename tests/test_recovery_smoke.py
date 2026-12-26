@@ -68,7 +68,7 @@ def test_any_other_row_fails_verification():
     cursor = Mock()
     start = datetime.now(UTC)
     row = ("demo", "BTC-USD", start, *smoke.FULL)
-    following = ("demo", "BTC-USD", start + timedelta(minutes=1), 999, 999, 999, 999, 1, 1, 999, True, 0)
+    following = ("demo", "BTC-USD", start + timedelta(minutes=1), 999, 999, 999, 999, 1, 1, 999, False, 0)
     for rows in ([row], [row, following]):
         cursor.fetchall.return_value = rows
         assert smoke.read_candle(cursor, start) == smoke.FULL

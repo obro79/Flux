@@ -2,7 +2,8 @@
 
 Each run makes up a few minutes of trades and everything that can go wrong with them: lost
 connections, a restarted or slow publisher, trades that come late, repeats, unreadable records,
-an exchange without watermarks, a clock that runs ahead, a topic that gets a second partition. The
+records that Kafka deletes, an exchange without watermarks, a clock that runs ahead, a topic that
+gets a second partition. The
 real worker reads that from a fake Kafka and is killed, paused and restarted between any two of its
 steps. After every batch and every kill, each stored candle that claims to be complete must equal
 the candle made from the full list of trades.
@@ -28,11 +29,12 @@ from psycopg2.extensions import make_dsn
 from services.consumer import ticker_consumer
 from services.consumer.offsets import OffsetTracker
 from services.consumer.ticker_consumer import TickerConsumer
-from services.database.database import Database
+from services.database.database import ALL_MINUTES, Database
 from services.market_data.models import ConnectionLost, MarketTradeMessage, Trade, Watermark
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 GRACE = 5
+GIVE_UP = timedelta(minutes=5)
 VALUES = ("open", "high", "low", "close", "volume", "trades", "vwap")
 
 
@@ -53,12 +55,12 @@ class FakeTable:
             exchange == row["exchange"] and start < minute + timedelta(minutes=1) and end >= minute
             for (exchange, start), end in self.gaps.items()
         )
-        return self._judge({**row, "gap": gap, "late_trades": 0})
+        return {**row, "gap": gap, "late_trades": 0}
 
-    @staticmethod
-    def _judge(row):
-        doubt = row["gap"] or row["by_clock"] or row["late_trades"] or row["first_offset"] is None
-        return {**row, "complete": not doubt}
+    def _judge(self, row):
+        settled_to = self.state.get((row["exchange"], row["kafka_partition"]), (None, START - timedelta(days=9999)))[1]
+        doubt = row["gap"] or row["by_clock"] or row["late_trades"] or row["kafka_partition"] is None
+        return {**row, "complete": not doubt and row["timestamp"] < settled_to}
 
     @staticmethod
     def _key(candle):
@@ -75,9 +77,9 @@ class FakeTable:
         if same and new["first_offset"] <= old["first_offset"] and new["next_offset"] >= old["next_offset"]:
             new["gap"] |= old["gap"]
             new["by_clock"] &= old["by_clock"]
-            self.by_key[self._key(candle)] = self._judge(new)
+            self.by_key[self._key(candle)] = new
         elif not same or new["first_offset"] < old["first_offset"] or new["next_offset"] > old["next_offset"]:
-            self.by_key[self._key(candle)] = self._judge({**old, "gap": True})
+            self.by_key[self._key(candle)] = {**old, "gap": True}
 
     def add_late_trades(self, candle, offsets):
         old = self.by_key.get(self._key(candle))
@@ -92,14 +94,14 @@ class FakeTable:
             place = candle["next_offset"] if same else old["next_offset"]
             late = old["late_trades"] + count
             gap = old["gap"] or not same
-            self.by_key[self._key(candle)] = self._judge({**old, "late_trades": late, "next_offset": place, "gap": gap})
+            self.by_key[self._key(candle)] = {**old, "late_trades": late, "next_offset": place, "gap": gap}
 
     def insert_gap(self, exchange, lost_from, lost_to):
         self.gaps[exchange, lost_from] = max(lost_to, self.gaps.get((exchange, lost_from), lost_to))
         for key, row in self.by_key.items():
             inside = lost_from - timedelta(minutes=1) < row["timestamp"] <= lost_to
             if row["exchange"] == exchange and inside and row["kafka_partition"] is not None:
-                self.by_key[key] = self._judge({**row, "gap": True})
+                self.by_key[key] = {**row, "gap": True}
 
     def save_feed_state(self, exchange, partition, closed_to, settled_to):
         old = self.state.get((exchange, partition), (closed_to, settled_to))
@@ -109,7 +111,7 @@ class FakeTable:
         return dict(self.state)
 
     def dump(self):
-        return self.by_key
+        return {key: self._judge(row) for key, row in self.by_key.items()}
 
     def disconnect(self):
         pass
@@ -260,9 +262,10 @@ class World:
             entry = self.trades[exchange, what.product_id, minute][what.trade_id]
             if entry[1] is None:
                 entry[1] = partition, len(self.log[partition])
-                # Did the feed say that this minute was over before this trade came?
-                closes = minute + timedelta(seconds=60 + GRACE)
-                entry[2] = told.get(exchange, START - timedelta(days=1)) >= closes
+                # Did this trade come only after its minute was settled, by the feed or by the clock?
+                # In a topic that grows it can go to the other partition, whose worker cannot correct the candle.
+                settles = minute + timedelta(seconds=(120 if self.grows is None else 60) + GRACE)
+                entry[2] = told.get(exchange, START - timedelta(days=1)) >= settles or at(sent) >= minute + GIVE_UP
             targets = [partition]
         elif isinstance(what, str):
             targets, value = (
@@ -377,7 +380,7 @@ class Run:
             self.now += self.rng.choice([0, 0, 0.5, 5, 40]) * hurry
             batch = {}
             for number, log in enumerate(self.world.log):
-                place = worker.places[number]
+                place = max(worker.places[number], self.first[number])
                 records = [r for r in log[place : place + self.rng.choice([1, 5, 30, 200])] if r.sent <= self.now]
                 if records:
                     batch[TopicPartition("market_trades", number)] = records
@@ -386,6 +389,8 @@ class Run:
             await worker._process_batch(batch)
             self.done = [max(pair) for pair in zip(self.done, worker.places, strict=True)]
             self.check()
+            if self.rng.random() < 0.002:
+                self.expire(running=True)
 
     def execute(self):
         if self.rng.random() < 0.3:
@@ -414,8 +419,8 @@ class Run:
             self.check_longer_bars(final=True)
         return self.stats
 
-    def expire(self):
-        """No worker ran for so long that Kafka deleted records nobody had read."""
+    def expire(self, running=False):
+        """Kafka deletes records that nobody has read. No worker ran for long, or the one that runs is behind."""
         number = self.rng.randrange(self.world.partitions)
         log = self.world.log[number]
         cut = min(self.done[number] + self.rng.randint(1, 60), len(log) - 1)
@@ -427,7 +432,7 @@ class Run:
                     del trades[tid]  # Late, and then lost: nobody can know that it was ever there.
         self.first[number] = cut
         self.now = max(self.now, log[cut].sent)
-        self.world.trouble.add("expired")
+        self.world.trouble |= {"expired", "overtaken"} if running else {"expired"}
 
     # Checking.
 
@@ -436,8 +441,9 @@ class Run:
         self.stats["checks"] += 1
         for key, row in rows.items():
             total = row["trades"] + row["late_trades"]
-            # Late trades from a second partition are forgotten when the first one stores its candle again.
-            if total < self.counted.get(key, 0) and "grown" not in self.world.trouble:
+            # Late trades from a second partition are forgotten when the first one stores its candle again. A worker
+            # that lost records within a minute has more trades than its range says, so the next one can have fewer.
+            if total < self.counted.get(key, 0) and not self.world.trouble & {"grown", "overtaken"}:
                 raise Wrong(f"seed {self.seed}: {key} went from {self.counted[key]} trades to {total}")
             self.counted[key] = total
             if row["complete"] and not self.right([key], row, final):
@@ -459,7 +465,7 @@ class Run:
                     raise Wrong(f"seed {self.seed}: five minutes are wrong and do not say so: {row}")
 
     def right(self, keys, row, final):
-        """A trade that came after the feed said the minute was over counts from when the worker has read it."""
+        """Nobody can know of a trade that comes after its minute is settled. It counts once the worker has read it."""
         known, later = [], []
         for key in keys:
             for trade, place, broken_promise in self.world.trades[key].values():
@@ -576,7 +582,10 @@ class RealTable(Database):
             cursor.execute("SELECT * FROM candles_1m")
             names = [column.name for column in cursor.description]
             rows = [dict(zip(names, row, strict=True)) for row in cursor.fetchall()]
-        return {(row["exchange"], row["product_id"], row["timestamp"]): row for row in rows}
+            cursor.execute(f"SELECT exchange, product_id, timestamp FROM ({ALL_MINUTES}) AS candles WHERE complete")
+            complete = set(cursor.fetchall())
+        keys = [(row["exchange"], row["product_id"], row["timestamp"]) for row in rows]
+        return {key: {**row, "complete": key in complete} for key, row in zip(keys, rows, strict=True)}
 
 
 def try_seed(seed, table):

@@ -132,8 +132,11 @@ class BaseConsumer:
     async def process_feed_state(self, state: FeedState) -> None:
         """What the publisher says about its own feed, in topic order with the trades. Ignored by default."""
 
-    async def process_rejected(self, exchange: str) -> None:
-        """The current record went to the dead letter queue, with any trades in it. exchange can be "unknown"."""
+    async def process_rejected(self, exchange: str, message: MarketTradeMessage | None) -> None:
+        """The current record went to the dead letter queue, with any trades in it. exchange can be "unknown".
+
+        message is None if it could not be read. Otherwise only the time of a trade was wrong.
+        """
 
     async def on_start(self) -> None:
         """Hook for subclasses to run setup after Kafka connects."""
@@ -252,6 +255,7 @@ class BaseConsumer:
         """Return a valid message, or None for a tombstone or a record sent to the dead letter queue."""
         if record.value is None:
             return None
+        message = None
         try:
             try:
                 message = MarketTradeMessage.model_validate_json(record.value)
@@ -271,7 +275,7 @@ class BaseConsumer:
                 error_type=type(exc).__name__,
                 exchange=self.exchange_label(exchange),
             ).inc()
-            await self.process_rejected(exchange)
+            await self.process_rejected(exchange, message)
             return None
         series(messages_consumed_total, self.group_id, record.topic, self.exchange_label(message.exchange)).inc()
         return message

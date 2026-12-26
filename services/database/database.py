@@ -21,22 +21,40 @@ _REASONS = """
     ], NULL) AS reasons
 """
 
-# A row from before these columns existed is not complete and gives no reason.
-_UNCHECKED = "NOT complete AND NOT gap AND NOT by_clock AND late_trades = 0"
+_VALUES = "exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap"
 
-_MINUTES = f"""
-    SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap,
-           complete, late_trades, {_REASONS}
-    FROM (
-        SELECT *, {_UNCHECKED} AS unchecked, false AS unfinished
-        FROM candles_1m
-        WHERE exchange = %(exchange)s AND product_id = %(product)s
-          AND timestamp < COALESCE(%(before)s, 'infinity'::timestamptz)
-        ORDER BY timestamp DESC
-        LIMIT %(limit)s
-    ) AS minutes
+
+def _judged(rows: str) -> str:
+    """Say of each of these rows of candles_1m whether it is complete.
+
+    It is unfinished until its minute is settled, because until then a trade can still correct it. The worker
+    notes that once for all markets of an exchange, in feed_state, and does not write every candle a second time.
+    A row that does not say which records it came from is from before anyone kept track.
+    """
+    return f"""
+        SELECT {_VALUES}, cardinality(reasons) = 0 AS complete, late_trades, reasons
+        FROM (
+            SELECT *, {_REASONS}
+            FROM (
+                SELECT candles.*, kafka_partition IS NULL AS unchecked,
+                       COALESCE(settled_to <= timestamp, kafka_partition IS NOT NULL) AS unfinished
+                FROM {rows} AS candles LEFT JOIN feed_state USING (exchange, kafka_partition)
+            ) AS known
+        ) AS explained
+    """
+
+
+# Every candle, for a check of the whole table.
+ALL_MINUTES = _judged("candles_1m")
+
+_NEWEST = """(
+    SELECT * FROM candles_1m
+    WHERE exchange = %(exchange)s AND product_id = %(product)s
+      AND timestamp < COALESCE(%(before)s, 'infinity'::timestamptz)
     ORDER BY timestamp DESC
-"""
+    LIMIT %(limit)s
+)"""
+_MINUTES = f"{_judged(_NEWEST)} ORDER BY timestamp DESC"
 
 # The primary key supports a backwards scan. Each bucket can contain at most
 # 'minutes' rows, so even a sparse series needs no more than limit * minutes
@@ -65,7 +83,7 @@ _ROLLUP = f"""
                CASE WHEN count(vwap) = count(*) THEN
                    sum(vwap * volume) / NULLIF(sum(volume), 0)
                END AS vwap,
-               bool_or(gap) AS gap, bool_or(by_clock) AS by_clock, bool_or({_UNCHECKED}) AS unchecked,
+               bool_or(gap) AS gap, bool_or(by_clock) AS by_clock, bool_or(kafka_partition IS NULL) AS unchecked,
                sum(late_trades)::bigint AS late_trades,
                (array_agg(kafka_partition ORDER BY timestamp DESC))[1] AS kafka_partition
         FROM recent
@@ -81,13 +99,11 @@ _ROLLUP = f"""
                      AND lost_from < timestamp + %(stride)s AND lost_to >= timestamp
                ) AS gap,
                by_clock OR closed_to < timestamp + %(stride)s AND settled_to >= timestamp + %(stride)s AS by_clock,
-               COALESCE(
-                   GREATEST(closed_to, settled_to) < timestamp + %(stride)s, kafka_partition IS NOT NULL
-               ) AS unfinished
+               COALESCE(settled_to < timestamp + %(stride)s, kafka_partition IS NOT NULL) AS unfinished
         FROM bars
         LEFT JOIN feed_state USING (exchange, kafka_partition)
     )
-    SELECT exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap,
+    SELECT {_VALUES},
            cardinality(reasons) = 0 AS complete, late_trades, reasons
     FROM (SELECT *, {_REASONS} FROM judged) AS explained
     ORDER BY timestamp DESC
@@ -99,11 +115,11 @@ _ROLLUP = f"""
 _INSERT = """
     INSERT INTO candles_1m AS stored (
         exchange, product_id, timestamp, open, high, low, close, volume, trades, vwap,
-        kafka_partition, first_offset, next_offset, gap, by_clock, complete
+        kafka_partition, first_offset, next_offset, gap, by_clock
     )
     SELECT %(exchange)s, %(product_id)s, %(timestamp)s, %(open)s, %(high)s, %(low)s, %(close)s, %(volume)s,
            %(trades)s, %(vwap)s, %(kafka_partition)s, %(first_offset)s, %(next_offset)s,
-           lost.gap, %(by_clock)s, NOT lost.gap AND NOT %(by_clock)s AND %(first_offset)s::bigint IS NOT NULL
+           lost.gap, %(by_clock)s
     FROM (
         SELECT EXISTS (
             SELECT FROM feed_gaps
@@ -121,14 +137,13 @@ _REPLACE = f"""
         first_offset = EXCLUDED.first_offset, next_offset = EXCLUDED.next_offset,
         late_trades = 0,
         gap = stored.gap OR EXCLUDED.gap,
-        by_clock = stored.by_clock AND EXCLUDED.by_clock,
-        complete = NOT (stored.gap OR EXCLUDED.gap) AND NOT (stored.by_clock AND EXCLUDED.by_clock)
+        by_clock = stored.by_clock AND EXCLUDED.by_clock
     WHERE stored.kafka_partition = EXCLUDED.kafka_partition
       AND stored.first_offset >= EXCLUDED.first_offset AND stored.next_offset <= EXCLUDED.next_offset
 """
 # Neither range holds the other, so each side can have trades that the other lacks.
 _MARK_UNJOINABLE = f"""
-    UPDATE candles_1m SET gap = true, complete = false
+    UPDATE candles_1m SET gap = true
     WHERE {_KEY}
       AND (kafka_partition <> %(kafka_partition)s
            OR first_offset < %(first_offset)s AND next_offset < %(next_offset)s
@@ -144,8 +159,7 @@ _COUNT_LATE = f"""
             WHERE at >= next_offset OR kafka_partition <> %(kafka_partition)s
         ),
         next_offset = CASE WHEN kafka_partition = %(kafka_partition)s THEN %(next_offset)s ELSE next_offset END,
-        gap = gap OR kafka_partition <> %(kafka_partition)s,
-        complete = false
+        gap = gap OR kafka_partition <> %(kafka_partition)s
     WHERE {_KEY} AND (next_offset <= %(last)s OR kafka_partition <> %(kafka_partition)s)
 """
 
@@ -321,18 +335,14 @@ class Database:
                     END IF;
                 END $$;
 
-                -- A row that is already here is not complete, and gives no reason: nobody kept track.
+                -- A row that is already here gets no Kafka partition, and so counts as unchecked.
                 ALTER TABLE candles_1m
-                ADD COLUMN IF NOT EXISTS complete BOOLEAN NOT NULL DEFAULT false,
                 ADD COLUMN IF NOT EXISTS gap BOOLEAN NOT NULL DEFAULT false,
                 ADD COLUMN IF NOT EXISTS by_clock BOOLEAN NOT NULL DEFAULT false,
                 ADD COLUMN IF NOT EXISTS late_trades BIGINT NOT NULL DEFAULT 0,
                 ADD COLUMN IF NOT EXISTS kafka_partition INTEGER,
                 ADD COLUMN IF NOT EXISTS first_offset BIGINT,
                 ADD COLUMN IF NOT EXISTS next_offset BIGINT;
-
-                -- For marking the candles of all products when a connection was lost.
-                CREATE INDEX IF NOT EXISTS candles_1m_time ON candles_1m (timestamp);
 
                 CREATE TABLE IF NOT EXISTS feed_gaps (
                     exchange TEXT NOT NULL,
@@ -348,6 +358,14 @@ class Database:
                     settled_to TIMESTAMPTZ NOT NULL,
                     PRIMARY KEY (exchange, kafka_partition)
                 );
+                """
+            )
+            # For marking the candles of all products when a connection was lost. In a transaction of its own:
+            # the one above locks out readers, and a large table needs many seconds for the index.
+            cursor.execute(
+                """
+                SELECT pg_advisory_xact_lock(hashtext('candles_1m schema'));
+                CREATE INDEX IF NOT EXISTS candles_1m_time ON candles_1m (timestamp);
                 """
             )
 
@@ -390,7 +408,7 @@ class Database:
             )
             cursor.execute(
                 """
-                UPDATE candles_1m SET gap = true, complete = false
+                UPDATE candles_1m SET gap = true
                 WHERE exchange = %(exchange)s AND NOT gap AND kafka_partition IS NOT NULL
                   AND timestamp > %(from)s::timestamptz - interval '1 minute' AND timestamp <= %(to)s
                 """,
