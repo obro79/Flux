@@ -139,7 +139,7 @@ def save(path, trades, stocks, counts):
 class Day:
     """The trades file, or a part of it. The file is in time order, and trade n is the same everywhere."""
 
-    def __init__(self, path, begin=0, end=24 * 3600, connections=1):
+    def __init__(self, path, begin=0, end=24 * 3600, connections=1, speed=1):
         with open(path, "rb") as file:
             header = json.loads(file.readline())
             data = file.read()
@@ -149,6 +149,10 @@ class Day:
         first, last = (self.search(times, second * 1_000_000_000) for second in (begin, end))
         self.trades = data[first * TRADE.size : last * TRADE.size]
         self.begin_ns = begin * 1_000_000_000
+        if speed != 1:  # Ten minutes of the day become one, with the candle of all their trades.
+            rows = TRADE.iter_unpack(self.trades)
+            nearer = ((match, self.begin_ns + (ns - self.begin_ns) // speed, *rest) for match, ns, *rest in rows)
+            self.trades = b"".join(TRADE.pack(*row) for row in nearer)
         self.connections = connections
 
     @staticmethod
@@ -230,7 +234,7 @@ def moment(ns):
 
 
 async def feed(plan):
-    day = Day(plan["trades"], *plan["window"], plan["connections"])
+    day = Day(plan["trades"], *plan["window"], plan["connections"], plan["speed"])
     shares = [[] for _ in range(plan["connections"])]
     for message in day.messages():
         shares[message[2] % len(shares)].append(message)
@@ -397,7 +401,7 @@ class Replay:
     def __init__(self, args, services):
         self.args, self.services = args, services
         self.server = services["bootstrap_server"]
-        self.day = Day(args.trades, *args.window, args.connections)
+        self.day = Day(args.trades, *args.window, args.connections, args.speed)
         self.sizes = array("I", (last - first for first, last, _, _ in self.day.messages()))
         names = load.worker_names(load.ROLES, args.workers)
         self.ports = dict(zip(names, load.free_ports(len(names)), strict=True))
@@ -431,7 +435,7 @@ class Replay:
 
     def start_feed(self):
         args = self.args
-        plan = {"trades": str(args.trades.resolve()), "window": args.window}
+        plan = {"trades": str(args.trades.resolve()), "window": args.window, "speed": args.speed}
         self.spawn("feed", plan | {"connections": args.connections, "live": args.live})
         self.exchange = json.loads(self.children["feed"].stdout.readline())
 
@@ -470,6 +474,7 @@ class Replay:
                     result = {
                         "window": self.args.window,
                         "live": self.args.live,
+                        "speed": self.args.speed,
                         "partitions": self.args.partitions,
                         "workers_per_group": self.args.workers,
                         "connections": self.args.connections,
@@ -506,7 +511,8 @@ class Replay:
         wanted = Counter(int(key[2].timestamp()) for key in expected)
         self.play(shift_ns)
         self.scraper.start()
-        complete, deadline = {}, (self.args.window[1] * 1_000_000_000 + shift_ns) / 1e9 + self.args.drain
+        begin, end = self.args.window
+        complete, deadline = {}, start_ns / 1e9 + (end - begin) / self.args.speed + self.args.drain
         while len(complete) < len(wanted) and time.time() < deadline:
             self.check_alive()
             cursor.execute("SELECT extract(epoch FROM timestamp)::bigint, count(*) FROM candles_1m GROUP BY 1")
@@ -616,6 +622,7 @@ def parse(argv=None):
     player = commands.add_parser("replay", help="send the trades through the pipeline and compare every candle")
     player.add_argument("trades", type=Path)
     player.add_argument("--live", action="store_true", help="at the day's own speed, as if it were happening now")
+    player.add_argument("--speed", type=int, default=1, help="with --live, how many times as fast as the day itself")
     player.add_argument("--from", dest="begin", type=clock, default=0, metavar="HH:MM", help="New York time")
     player.add_argument("--to", dest="end", type=clock, default=24 * 3600, metavar="HH:MM")
     player.add_argument("--date", default="2019-12-30", help="the day to stamp the trades with when not live")
@@ -627,6 +634,8 @@ def parse(argv=None):
     args = parser.parse_args(argv)
     if args.command == "replay":
         args.window = (args.begin, args.end)
+        if args.speed < 1 or args.speed != 1 and not args.live:
+            parser.error("--speed is a whole number and needs --live")
     return args
 
 

@@ -159,6 +159,7 @@ def through_the_adapter(day):
             patch.setattr(nasdaq.sys, "stdin", orders)
             patch.setattr(nasdaq.sys, "stdout", output)
             plan = {"trades": str(day.path), "window": (0, 86_400), "connections": day.connections, "live": False}
+            plan["speed"] = 1
             server = asyncio.create_task(nasdaq.feed(plan))
             parent.write(f"{SHIFT}\n")
             parent.flush()
@@ -243,6 +244,18 @@ def test_connections_wait_for_each_other_at_the_end_of_a_minute():
             if r["channel"] == "watermark" and r["exchange"] == exchange
         ]
         assert words == [(minute, f"0{minute}") for minute in (1, 1, 2, 2, 5, 5)]
+
+
+def test_a_faster_day_keeps_every_trade_in_fewer_minutes(tmp_path):
+    path = made_up_day(tmp_path / "day")
+    begin = OPEN // 1_000_000_000
+    slow, fast = (nasdaq.Day(path, begin, begin + 600, speed=speed) for speed in (1, 10))
+    assert len(fast.trades) == len(slow.trades)
+    assert {ns // nasdaq.MINUTE for _, ns, *_ in nasdaq.TRADE.iter_unpack(fast.trades)} == {OPEN // nasdaq.MINUTE}
+    assert sum(row[5] for row in fast.candles(0).values()) == sum(row[5] for row in slow.candles(0).values())
+    assert fast.last_values() == slow.last_values()
+    with pytest.raises(SystemExit):
+        nasdaq.parse(["replay", "x", "--speed", "10"])
 
 
 def test_times_of_day():
