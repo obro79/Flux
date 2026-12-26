@@ -110,6 +110,76 @@ def test_seconds_behind_uses_the_first_unprocessed_message():
     assert schedule.behind(99_000_000_000, 100) == 0
 
 
+def test_a_burst_jumps_from_quiet_to_the_full_rate_and_back():
+    # 30 seconds: ten at 50 a second, ten at 1,000, ten at 50.
+    schedule = load.Schedule(10**9, 11_000, 1000, "burst")
+    due = [schedule.due(index) for index in range(11_001)]
+    assert due == sorted(due)
+    assert [(due[index] - 10**9) / 1e9 for index in (0, 500, 10_500, 11_000)] == [0, 10, 20, 30]
+    sent = [round(at / 1e9) for at in due[:-1]]
+    assert 45 <= sent.count(5) <= 55 and 990 <= sent.count(15) <= 1010 and 45 <= sent.count(25) <= 55
+    for index in (0, 499, 500, 501, 10_499, 10_500, 10_999):
+        assert schedule.passed(due[index]) == index + 1
+        assert schedule.passed(due[index] - 1) == index
+    assert schedule.passed(due[-1] + 10**12) == 11_000
+    steady = load.Schedule(10**9, 10, 7)
+    assert [steady.passed(steady.due(index) + 1) for index in range(10)] == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+
+def test_a_slow_worker_is_not_hidden_by_a_fast_one():
+    run = object.__new__(load.Run)
+    run.args = load.parse(["--native", "--partitions", "2", "--workers", "2"])
+    run.schedule, run.count, run.kills = load.Schedule(0, 1000, 100), 1000, []
+    run.ports = dict.fromkeys(load.worker_names(["quotes"], 2))
+    run.partitions = {"quotes": [0], "quotes-2": [1]}
+    run.placed = [index % 2 for index in range(1000)]
+    blank = {"late": 0, "dead_letters": 0, "memory": None, "cpu": None}
+    # Both read 50 messages a second when they can. The second stands still from second 2 to 8.
+    fast = [blank | sample(at, 50 * at) for at in range(1, 11)]
+    slow = [blank | sample(at, 100 if 2 <= at < 8 else 50 * at) for at in range(1, 11)]
+    run.scraper = SimpleNamespace(samples={"quotes": fast, "quotes-2": slow})
+    result = run.describe("quotes", 0)
+    assert not result["kept_up"]
+    assert 4.9 < result["most_seconds_behind"] <= 5  # From all messages together it would look like 2.5.
+    assert result["seconds_to_finish_after_load"] == 0
+    run.scraper.samples["quotes-2"] = fast
+    assert run.describe("quotes", 0)["kept_up"]
+
+
+def test_partitions_are_waited_for_until_every_copy_has_its_share():
+    alive = SimpleNamespace(poll=lambda: None)
+    workers = {"candles": alive, "candles-2": alive, "candles-3": alive}
+    # The first copy gets everything until the second has joined. The third stays without work.
+    answers = {"candles": [[0, 1], [0, 1], [1]], "candles-2": [[], [0], [0]], "candles-3": [[], [], []]}
+    scraper = SimpleNamespace(read=lambda name: {"partitions": answers[name].pop(0)})
+    assert load.wait_for_partitions(workers, scraper, 2) == {"candles": [1], "candles-2": [0], "candles-3": []}
+    with pytest.raises(RuntimeError, match="exited"):
+        load.wait_for_partitions({"candles": SimpleNamespace(poll=lambda: 1)}, scraper, 1)
+
+
+def test_every_connection_carries_one_exchange():
+    names = load.markets(NAME)
+    connections = [load.connection_of(market, 12) for market in range(load.MARKETS)]
+    assert all(names[market][0] == load.venues(NAME)[place % 4] for market, place in enumerate(connections))
+    assert [connections.count(place) for place in range(12)] == [4] * 12
+    assert [load.connection_of(market, 4) for market in (0, 11, 12, 47)] == [0, 0, 1, 3]
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        [],
+        ["--native", "--database-url", "postgresql://127.0.0.1/db"],
+        ["--native", "--kill", "candles", "--workers", "2"],
+        ["--native", "--shape", "burst", "--rate", "1010"],
+        ["--native", "--connections", "6"],
+    ],
+)
+def test_rejects_what_it_cannot_measure(arguments):
+    with pytest.raises(SystemExit):
+        load.parse(arguments)
+
+
 @pytest.mark.parametrize(
     "arguments",
     [
@@ -184,3 +254,18 @@ def test_real_workers_survive_a_kill_at_a_low_rate(capsys, tmp_path):
     assert result["kills"][0]["role"] == "candles"
     assert result["kills"][0]["trades_read_again_at_least"] > 0
     assert json.loads(output.read_text())["runs"] == [result]
+
+
+@pytest.mark.skipif(not os.getenv("FLUX_TEST_NATIVE"), reason="FLUX_TEST_NATIVE=1 needs Kafka, PostgreSQL and Redis")
+def test_native_services_carry_a_burst_and_leave_nothing(capsys, tmp_path):
+    arguments = ["--native", "--native-folder", str(tmp_path), "--shape", "burst", "--rate", "1000", "--seconds", "24"]
+    arguments += ["--partitions", "3", "--workers", "2", "--publisher", "real", "--connections", "8"]
+    status = load.main([*arguments, "--boundary-after", "10"])
+    result = json.loads(capsys.readouterr().out)
+    assert status == 0, result["problems"]
+    assert result["candles"]["correct"] == result["candles"]["expected"] == load.MARKETS
+    assert result["candles"]["complete"] == load.MARKETS
+    assert result["cpu_cores"].keys() >= {"kafka", "postgres", "redis", "candles", "candles-2"}
+    assert list(tmp_path.iterdir()) == []
+    listing = subprocess.run(["ps", "-ax", "-o", "command="], capture_output=True, text=True, check=True).stdout
+    assert str(tmp_path) not in listing
