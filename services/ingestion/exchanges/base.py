@@ -56,6 +56,8 @@ class BaseExchange(ABC):
         # The last watermark in Kafka. None until this process has written one.
         self.through: datetime | None = None
         self.unsubscribed: set[str] = set()
+        self.given_up: set[str] = set()  # Not confirmed in time. The feed counts as complete without them.
+        self.joined_late = False  # One of them was confirmed after all.
         self.retry_delay = 1
         self._socket: websockets.ClientConnection | None = None
         self._waiting_for_frame = asyncio.Event()
@@ -110,8 +112,11 @@ class BaseExchange(ABC):
                 raise ValueError("Expected a feed object")
             if payload.get("type") == "error" or payload.get("success") is False:
                 raise ConnectionError(f"Subscription rejected by {self.name}")
-            if self.unsubscribed:
-                self.unsubscribed.difference_update(self.subscribed(payload))
+            if self.unsubscribed or self.given_up:
+                confirmed = set(self.subscribed(payload))
+                self.unsubscribed -= confirmed
+                self.joined_late |= not self.given_up.isdisjoint(confirmed)
+                self.given_up -= confirmed
             return self.normalize(payload)
         except (ValueError, KeyError, TypeError, OverflowError):
             metrics.invalid_frames.labels(self.name).inc()
@@ -120,7 +125,7 @@ class BaseExchange(ABC):
     async def messages(self, *, close_timeout: float = 10) -> AsyncGenerator[tuple[datetime, MarketTradeMessage]]:
         """Read one connection. Callers decide how to retry and where to write."""
         async with websockets.connect(self.websocket_url, close_timeout=close_timeout) as socket:
-            self.unsubscribed = set(self.symbols)
+            self.unsubscribed, self.given_up, self.joined_late = set(self.symbols), set(), False
             for request in self.subscriptions():
                 await socket.send(json.dumps(request))
             # A socket can close while the adapter is blocked waiting for Kafka.
@@ -186,7 +191,7 @@ class BaseExchange(ABC):
             if self.unsubscribed and self._socket and asyncio.get_running_loop().time() > give_up:
                 # One market must not hold back the others. Without a subscription it has no candles either.
                 logger.error("%s never confirmed %s", self.name, ", ".join(sorted(self.unsubscribed)))
-                self.unsubscribed.clear()
+                self.given_up, self.unsubscribed = self.unsubscribed, set()
             try:
                 through = await self._received_through()
             except ConnectionClosed:
@@ -194,6 +199,10 @@ class BaseExchange(ABC):
             if through is None:
                 lost = True
                 await self._send_lost(producer, datetime.now(UTC))
+                continue
+            if self.joined_late:
+                # Its trades begin in the middle of a minute. That can be after `through`, so ask again first.
+                self.joined_late, lost = False, True
                 continue
             if lost:
                 await self._send_lost(producer, through)

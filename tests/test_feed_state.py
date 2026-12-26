@@ -5,7 +5,6 @@ The last test uses a real Kafka.
 
 import asyncio
 import json
-import os
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
@@ -15,6 +14,7 @@ import pytest
 from aiokafka import AIOKafkaConsumer, TopicPartition
 from aiokafka.admin import AIOKafkaAdminClient, NewTopic
 from aiokafka.errors import KafkaError, MessageSizeTooLargeError
+from test_load_test import kafka
 from websockets.asyncio.server import serve
 
 from services.ingestion import sends as sends_module
@@ -239,7 +239,9 @@ def test_a_refused_trade_ends_the_connection_and_stays_inside_the_reported_gap(m
             start = topic.of(ConnectionLost)[1].start
             await until(lambda: topic.of(Watermark)[-1].through > start)
         place = topic.records.index(topic.of(ConnectionLost)[1])
-        assert isinstance(topic.records[place - 1], Watermark) and topic.records[place - 1].through == start
+        # The gap begins at the last watermark that Kafka had confirmed. One more can have been on its way.
+        assert all(isinstance(record, Watermark) for record in topic.records[place - 2 : place])
+        assert start in [record.through for record in topic.records[place - 2 : place]]
         assert "failed for good" in caplog.text and topic.ids == []
 
     asyncio.run(run())
@@ -324,6 +326,132 @@ def test_a_market_without_a_confirmed_subscription_is_a_gap_until_it_is_given_up
         assert "never confirmed BTC/USD" in caplog.text
 
     asyncio.run(run())
+
+
+def test_a_market_confirmed_after_it_was_given_up_is_a_gap_for_the_minute_it_begins_in(monkeypatch):
+    monkeypatch.setattr(base, "SUBSCRIBE_SECONDS", 0.3)
+    late = asyncio.Event()
+    joined = []
+
+    async def exchange(socket):
+        for ack in ACKS[1:]:
+            await socket.send(ack)
+        await late.wait()
+        joined.append(datetime.now(UTC))
+        await socket.send(ACKS[0])
+        await socket.send(trade(1))
+        await socket.wait_closed()
+
+    async def run():
+        async with running(monkeypatch, exchange) as (_, topic, _):
+            await until(lambda: topic.of(Watermark))
+            before = len(topic.of(ConnectionLost))
+            late.set()
+            await until(lambda: len(topic.of(ConnectionLost)) > before)
+            count = len(topic.of(Watermark))
+            await until(lambda: len(topic.of(Watermark)) > count + 3)
+        [lost] = topic.of(ConnectionLost)[before:]  # Once is enough.
+        assert lost.start < joined[0] < lost.end
+        # No watermark in between has said that this time is complete.
+        place = topic.records.index(lost)
+        assert [r.through for r in topic.records[:place] if isinstance(r, Watermark)][-1] == lost.start
+
+    asyncio.run(run())
+
+
+def test_a_watermark_is_the_time_of_the_ping_and_not_of_its_answer(monkeypatch):
+    """A trade can leave the exchange after its answer and before we read the clock again."""
+
+    async def run():
+        venue = KrakenExchange()
+        answered = []
+
+        async def ping():
+            async def answer():
+                await asyncio.sleep(0.05)
+                answered.append(datetime.now(UTC))
+
+            return answer()
+
+        venue._socket = AsyncMock(ping=ping)
+        venue._waiting_for_frame.set()
+        asked = datetime.now(UTC)
+        through = await venue._received_through()
+        assert asked <= through < answered[0] - timedelta(seconds=0.04)
+
+    asyncio.run(run())
+
+
+def test_the_watermark_metric_moves_only_when_kafka_has_the_watermark(monkeypatch):
+    async def exchange(socket):
+        for ack in ACKS:
+            await socket.send(ack)
+        await socket.wait_closed()
+
+    async def run():
+        async with running(monkeypatch, exchange) as (venue, topic, _):
+            await until(lambda: topic.of(Watermark))
+            topic.up.clear()
+            await until(lambda: topic.waiting)
+            await asyncio.sleep(0.1)
+            assert venue.through == topic.of(Watermark)[-1].through
+            assert venue.watermark._value.get() == venue.through.timestamp()
+
+    asyncio.run(run())
+
+
+def test_the_next_producer_starts_only_when_the_old_one_has_ended_every_send(monkeypatch):
+    """The old one could otherwise still write its trades between those of the new one."""
+
+    async def run():
+        venue, stopped = KrakenExchange(), []
+        ending = asyncio.Event()
+
+        async def fail(producer):
+            confirmation = asyncio.get_running_loop().create_future()
+            asyncio.get_running_loop().call_later(0.1, lambda: (ending.set(), confirmation.set_result(None)))
+            await venue.sends.send(AsyncMock(send=AsyncMock(return_value=confirmation)), b"")
+            raise KafkaError("refused for good")
+
+        async def stop(producer):
+            stopped.append(ending.is_set())
+            raise asyncio.CancelledError
+
+        async def quiet(producer):
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(venue, "_publish_feed", fail)
+        monkeypatch.setattr(venue, "_publish_state", quiet)
+        monkeypatch.setattr(venue, "ensure_topics", AsyncMock())
+        monkeypatch.setattr(venue, "_stop", stop)
+        monkeypatch.setattr(base, "AIOKafkaProducer", lambda **_: AsyncMock())
+        with pytest.raises(asyncio.CancelledError):
+            await venue.run()
+        assert stopped == [True]
+
+    asyncio.run(run())
+
+
+def test_the_producer_keeps_the_order_and_has_room_for_all_that_is_unconfirmed(monkeypatch):
+    """aiokafka does the work, so check what it is asked for.
+
+    Without idempotence it gives up on a batch after 40 seconds and goes on with the next one.
+    """
+    settings = {}
+
+    async def run():
+        venue = KrakenExchange()
+        monkeypatch.setattr(venue, "ensure_topics", AsyncMock())
+        monkeypatch.setattr(venue, "_publish_connection", AsyncMock(side_effect=asyncio.CancelledError))
+        monkeypatch.setattr(base, "AIOKafkaProducer", lambda **given: settings.update(given) or AsyncMock())
+        with pytest.raises(asyncio.CancelledError):
+            await venue.run()
+
+    asyncio.run(run())
+    assert settings["enable_idempotence"] is True
+    # docs/EXCHANGES.md promises this limit. A trade of the four exchanges takes about 250 bytes.
+    assert Sends("kraken").limit == 1000
+    assert settings["max_batch_size"] >= 1000 * 400
 
 
 def test_a_dead_connection_is_not_a_quiet_market(monkeypatch):
@@ -446,9 +574,7 @@ def test_the_limit_holds_and_the_first_failure_is_kept():
 
 
 def test_real_kafka_keeps_the_order_and_tells_every_partition(monkeypatch):
-    server = os.getenv("FLUX_TEST_KAFKA")
-    if not server:
-        pytest.skip("Set FLUX_TEST_KAFKA to a disposable 127.0.0.1 broker")
+    server = kafka()
     topic = "flux_feed_" + uuid4().hex
     monkeypatch.setattr(base, "TOPIC", topic)
     monkeypatch.setattr(sends_module, "TOPIC", topic)
