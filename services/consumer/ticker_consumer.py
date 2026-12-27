@@ -142,7 +142,9 @@ class TickerConsumer(BaseConsumer):
         end = max(EPOCH, min(state.end, LATEST))
         now = min(end, sent)
         start = feed.last_word()
-        if state.start is not None:
+        # The first word of an exchange in a partition says nothing about before. If the topic has just got this
+        # partition, and the publisher's clock was wrong at that time, then its start is wrong too.
+        if state.start is not None and start > EPOCH:
             start = max(EPOCH, min(state.start, sent)) - feed.grace
         # A minute that was not settled by then could still get trades, and those on their way are lost too.
         start -= feed.correct_for

@@ -277,6 +277,7 @@ def test_lost_connection_is_widened_by_the_grace_period_on_both_sides() -> None:
         consumer = make_consumer(db)
         for minute in range(4):
             await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:30Z"))
+        await feed_says(consumer, start)
         await consumer.process_feed_state(ConnectionLost(exchange="coinbase", start=start, end=end))
         await feed_says(consumer, "2020-01-01T00:05:05Z")
         await consumer.on_batch_end()
@@ -494,6 +495,26 @@ def test_late_trade_in_a_new_partition_is_not_a_whole_candle() -> None:
         ]
         await consumer._process_batch({TP: batch})
         assert marked(db) == [5]
+
+    asyncio.run(run())
+
+
+def test_new_partition_marks_the_minute_it_begins_in_also_when_the_publishers_clock_is_wrong() -> None:
+    """The first trades of that minute are in the old partition. The gap that the publisher tells is ten minutes off."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        lost = ConnectionLost(exchange="coinbase", start="2020-01-01T00:19:20Z", end="2020-01-01T00:20:21Z")
+        batch = [
+            record(trade_at("2020-01-01T00:10:19Z", exchange="kraken"), 0, 0, "2020-01-01T00:10:20Z"),
+            record(trade_at("2020-01-01T00:10:20Z"), 0, 1, "2020-01-01T00:20:20Z"),
+            record(lost, 0, 2, "2020-01-01T00:20:21Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:20:21Z"), 0, 3, "2020-01-01T00:20:21Z"),
+        ]
+        await consumer._process_batch({TP: batch})
+        [candle] = [row for row in db.rows if row["exchange"] == "coinbase"]
+        assert candle["gap"] and not candle["complete"]
 
     asyncio.run(run())
 
