@@ -524,7 +524,13 @@ class Run:
         for trades in self.world.trades.values():
             for tid, (*_, late) in list(trades.items()):
                 if late and late[0] == number and self.done[number] <= late[1] < cut:
-                    del trades[tid]  # Late, and then lost: nobody can know that it was ever there.
+                    # Late, and then lost: nobody can know that it was ever there, unless it is repeated later.
+                    value = log[late[1]].value
+                    again = next(((number, record.offset) for record in log[cut:] if record.value == value), None)
+                    if again:
+                        trades[tid][1:] = again, again
+                    else:
+                        del trades[tid]
         self.first[number] = cut
         self.now = max(self.now, log[cut].sent)
         self.world.trouble |= {"expired", "overtaken"} if running or pinned else {"expired"}
