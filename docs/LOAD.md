@@ -2,9 +2,17 @@
 
 The [candle engine benchmark](BENCHMARK.md) measures one part in memory. This one measures the path from Kafka to the databases: a real local Kafka broker, the three real workers from `services/consumer/` as separate processes, then Redis and PostgreSQL. The trades are made up, except for the Nasdaq day. Nothing here connects to an exchange.
 
-There are four parts: [the limit on a small cloud machine](#conditions), [ten times that rate on a laptop](#ten-times-the-rate-on-a-laptop), [one real day of Nasdaq](#a-real-day-of-nasdaq), and [a shorter check of later code](#a-later-check-december-26). The first three ran on older code, and the last on commit `220a2db`. The code has changed since.
+**In short, for the code of today, on a laptop with little else to do** ([the runs](#before-and-now-december-27)):
 
-**In short, on a shared 4-core cloud machine:**
+- The workers kept up with **120,000 trades a second**, two in each group, in every run. The indicator worker is the limit. Above that, trades wait in Kafka and are worked off afterwards.
+- One publisher process put **36,000 a second** into Kafka in every run. The old one stopped keeping up between 8,000 and 10,000.
+- When the old publisher fell behind, it spoiled 240 of 288 candles and none said so. Now all candles of all runs were right.
+- A killed worker reads again within a second, where it took 9 to 10 before.
+- **All 905,246 candles** of a real day of Nasdaq are equal to a separate calculation.
+
+The rest of this page is older, and says which code it ran on: [the limit on a small cloud machine](#conditions), [ten times that rate on a busy laptop](#ten-times-the-rate-on-a-laptop), [the day of Nasdaq in detail](#a-real-day-of-nasdaq) and [a shorter check of December 26](#a-later-check-december-26).
+
+**In short, older code on a shared 4-core cloud machine, December 24:**
 
 - The three workers kept up with **12,000 trades a second** in every run, and with 14,000 in two of three. The indicator worker is the first to fall behind. At 12,000, half of the prices were readable in Redis within 10.7 to 13.0 ms and 99% within 33 to 68 ms.
 - The production code that put trades *into* Kafka was much slower. **1,500 a second** was the highest rate it held every time. At 3,000 it never kept up.
@@ -13,7 +21,7 @@ There are four parts: [the limit on a small cloud machine](#conditions), [ten ti
 
 **These runs are from before candles said whether they are complete.** Since then minutes close by the exchange's own [watermarks](ARCHITECTURE.md#what-the-exchanges-own-feed-says). A publisher that is behind also sends its watermarks late, so a minute stays open for it, up to 30 seconds. A candle closed without the watermark is marked. The publisher no longer waits for each confirmation, and a restarted worker gets its partitions back at once. [With all of that](#a-later-check-december-26) the main results were checked again.
 
-**In short, with a real day of Nasdaq on a busy laptop:**
+**In short, older code with a real day of Nasdaq on a busy laptop, December 25:**
 
 - All 7,038,481 trades of the day, in 7,744 stocks, went through the pipeline as fast as it would go, with several connections and workers. **905,246 of 905,246 candles** equal a separate calculation.
 - At the day's own speed, the open and the close came out right with 16 connections. **Set up as Flux ran then, with one partition and few connections, the close did not:** the publisher fell 16 seconds behind and 3,099 of 23,117 candles were wrong or missing.
@@ -21,6 +29,120 @@ There are four parts: [the limit on a small cloud machine](#conditions), [ten ti
 **Later code** got the same close right, in all 23,117 candles, with four connections. See [the last part](#a-later-check-december-26).
 
 Every run is in [load.json](results/load.json).
+
+## Before and now, December 27
+
+The same laptop as [further down](#ten-times-the-rate-on-a-laptop), an Apple M4 with 10 cores and 24 GB, December 27, 2026, 9:24 AM to 2:11 PM Pacific. The two versions took turns:
+
+- **Before** is commit `7f871c1`. Minutes were closed by the clock alone, the publisher waited for each confirmation, and there was one partition and one worker per group.
+- **Now** is commit `dc3e88c`. "8 and 2" is how it is set up by default: 8 partitions and 2 workers per group. "1 and 1" is set up like the old one.
+
+Both ran under today's load test, only without the watermarks that the old code does not know. The old Nasdaq runs use the replay script of December 25.
+
+**The laptop was quieter than on the days before**, with a load average of 2 to 9, and once 16. That is measured as each run gets going, so the test's own programs are in it. So the same old code gets much further here than in the older parts of this page. Compare only within this part.
+
+### Which candles are right
+
+The real publisher with 4 connections, 70 seconds. At 20,000 a second it was 25 seconds before and 45 now, because the old publisher needed so long to get rid of the rest. The slowest trade is counted after a warm-up of five seconds.
+
+![Before, a quarter of the candles are right at 10,000 trades a second and none at 20,000. Now all are right up to 20,000](load.svg)
+
+| Trades a second | Before: candles right | Slowest trade into Kafka | Now, 8 and 2: candles right | Slowest trade into Kafka |
+|---:|---:|---:|---:|---:|
+| 1,500 | 192 of 192 | 0.03–0.05 s | 192 of 192 | 0.01–0.03 s |
+| 3,000 | 192 of 192 | 0.02–0.03 s | 240 of 240 | 0.02–0.37 s |
+| 6,000 | 96 of 96 | 0.35 s | – | – |
+| 10,000 | 48 of 192 | 12.5 s | – | – |
+| 20,000 | **0 of 96** | 35–43 s | 192 of 192 | 0.03–0.04 s |
+
+"–" was not run.
+
+**Up to 6,000 a second the old code was right too.** Its publisher kept up here. Above that it fell behind, minutes ended without the trades that still waited in it, and their candles were stored wrong: all of them in one run at 10,000, half in the other, and all at 20,000. Nothing on the candles said so. On the slower cloud machine the same happened [at 3,000](#the-publisher-is-the-limit).
+
+Now the publisher no longer waits, and if it does fall behind, the minute stays open until its watermark comes. None of these runs shows that second part, because the publisher was never behind.
+
+One more old run at 10,000, of 45 seconds, is in the results but not in the table. It fell 16 seconds behind and its candles are right, but only because no minute ended during it. In another one at 10,000 the laptop slept for 4.5 seconds, so only its candles count here, and not its speed.
+
+### The highest rates
+
+Runs of 20 seconds, with a minute that ends inside. For the publisher the runs above count too. The number says how many of the runs kept up.
+
+| Trades a second | Before, 1 and 1 | Now, 1 and 1 | Now, 8 and 2 |
+|---:|:---:|:---:|:---:|
+| **Workers** | | | |
+| 24,000 | 1 of 1 | – | – |
+| 36,000 | 2 of 2 | 1 of 1 | – |
+| 48,000 | 1 of 2 | 2 of 2 | – |
+| 60,000 | 0 of 1 | 2 of 2 | 1 of 1 |
+| 80,000 | – | 0 of 1 | – |
+| 120,000 | 0 of 1 | – | 2 of 2 |
+| 160,000 | – | – | 0 of 1 |
+| **Real publisher** | | | |
+| 1,500 | 2 of 2 | – | 2 of 2 |
+| 2,000 | 1 of 1 | – | – |
+| 3,000 | 3 of 3 | – | 2 of 2 |
+| 4,000 | 1 of 1 | – | – |
+| 6,000 | 2 of 2 | – | – |
+| 8,000 | 2 of 2 | – | – |
+| 10,000 | 0 of 2 | – | – |
+| 20,000 | 0 of 2 | – | 3 of 3 |
+| 28,000 | – | – | 2 of 2 |
+| 36,000 | – | – | 2 of 2 |
+| 48,000 | – | – | 1 of 1 |
+
+| Highest rate that every run kept up with | Before | Now |
+|---|---:|---:|
+| Workers, one of each | 36,000 | 60,000 |
+| Workers, as set up by default | 36,000 | 120,000 |
+| Real publisher, 4 connections | 8,000 | 36,000 |
+
+**Most of the workers' gain is the second worker, not faster code.** At the same rate a trade costs one worker 5 to 20% less processor time now. All candles of these runs were right, also where a worker fell behind: it is late and not wrong.
+
+### Reading again after a kill
+
+8,000 trades a second, one partition, one worker per group, each worker killed once in each of two runs:
+
+| Killed | Reading again after: before | Now | Caught up after: before | Now |
+|---|---:|---:|---:|---:|
+| Candles | 9.0–9.2 s | **0.5–0.6 s** | 12.1–12.3 s | **1.5–1.6 s** |
+| Quotes | 10.4 s | **0.7–0.9 s** | 11.5–12.4 s | **0.7–0.9 s** |
+| Indicators | 10.4 s | **0.6–0.8 s** | 11.4–11.9 s | **0.6–0.8 s** |
+
+The ten seconds were Kafka waiting to be sure that the old worker is dead. Now a worker comes back under its own name. The candle worker reads the open minute again, here 87,000 to 107,000 trades. In real use that is up to two minutes, because a candle can be corrected for a minute more. All 192 candles were right.
+
+### 120,000 trades a second
+
+Ten times what the workers carried in every run on the cloud machine, sent by the fast generator for 20 seconds.
+
+| Trades a second | Partitions, workers per group | Kept up | Most seconds behind | Level again after the load | The indicator workers got through | Candles right |
+|---:|---|:---:|---:|---:|---:|---:|
+| 120,000 | Before: 1, one of each | 0 of 1 | 10.9 s | 22 s | 53,000 | 48 of 48 |
+| 120,000 | **Now: 8, two of each** | 2 of 2 | 0.07–0.37 s | 0.2–0.5 s | 120,000–122,000 | 96 of 96 |
+| 120,000 | Now: 8, a third indicator worker | 2 of 2 | 0.08–0.09 s | 0.4–0.5 s | 120,000 | 96 of 96 |
+| 160,000 | Now: 8, two of each | 0 of 1 | 7.0 s | 7.5 s | 120,000 | 48 of 48 |
+| 160,000 | Now: 8, a third indicator worker | 0 of 1 | 4.9 s | 4.9 s | 135,000 | 48 of 48 |
+
+**The queue never grew at 120,000.** At 160,000 it did, and drained within 8 seconds after the load.
+
+**The limit is the indicator worker.** It has the most to do for each trade, and a Python process uses one core. Offered 160,000 a second, two of them got through 120,000. So 120,000 is also about their limit, with nothing to spare. A third got through 135,000, but then the other workers fell behind a little too. The laptop has 4 fast and 6 slow cores, and all these programs together kept 7 of them busy. **The real publisher is not in these runs.** One publisher process carries 36,000, and 48,000 in the only run that tried it, so 120,000 would need several.
+
+### The real Nasdaq trades
+
+The [same day as below](#a-real-day-of-nasdaq). Every candle was compared with the separate calculation. A single run each.
+
+| New York time | Speed | Version | Trades | Slowest message, from trade to Kafka | Candles right |
+|---|---|---|---:|---:|---:|
+| 9:29 to 9:32 AM | its own | before, 1 and 1 | 63,901 | 0.28 s | **6,985 of 6,985** |
+| 9:29 to 9:32 AM | its own | now, 8 and 2 | 63,901 | 0.04 s | **6,985 of 6,985** |
+| 9:25 to 9:55 AM | ten times | before, 1 and 1 | 695,953 | 1.6 s | **14,845 of 14,845** |
+| 9:25 to 9:55 AM | ten times | now, 8 and 2 | 695,953 | 0.15 s | **14,845 of 14,845** |
+| 4 AM to 8 PM, the whole day | as fast as it goes | now, 8 and 2 | 7,038,481 | – | **905,246 of 905,246** |
+
+The first four rows have 4 connections. **The old code got the open right as well**, even at ten times the speed. At the close, on the busy laptop of December 25, [it did not](#at-the-days-own-speed). A minute was given five seconds to arrive, and here nothing took that long. So for Nasdaq's open these runs show a wider margin and no difference in the candles.
+
+At ten times the speed, ten minutes of the day become one, so its candles are those of ten minutes each. The comparison joins them the same way.
+
+The whole day went in three parts, with 32 connections. Publishing took 134 seconds together, 53,000 trades a second. The workers were started afterwards, and the last of them, the candle worker, needed 109 seconds. No trade was late. All candles of the day were complete. In the other runs of this part most are not: they end too early for a minute to settle, or for a watermark to confirm the last one.
 
 ## Run it
 
@@ -304,7 +426,7 @@ No trade was late and none was refused. The last price, size and five-trade aver
 
 ## A later check, December 26
 
-This is commit `220a2db`. Later commits changed when a candle counts as complete, how many records a worker reads at a time and what the publisher marks as a gap. They have not been measured.
+This is commit `220a2db`. Later commits changed when a candle counts as complete, how many records a worker reads at a time and what the publisher marks as a gap. [The runs of December 27](#before-and-now-december-27) are with those.
 
 Everything above ran on older code. In commit `220a2db` minutes close by the exchange's own watermarks, the publisher sends without waiting for each confirmation, a topic has 8 partitions, and each group has 2 workers with fixed names. These runs are from the same laptop, December 26, 2026, 11:19 AM to 12:02 PM Pacific. It was as busy as before, with a load average of 22 to 50, so the times are not capacities.
 
