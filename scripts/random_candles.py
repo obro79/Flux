@@ -511,7 +511,8 @@ class Run:
         cut = min(self.done[number] + self.rng.randint(1, 60), len(log) - 1)
         pinned = not running and self.rng.random() < 0.3
         if pinned:  # Records that were read, but that the next worker needs again.
-            cut = self.rng.randint(min(self.committed.get(number, 0), self.done[number]), self.done[number])
+            read = min(self.done[number], len(log) - 1)
+            cut = self.rng.randint(min(self.committed.get(number, 0), read), read)
         if cut <= max(self.first[number], self.committed.get(number, 0)) or self.given[number] != self.done[number]:
             return
         for trades in self.world.trades.values():
