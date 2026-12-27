@@ -14,7 +14,7 @@ from uuid import uuid4
 import psycopg2
 import pytest
 from aiokafka import AIOKafkaProducer, TopicPartition
-from aiokafka.admin import AIOKafkaAdminClient, NewTopic
+from aiokafka.admin import AIOKafkaAdminClient, NewPartitions, NewTopic
 from aiokafka.errors import GroupCoordinatorNotAvailableError
 from test_load_test import kafka
 
@@ -262,6 +262,25 @@ def test_a_killed_worker_reads_on_before_kafka_misses_it(group):
             group.stop("1", signal.SIGKILL)
             group.start("1")
             await asyncio.wait_for(send_and_wait_for_commit(2), SESSION - 2)
+
+    asyncio.run(exercise())
+
+
+def test_workers_that_come_back_under_their_names_also_read_partitions_that_are_new(group):
+    """Kafka gives them their old partitions back, and aiokafka alone would never look for others."""
+
+    async def exercise():
+        async with group:
+            group.start("1")
+            group.start("2")
+            await group.settles_at({"1": 4, "2": 4})
+            for name in ("1", "2"):
+                group.stop(name, signal.SIGKILL)
+                group.start(name)
+            await group.admin.create_partitions({group.name: NewPartitions(PARTITIONS + 2)})
+            await group.settles_at({"1": 5, "2": 5}, 40)
+            await asyncio.sleep(6)  # They ask every five seconds, and are content now.
+            assert await group.partitions_read() == {"1": 5, "2": 5}
 
     asyncio.run(exercise())
 

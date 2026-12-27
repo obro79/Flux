@@ -11,6 +11,7 @@ from time import monotonic, perf_counter, time
 import aiokafka
 import redis.asyncio as aioredis
 from aiokafka.admin import AIOKafkaAdminClient
+from aiokafka.coordinator.protocol import ConsumerProtocol
 from aiokafka.errors import KafkaError
 from pydantic import ValidationError
 
@@ -105,6 +106,7 @@ class BaseConsumer:
     _revoked = False
     _name_taken = False
     _reader: asyncio.Task | None = None
+    _partitions_shared_out = 0
 
     def __init__(
         self,
@@ -152,6 +154,7 @@ class BaseConsumer:
         while True:
             try:
                 await self.update_lag_metrics()
+                await self.share_out_new_partitions()
             except Exception:
                 logger.exception("Failed to sample consumer lag")
             await asyncio.sleep(5)
@@ -177,6 +180,26 @@ class BaseConsumer:
                 topic=partition.topic,
                 partition=str(partition.partition),
             ).set(lag)
+
+    async def share_out_new_partitions(self) -> None:
+        """Join the group again if the topic has partitions that no worker reads.
+
+        aiokafka looks for new ones only in the worker that shared them out the last time. A worker that was
+        restarted under its fixed name gets its old partitions back and has shared out nothing.
+        """
+        count = len(self.consumer.partitions_for_topic(self.topic) or ())
+        if count == self._partitions_shared_out:
+            return
+        group = await self._describe_group()
+        if group[2] != "Stable":
+            return
+        plans = [ConsumerProtocol.ASSIGNMENT.decode(member[4]).assignment for member in group[5] if member[4]]
+        if sum(len(partitions) for plan in plans for _, partitions in plan) < count:
+            logger.warning("%s has partitions that nobody in group %s reads", self.topic, self.group_id)
+            # Kafka shares out again when the group's leader does this. For the others it changes nothing.
+            self.consumer._coordinator.request_rejoin()
+        else:
+            self._partitions_shared_out = count
 
     @staticmethod
     def exchange_label(exchange: str) -> str:
@@ -216,19 +239,25 @@ class BaseConsumer:
 
     async def name_is_taken(self) -> bool:
         """Ask Kafka who holds this worker's name now. After a long pause it can also be nobody."""
+        try:
+            group = await self._describe_group()
+        except KafkaError:
+            logger.exception("Cannot check who holds the name %s in group %s", self.name, self.group_id)
+            return False
+        members = [member[0] for member in group[5]]
+        # Kafka makes a member ID from the fixed name, a dash and a UUID.
+        holders = [member_id for member_id in members if member_id[:-37] == self.name]
+        return bool(holders) and self.consumer._coordinator.member_id not in holders
+
+    async def _describe_group(self) -> tuple:
+        """What Kafka says of this group. Its state is at [2] and its members are at [5]."""
         admin = AIOKafkaAdminClient(bootstrap_servers=self.bootstrap_servers)
         try:
             await admin.start()
             [answer] = await admin.describe_consumer_groups([self.group_id])
-        except KafkaError:
-            logger.exception("Cannot check who holds the name %s in group %s", self.name, self.group_id)
-            return False
         finally:
             await admin.close()
-        members = [member[0] for member in answer.groups[0][5]]
-        # Kafka makes a member ID from the fixed name, a dash and a UUID.
-        holders = [member_id for member_id in members if member_id[:-37] == self.name]
-        return bool(holders) and self.consumer._coordinator.member_id not in holders
+        return answer.groups[0]
 
     def stop_reading(self) -> None:
         if self._reader:

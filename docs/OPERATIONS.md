@@ -81,7 +81,7 @@ Adding partitions moves markets to other partitions. If a minute is open at that
 1. Stop everything that publishes: `prod stop ingestion demo-fallback`.
 2. Wait about six minutes. Without watermarks only the clock settles the last minute, five minutes after its end, and until then the candle workers hold their offsets back. `LAG` must be 0 in every row, because it counts the records of those minutes too:
    `prod exec kafka /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:29092 --describe --all-groups`
-3. Stop all the workers: `prod stop consumer consumer-2 quotes quotes-2 indicators indicators-2`. **Wait at least 15 seconds.** A worker that comes back sooner gets its old partitions, and nobody reads the new ones.
+3. Stop all the workers: `prod stop consumer consumer-2 quotes quotes-2 indicators indicators-2`. **Wait at least 15 seconds.** A worker that comes back sooner gets its old partitions, and nobody reads the new ones until the workers notice and ask Kafka to share them out again.
 4. `prod exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:29092 --alter --topic market_trades --partitions 8`
 5. `make prod-up`, then run the command of step 2 again. Every partition must have a consumer.
 
