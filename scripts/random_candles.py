@@ -337,6 +337,7 @@ class World:
             )
         elif isinstance(what, tuple):
             targets, value = [0], what[0].model_dump_json().encode()
+            told[exchange] = max(what[0].through, told.get(exchange, START))
         else:
             targets, value = range(partitions), what.model_dump_json().encode()
             if isinstance(what, Watermark):
@@ -529,7 +530,9 @@ class Run:
             total = row["trades"] + row["late_trades"]
             # Late trades from a second partition are forgotten when the first one stores its candle again. A worker
             # that lost records within a minute has more trades than its range says, so the next one can have fewer.
-            if total < self.counted.get(key, 0) and not self.world.trouble & {"grown", "overtaken"}:
+            # A repeat that was counted as late is forgotten when a candle from more records takes its place.
+            arrived = sum(place is not None for _, place, _ in self.world.trades[key].values())
+            if total < min(self.counted.get(key, 0), arrived) and not self.world.trouble & {"grown", "overtaken"}:
                 raise Wrong(f"seed {self.seed}: {key} went from {self.counted[key]} trades to {total}")
             self.counted[key] = total
             if row["complete"] and not self.right([key], row, final):
