@@ -267,7 +267,8 @@ class World:
                     said = self.lost(exchange, None if unknown else last, self.wall(exchange, beat))
                     out.append((beat, next(order), exchange, said))
                     beat += rng.choice([1, 15])
-                if restarted and self.partitions > 1 and rng.random() < 0.5 and begin > now - step:
+                same_clock = abs(self.wall(exchange, begin) - begin - (before - (now - step))) < 1
+                if restarted and self.partitions > 1 and rng.random() < 0.5 and begin > now - step and same_clock:
                     # It died between two sends, so only the first partition has its last word.
                     word = Watermark(exchange=exchange, through=at(self.wall(exchange, begin)))
                     out.append((begin, next(order), exchange, (word,)))
