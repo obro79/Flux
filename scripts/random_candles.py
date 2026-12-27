@@ -1,12 +1,12 @@
 """Try to make the candle worker store a wrong candle that does not say so.
 
 Each run makes up a few minutes of trades and everything that can go wrong with them: lost
-connections, a restarted or slow publisher, trades that come late, repeats, unreadable records,
-records that Kafka deletes, an exchange without watermarks, a clock that runs ahead, a topic that
-gets a second partition. The
-real worker reads that from a fake Kafka and is killed, paused and restarted between any two of its
-steps. After every batch and every kill, each stored candle that claims to be complete must equal
-the candle made from the full list of trades.
+connections, a slow publisher, one that dies between two sends, two at once, trades that come late,
+repeats, unreadable records, records that Kafka deletes, an exchange without watermarks, clocks
+that jump, a topic that gets a second partition. The real worker reads that from a fake Kafka and
+is killed, paused and restarted between any two of its steps, and its database fails. After every
+batch and every kill, each stored candle that claims to be complete must equal the candle made from
+the full list of trades.
 """
 
 import argparse
@@ -26,9 +26,10 @@ from uuid import uuid4
 import psycopg2
 from aiokafka import TopicPartition
 from psycopg2.extensions import make_dsn
+from tenacity import RetryError, wait_none
 
 from services.consumer import ticker_consumer
-from services.consumer.base_consumer import BaseConsumer
+from services.consumer.base_consumer import MAX_TRADE_SKEW, BaseConsumer
 from services.consumer.offsets import OffsetTracker
 from services.consumer.ticker_consumer import TickerConsumer
 from services.database.database import ALL_MINUTES, Database
@@ -36,7 +37,6 @@ from services.market_data.models import ConnectionLost, MarketTradeMessage, Trad
 
 START = datetime(2026, 1, 1, tzinfo=UTC)
 GRACE = 5
-GIVE_UP = timedelta(minutes=5)
 VALUES = ("open", "high", "low", "close", "volume", "trades", "vwap")
 
 
@@ -134,6 +134,7 @@ class World:
         self.rng = rng = random.Random(seed)
         self.partitions = rng.choice([1, 1, 1, 2])
         self.trades = defaultdict(dict)
+        self.arrives = {}  # When the exchange sent each trade.
         self.trouble = set()
         self.minutes = rng.randint(2, 6)
         # When the topic gets its second partition. docs/OPERATIONS.md stops all publishers for that.
@@ -142,6 +143,7 @@ class World:
             self.partitions, self.grows = 2, rng.uniform(0, self.minutes * 60)
             self.trouble.add("grown")
         self.log = [[] for _ in range(self.partitions)]
+        self.clocks = {}  # By exchange, how far the publisher's clock is off: [(from when, by how much)].
         self.products = ["BTC-USD", "ETH-USD"][: rng.randint(1, 2)]
         messages = []  # (time sent, order, exchange, what)
         calm = rng.random() < 0.15
@@ -151,6 +153,7 @@ class World:
         told = {}
         for sent, _, exchange, what in messages:
             self.append(sent, exchange, what, told)
+        self.grown_at = sum(record.sent <= (self.grows or 0) for record in self.log[0])
         self.end = max(sent for sent, *_ in messages) + 1
 
     def feed(self, exchange, calm):
@@ -163,6 +166,7 @@ class World:
             self.trouble.add("clock ahead")
         if silent:
             self.trouble.add(f"{exchange} silent")
+        self.clocks[exchange] = [] if silent or ahead > 2 or not chance(0.15) else self.jumps(length)
         # A gap says when trades were lost by the publisher's clock, so a clock that is far off cannot have one.
         outages = []
         while ahead < 2 and not silent and chance(0.35) and len(outages) < 3:
@@ -173,6 +177,12 @@ class World:
         outages.sort()
         out = []
         order = iter(range(10**9))
+        # A second publisher of the same exchange, as when a new one starts before the old one has stopped.
+        twin = None
+        if not silent and ahead < 2 and self.grows is None and chance(0.1):
+            self.trouble |= {"twin", "repeat"}
+            twin = sorted(rng.uniform(0, length + 200) for _ in range(2))
+        twins = []
         for number in range(rng.randint(3, 25)):
             made = rng.uniform(2, length)
             delay = rng.uniform(1, GRACE - 1) if rng.random() < 0.5 else rng.uniform(0, 1)
@@ -188,13 +198,17 @@ class World:
                 size=rng.randint(1, 9),
                 side="BUY",
             )
-            lost = any(begin <= made + delay <= end or begin <= made <= end for begin, end, _ in outages)
+            arrives = made + delay
+            lost = any(begin <= arrives <= end or begin <= made <= end for begin, end, _ in outages)
+            if twin and twin[0] <= arrives <= twin[1]:
+                twins.append((arrives, next(order), exchange, trade))
             # Nobody can know of a late trade that then gets lost or is unreadable, so that happens only to others.
             lost &= delay < GRACE
             unreadable = not lost and not silent and ahead < 2 and delay < GRACE and chance(0.01)
             minute = trade.time.replace(second=0, microsecond=0)
             place = self.trades[exchange, trade.product_id, minute]
             place[trade.trade_id] = [trade, None, None]
+            self.arrives[exchange, trade.trade_id] = arrives
             if lost or unreadable:
                 self.trouble.add("lost" if lost else "unreadable")
             if unreadable:
@@ -206,35 +220,67 @@ class World:
                     again = made + delay + rng.choice([0, 3, 100]) * rng.random()
                     out.append((again, next(order), exchange, trade))
         if not silent:
-            out += self.words(exchange, outages, length, order)
+            # After the last trade the feed goes on long enough for every minute to settle.
+            out += self.words(exchange, outages, -rng.uniform(GRACE + 1, 40), self.last_word(exchange, length), order)
         out = self.slow_down(out, chance)
+        if twin:
+            out += self.slow_down(twins + self.words(exchange, [], *twin, order), chance)
         return out
 
-    def words(self, exchange, outages, length, order):
+    def jumps(self, length):
+        """A clock that is set wrong for a while, or was wrong from the start. It is right again before a minute
+        that it has already given a word on: nobody notices a clock that stays wrong."""
+        rng = self.rng
+        self.trouble.add("clock jump")
+        off = rng.choice([20, 90, 400, 1000]) * rng.choice([1, -1])
+        begin = rng.choice([-100, rng.uniform(0, length)])
+        return [(begin, off), (max(begin, 0) + rng.uniform(0, 1) * min(abs(off), length) * 0.9, 0)]
+
+    def last_word(self, exchange, length):
+        return length + 700 + max((off for _, off in self.clocks[exchange]), default=0)
+
+    def wall(self, exchange, now):
+        """What the publisher's clock says."""
+        return now + next((off for begin, off in reversed(self.clocks[exchange]) if begin <= now), 0)
+
+    def words(self, exchange, outages, now, until, order):
         """The watermarks and lost connections of a publisher that keeps its promises."""
         rng, out = self.rng, []
         step = rng.choice([1, 3, 10])
         last, unknown = None, True
-        now = -rng.uniform(GRACE + 1, 40)
-        out.append((now, next(order), exchange, ConnectionLost(exchange=exchange, start=None, end=at(now))))
+        wall = self.wall(exchange, now)
+        out.append((now, next(order), exchange, self.lost(exchange, None, wall)))
         pending = list(outages)
-        # After the last trade the feed goes on long enough for every minute to settle.
-        while now < length + 700:
+        while now < until:
             now += step
+            before, wall = wall, self.wall(exchange, now)
             if pending and now >= pending[0][0]:
                 begin, end, restarted = pending.pop(0)
                 self.trouble.add("lost")
                 unknown = last is None or restarted
                 beat = max(now, begin)
                 while beat < end and not restarted:
-                    out.append((beat, next(order), exchange, self.lost(exchange, None if unknown else last, beat)))
+                    said = self.lost(exchange, None if unknown else last, self.wall(exchange, beat))
+                    out.append((beat, next(order), exchange, said))
                     beat += rng.choice([1, 15])
+                if restarted and self.partitions > 1 and rng.random() < 0.5 and begin > now - step:
+                    # It died between two sends, so only the first partition has its last word.
+                    word = Watermark(exchange=exchange, through=at(self.wall(exchange, begin)))
+                    out.append((begin, next(order), exchange, (word,)))
                 # Every outage that began by the time of the next watermark must be told before it.
                 now = max(end, now)
-                out.append((now, next(order), exchange, self.lost(exchange, None if unknown else last, now)))
+                wall = self.wall(exchange, now)
+                out.append((now, next(order), exchange, self.lost(exchange, None if unknown else last, wall)))
+                if restarted:
+                    last = None
                 continue
-            out.append((now, next(order), exchange, Watermark(exchange=exchange, through=at(now))))
-            last = now
+            if abs(wall - before - step) > 1:
+                # The minutes that could still be corrected will now settle too early.
+                start = None if last is None else last - 60
+                out.append((now, next(order), exchange, self.lost(exchange, start, max(wall, last or wall))))
+            if last is None or wall > last:
+                out.append((now, next(order), exchange, Watermark(exchange=exchange, through=at(wall))))
+                last = wall
         return out
 
     @staticmethod
@@ -257,29 +303,34 @@ class World:
         return [(end if begin <= sent < end else sent, place, *rest) for place, (sent, _, *rest) in enumerate(out)]
 
     def append(self, sent, exchange, what, told):
-        stamp = int((START.timestamp() + sent) * 1000)
+        stamp = int((START.timestamp() + self.wall(exchange, sent)) * 1000)
         partitions = self.partitions if self.grows is None or sent > self.grows else 1
         if isinstance(what, Trade):
             partition = hash_of(exchange, what.product_id) % partitions
             value = MarketTradeMessage.from_trades(exchange=exchange, trades=[what]).model_dump_json().encode()
             minute = what.time.replace(second=0, microsecond=0)
             entry = self.trades[exchange, what.product_id, minute][what.trade_id]
-            if entry[1] is None:
+            # A trade too far ahead of its record is refused, as if it was unreadable.
+            if entry[1] is None and what.time <= at(self.wall(exchange, sent)) + MAX_TRADE_SKEW:
                 entry[1] = partition, len(self.log[partition])
-                # Did this trade come only after its minute was settled, by the feed or by the clock?
+                # Did this trade come only after its minute was settled?
                 # In a topic that grows it can go to the other partition, whose worker cannot correct the candle.
                 settles = minute + timedelta(seconds=(120 if self.grows is None else 60) + GRACE)
-                entry[2] = told.get(exchange, START - timedelta(days=1)) >= settles or at(sent) >= minute + GIVE_UP
+                # Only the exchange can break this promise. If the publisher was slow, it has not promised yet.
+                came = at(self.arrives[exchange, what.trade_id])
+                entry[2] = told.get(exchange, START) >= settles and came >= settles - timedelta(seconds=GRACE)
             targets = [partition]
         elif isinstance(what, str):
             targets, value = (
                 [hash_of(exchange, what) % partitions],
                 self.rng.choice([b"{", exchange_only(exchange)]),
             )
+        elif isinstance(what, tuple):
+            targets, value = [0], what[0].model_dump_json().encode()
         else:
             targets, value = range(partitions), what.model_dump_json().encode()
             if isinstance(what, Watermark):
-                told[exchange] = what.through
+                told[exchange] = max(what.through, told.get(exchange, START))
         for partition in targets:
             log = self.log[partition]
             log.append(
@@ -330,19 +381,22 @@ class Run:
         self.now = 0.0
         self.counted = {}
         self.stats = Counter()
-        self.kill_in = None
-        self.pause_in = None
+        self.calm = not self.world.trouble
         self.asleep = self.replaced = False
         self.plan()
 
     def plan(self):
         """Choose how many steps from now the worker is killed, or paused while another takes over."""
-        self.kill_in = self.pause_in = None
+        self.kill_in = self.pause_in = self.fail_in = None
         dice = self.rng.random()
         if dice < 0.5:
             self.kill_in = int(self.rng.expovariate(1 / 40)) + 1
         elif dice < 0.65:
             self.pause_in = int(self.rng.expovariate(1 / 15)) + 1
+        elif dice < 0.75:
+            self.fail_in, self.fails = int(self.rng.expovariate(1 / 15)) + 1, self.rng.choice([1, 3, 30])
+        # The clock of this worker's machine, which it asks only when it has read everything.
+        self.skew = self.rng.choice([-400, 60, 400]) if not self.calm and self.rng.random() < 0.05 else 0
 
     def step(self, database=False):
         if self.asleep:
@@ -355,6 +409,18 @@ class Run:
             self.pause_in -= 1
             if self.pause_in <= 0:
                 self.take_over()
+
+    def fail(self):
+        """The database cannot be reached for a few tries. It may have done what it was asked just before."""
+        if self.asleep or self.fail_in is None:
+            return
+        self.fail_in -= 1
+        if self.fail_in <= 0:
+            self.fails -= 1
+            if self.fails <= 0:
+                self.fail_in = None
+            self.stats["database errors"] += 1
+            raise psycopg2.OperationalError("gone")
 
     def take_over(self):
         """The worker in hand hangs in the middle of a write. Another one starts, works, and goes. Then it wakes up."""
@@ -381,7 +447,10 @@ class Run:
             batch = {}
             for number, log in enumerate(self.world.log):
                 place = max(worker.places[number], self.first[number])
-                records = [r for r in log[place : place + self.rng.choice([1, 5, 30, 200])] if r.sent <= self.now]
+                until = self.now
+                if number and self.world.grows is not None and self.done[0] < self.world.grown_at:
+                    until = self.world.grows  # Nobody adds a partition before the first one is empty.
+                records = [r for r in log[place : place + self.rng.choice([1, 5, 30, 200])] if r.sent <= until]
                 if records:
                     batch[TopicPartition("market_trades", number)] = records
                     worker.places[number] = records[-1].offset + 1
@@ -406,7 +475,7 @@ class Run:
                         break  # Stopped, or the partition was given to another worker, between two batches.
                     everything = worker.places == [len(log) for log in self.world.log]
                     finished = everything and self.now > self.world.end + 1000
-            except Killed:
+            except (Killed, RetryError):
                 self.stats["kills"] += 1
                 self.check()
                 if hasattr(self.table, "get_candles"):
@@ -424,7 +493,10 @@ class Run:
         number = self.rng.randrange(self.world.partitions)
         log = self.world.log[number]
         cut = min(self.done[number] + self.rng.randint(1, 60), len(log) - 1)
-        if cut <= self.committed.get(number, 0) or self.given[number] != self.done[number]:
+        pinned = not running and self.rng.random() < 0.3
+        if pinned:  # Records that were read, but that the next worker needs again.
+            cut = self.rng.randint(min(self.committed.get(number, 0), self.done[number]), self.done[number])
+        if cut <= max(self.first[number], self.committed.get(number, 0)) or self.given[number] != self.done[number]:
             return
         for trades in self.world.trades.values():
             for tid, (_, place, broken_promise) in list(trades.items()):
@@ -432,7 +504,7 @@ class Run:
                     del trades[tid]  # Late, and then lost: nobody can know that it was ever there.
         self.first[number] = cut
         self.now = max(self.now, log[cut].sent)
-        self.world.trouble |= {"expired", "overtaken"} if running else {"expired"}
+        self.world.trouble |= {"expired", "overtaken"} if running or pinned else {"expired"}
 
     # Checking.
 
@@ -525,7 +597,7 @@ class FakeClock(datetime):
 
     @classmethod
     def now(cls, tz=None):
-        return at(cls.run.now)
+        return at(cls.run.now + cls.run.skew)
 
 
 class Kafka:
@@ -562,7 +634,9 @@ class Steps:
 
         def call(*args):
             self.run.step(database=True)
+            self.run.fail()
             result = method(*args)
+            self.run.fail()
             self.run.step(database=True)
             return result
 
@@ -595,13 +669,15 @@ class RealTable(Database):
 
 def try_seed(seed, table):
     """Play one run. Returns its statistics, or raises AssertionError with the seed."""
-    real, ticker_consumer.datetime = ticker_consumer.datetime, FakeClock
     try:
-        return Run(seed, table).execute()
+        with (
+            patch.object(ticker_consumer, "datetime", FakeClock),
+            patch.object(TickerConsumer._write.retry, "wait", wait_none()),
+            patch.object(TickerConsumer._load_feed_state.retry, "wait", wait_none()),
+        ):
+            return Run(seed, table).execute()
     except Wrong as wrong:
         raise AssertionError(*wrong.args) from wrong
-    finally:
-        ticker_consumer.datetime = real
 
 
 def try_seeds(seeds, url=None):
