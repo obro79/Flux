@@ -199,8 +199,11 @@ class LiveCandles:
         return self.closed_to if self.told is None else self.told - self.grace
 
     def sure_to(self) -> datetime:
-        """Records that go missing now cannot hold a trade for a minute before this, unless it is late."""
-        return min(self.last_word(), self.settled_to)
+        """Records that go missing now cannot hold a trade for a minute before this, unless it is late.
+
+        Not the settled minutes alone: the clock can have settled one that the feed has not.
+        """
+        return min(max(EPOCH, self.last_word() - self.correct_for), self.settled_to)
 
     def bounds(self, clock: datetime) -> tuple[datetime, datetime]:
         """closed_to and settled_to as they are now. Only the feed moves the first. The clock gives up later."""

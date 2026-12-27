@@ -403,6 +403,26 @@ def test_records_that_kafka_loses_while_the_worker_runs_mark_its_candles(jump) -
     asyncio.run(run())
 
 
+def test_lost_records_mark_a_minute_that_only_the_clock_has_settled() -> None:
+    """The feed had closed it, and stood still before the time for late trades was over. They were in the records."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        before = [
+            record(trade_at("2020-01-01T00:00:10Z"), 0, 0, "2020-01-01T00:00:10Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:01:30Z"), 0, 1, "2020-01-01T00:01:30Z"),
+            record(trade_at("2020-01-01T00:07:00Z", exchange="kraken"), 0, 2, "2020-01-01T00:07:00Z"),
+        ]
+        await consumer._process_batch({TP: before})
+        after = record(Watermark(exchange="coinbase", through="2020-01-01T00:07:01Z"), 0, 9, "2020-01-01T00:07:01Z")
+        await consumer._process_batch({TP: [after]})
+        [candle] = [row for row in db.rows if row["exchange"] == "coinbase"]
+        assert candle["gap"] and not candle["complete"]
+
+    asyncio.run(run())
+
+
 def test_trade_refused_for_its_time_marks_its_own_minute() -> None:
     """Its minute is later than any other that the record puts in doubt. Later trades of that minute are let in."""
 
