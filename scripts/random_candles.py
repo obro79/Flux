@@ -60,9 +60,11 @@ class FakeTable:
         return {**row, "gap": gap, "late_trades": 0}
 
     def _judge(self, row):
-        settled_to = self.state.get((row["exchange"], row["kafka_partition"]), (None, START - timedelta(days=9999)))[1]
+        never = START - timedelta(days=9999)
+        closed_to, settled_to = self.state.get((row["exchange"], row["kafka_partition"]), (never, never))
         doubt = row["gap"] or row["by_clock"] or row["late_trades"] or row["kafka_partition"] is None
-        return {**row, "complete": not doubt and row["timestamp"] < settled_to}
+        told = row["timestamp"] + timedelta(minutes=2) <= closed_to
+        return {**row, "complete": not doubt and told and row["timestamp"] < settled_to}
 
     @staticmethod
     def _key(candle):

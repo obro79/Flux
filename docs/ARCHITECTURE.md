@@ -12,7 +12,7 @@ A candle can lack trades. The connection to the exchange was lost, or a trade ca
 |---|---|
 | `gap` | The feed was lost for part of this minute, or Kafka records that could belong to it cannot be read any more |
 | `late` | Trades came after the minute was settled. `late_trades` says how many are missing |
-| `clock` | The exchange's feed never confirmed that the minute was over, so the clock closed it |
+| `clock` | The exchange's feed has not confirmed that the minute and the time for late trades are over. The clock ended it instead |
 | `unchecked` | The row was stored by a version of Flux that did not keep track |
 | `unfinished` | Its time is not over, or ended only about a minute ago. A trade that comes now still corrects it |
 
@@ -35,7 +35,7 @@ A minute goes through three stages:
 | **Closed** | when a watermark is 5 seconds past the minute's end. The candle is stored | corrects the stored candle |
 | **Settled** | when a watermark is one more minute further. Only now can the candle be `complete` | is refused, and counted on the stored candle |
 
-If the watermarks stop, the clock closes the minute 30 seconds after its end and marks it `clock`. If they come back, the mark goes away. Five minutes after its end, the clock settles it in any case. The clock is the time that Kafka put on the newest record, or the real time once the worker has read everything.
+If the watermarks stop, the clock closes the minute 30 seconds after its end and marks it `clock`. If they come back, the mark goes away. Five minutes after its end, the clock settles it in any case. A candle that the feed had closed but not settled by then also says `clock`, until a watermark comes that far. The clock is the time that Kafka put on the newest record, or the real time once the worker has read everything.
 
 ### The offset rule
 

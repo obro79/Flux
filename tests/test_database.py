@@ -278,7 +278,9 @@ def test_a_candle_is_unfinished_until_its_minute_is_settled(database):
     database.save_feed_state("kraken", 1, end, end)  # Another partition says nothing about it.
     database.save_feed_state("kraken", 0, end, end - timedelta(minutes=1))
     assert stored(database) == [(2, 0, ["unfinished"])]
-    database.save_feed_state("kraken", 0, end, end)
+    database.save_feed_state("kraken", 0, end, end)  # The clock gave up before the feed's word came far enough.
+    assert stored(database) == [(2, 0, ["clock"])]
+    database.save_feed_state("kraken", 0, end + timedelta(minutes=1), end)
     assert stored(database) == [(2, 0, [])]
     assert database.get_candles("BTC-USD", exchange="kraken")[0]["complete"] is True
 
@@ -310,6 +312,8 @@ def test_a_longer_bar_waits_for_its_end_and_knows_of_gaps_between_its_rows(datab
     database.save_feed_state("kraken", 0, START, end)  # The clock gave up on the last minute, the feed said nothing.
     assert stored(database, "5m") == [(4, 0, ["clock"])]
     database.save_feed_state("kraken", 0, end, START)
+    assert stored(database, "5m") == [(4, 0, ["clock"])]
+    database.save_feed_state("kraken", 0, end + timedelta(minutes=1), START)
     assert stored(database, "5m") == [(4, 0, [])]
     database.insert_gap("kraken", START + timedelta(minutes=7), START + timedelta(minutes=7, seconds=9))
     assert stored(database) == [(2, 0, []), (2, 0, [])]

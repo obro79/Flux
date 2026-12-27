@@ -29,6 +29,7 @@ def _judged(rows: str) -> str:
 
     It is unfinished until its minute is settled, because until then a trade can still correct it. The worker
     notes that once for all markets of an exchange, in feed_state, and does not write every candle a second time.
+    If the clock settled the minute before the feed's own word came that far, the candle has to wait for that word.
     A row that does not say which records it came from is from before anyone kept track.
     """
     return f"""
@@ -36,7 +37,8 @@ def _judged(rows: str) -> str:
         FROM (
             SELECT *, {_REASONS}
             FROM (
-                SELECT candles.*, kafka_partition IS NULL AS unchecked,
+                SELECT {_VALUES}, gap, late_trades, kafka_partition IS NULL AS unchecked,
+                       by_clock OR closed_to < timestamp + interval '2 minutes' AND settled_to > timestamp AS by_clock,
                        COALESCE(settled_to <= timestamp, kafka_partition IS NOT NULL) AS unfinished
                 FROM {rows} AS candles LEFT JOIN feed_state USING (exchange, kafka_partition)
             ) AS known
@@ -98,7 +100,8 @@ _ROLLUP = f"""
                    WHERE feed_gaps.exchange = bars.exchange
                      AND lost_from < timestamp + %(stride)s AND lost_to >= timestamp
                ) AS gap,
-               by_clock OR closed_to < timestamp + %(stride)s AND settled_to >= timestamp + %(stride)s AS by_clock,
+               by_clock OR closed_to < timestamp + %(stride)s + interval '1 minute'
+                   AND settled_to >= timestamp + %(stride)s AS by_clock,
                COALESCE(settled_to < timestamp + %(stride)s, kafka_partition IS NOT NULL) AS unfinished
         FROM bars
         LEFT JOIN feed_state USING (exchange, kafka_partition)

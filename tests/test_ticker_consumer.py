@@ -296,6 +296,25 @@ def test_restart_after_the_publishers_clock_was_set_back_still_marks_the_outage(
     asyncio.run(run())
 
 
+def test_publisher_minutes_behind_does_not_make_a_candle_complete_before_its_late_trades() -> None:
+    """The clock gives up after five minutes. The feed, four and a half minutes behind, has only just closed it."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        batches = [
+            record(trade_at("2020-01-01T00:00:10Z", trade_id="1"), 0, 0, "2020-01-01T00:04:40Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:01:05Z"), 0, 1, "2020-01-01T00:05:35Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:01:31Z"), 0, 2, "2020-01-01T00:06:01Z"),
+            record(trade_at("2020-01-01T00:00:50Z", trade_id="2"), 0, 3, "2020-01-01T00:06:02Z"),
+        ]
+        for item in batches:
+            await consumer._process_batch({TP: [item]})
+            assert not any(row["complete"] for row in db.rows), item.offset
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize("jump", [5, -2])
 def test_records_that_kafka_loses_while_the_worker_runs_mark_its_candles(jump) -> None:
     """The oldest were deleted before they were read, or the newest are gone and their offsets are used again."""
@@ -588,6 +607,11 @@ def test_event_time_is_independent_of_poll_boundaries_and_restart(split, restart
         await read(records[start:], start)
         end.return_value = {TP: consumer._offsets.processed[TP]}
         await consumer.on_batch_end()
+        await consumer.on_batch_end()
+        # The clock gave up on both minutes. The feed had not yet said that the first can get no more late trades.
+        assert not any(row["complete"] for row in db.rows)
+        next_record(consumer)
+        await feed_says(consumer, "2020-01-01T00:02:05Z")
         await consumer.on_batch_end()
         assert [(row["volume"], row["vwap"], row["complete"]) for row in db.rows] == [(2, 101, True), (1, 101, False)]
 
