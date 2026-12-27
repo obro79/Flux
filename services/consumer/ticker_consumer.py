@@ -31,6 +31,8 @@ class PartitionState:
     # Records are missing that could hold trades from before this, also of an exchange not seen so far.
     unsure_to: datetime = EPOCH
     stored_unsure_to: datetime | None = None
+    # Records are missing, and each of these exchanges has sent none since. Its gap begins here.
+    missing: dict[str, datetime] = field(default_factory=dict)
 
 
 class TickerConsumer(BaseConsumer):
@@ -94,9 +96,12 @@ class TickerConsumer(BaseConsumer):
 
     def _doubt_everyone(self, state: PartitionState, sent: datetime) -> None:
         """Records sent up to this time are gone. A valid trade is at most MAX_TRADE_SKEW ahead of its record."""
-        # That time can come from a publisher whose clock is behind. Then what the others have closed is later.
+        # That time can come from a publisher whose clock is behind. What the others have closed can be later, and
+        # the next record of each exchange will tell.
         end = max(sent, *(feed.closed_to for feed in state.feeds.values()), EPOCH) + MAX_TRADE_SKEW
-        self._gaps += [(exchange, max(state.began, feed.sure_to()), end) for exchange, feed in state.feeds.items()]
+        for exchange, feed in state.feeds.items():
+            state.missing.setdefault(exchange, max(state.began, feed.sure_to()))
+            self._gaps.append((exchange, state.missing[exchange], end))
         state.unsure_to = max(state.unsure_to, end)
 
     def _feed(self, exchange: str) -> LiveCandles:
@@ -106,17 +111,22 @@ class TickerConsumer(BaseConsumer):
             feed = state.feeds[exchange] = LiveCandles(exchange, self.grace)
             if state.unsure_to > EPOCH:
                 self._gaps.append((exchange, state.began, state.unsure_to))
+                state.missing[exchange] = state.began
+        if exchange in state.missing:
+            end = record_time(self._record.timestamp) + MAX_TRADE_SKEW
+            self._gaps.append((exchange, state.missing.pop(exchange), end))
         return feed
 
     async def process_trade(self, trade: Trade) -> None:
         result = self._feed(trade.exchange).add_trade(trade, self._record.offset)
         self._results[result] += 1
+        minute = minute_bucket(trade.time)
         if result == "accepted":
             # The candles of a minute settle together, so the first of its trades holds the offset for all.
-            self.defer_until_durable((self.current_partition, trade.exchange, minute_bucket(trade.time)))
-        if trade.time < self._partitions[self.current_partition].began:
-            # No gap here reaches back that far, so nothing is known of its minute.
-            minute = minute_bucket(trade.time)
+            self.defer_until_durable((self.current_partition, trade.exchange, minute))
+        began = self._partitions[self.current_partition].began + MAX_TRADE_SKEW
+        if trade.time < began and minute < minute_bucket(began):
+            # The partition began after this minute. If the topic had others before, its trades can be in one of them.
             if (gap := (trade.exchange, minute, minute)) not in self._gaps:
                 self._gaps.append(gap)
 

@@ -424,6 +424,48 @@ def test_records_that_kafka_loses_while_the_worker_runs_mark_its_candles(jump) -
     asyncio.run(run())
 
 
+def test_lost_records_mark_a_minute_when_the_worker_restarts_before_its_exchange_speaks_again() -> None:
+    """The commit is then past the hole, so the next worker cannot see it."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        closing = record(Watermark(exchange="coinbase", through="2020-01-01T00:10:06Z"), 0, 0, "2020-01-01T00:10:06Z")
+        behind = record(Watermark(exchange="kraken", through="2020-01-01T00:01:00Z"), 0, 5, "2020-01-01T00:01:00Z")
+        await consumer._process_batch({TP: [closing]})
+        await consumer._process_batch({TP: [behind]})
+        consumer.consumer.commit.assert_awaited_with({TP: 6})
+        consumer = starting_worker(db)
+        consumer.consumer.committed.return_value = 6
+        rest = [
+            record(trade_at("2020-01-01T00:10:50Z"), 0, 6, "2020-01-01T00:10:50Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:12:06Z"), 0, 7, "2020-01-01T00:12:06Z"),
+        ]
+        await consumer._process_batch({TP: rest})
+        assert marked(db) == [10]
+
+    asyncio.run(run())
+
+
+def test_late_trade_in_a_new_partition_is_not_a_whole_candle() -> None:
+    """The other trades of its minute are in the old partition, whose worker can be behind."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        lost = ConnectionLost(exchange="coinbase", start="2020-01-01T00:08:01Z", end="2020-01-01T00:09:01Z")
+        batch = [
+            record(lost, 0, 0, "2020-01-01T00:09:01Z"),
+            record(trade_at("2020-01-01T00:05:10Z"), 0, 1, "2020-01-01T00:09:02Z"),
+            record(trade_at("2020-01-01T00:10:10Z"), 0, 2, "2020-01-01T00:10:11Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:12:06Z"), 0, 3, "2020-01-01T00:12:06Z"),
+        ]
+        await consumer._process_batch({TP: batch})
+        assert marked(db) == [5]
+
+    asyncio.run(run())
+
+
 def test_lost_records_also_mark_an_exchange_that_comes_only_later() -> None:
     """Nobody knows whose trades were in them, so the first minutes of a new exchange are in doubt too."""
 
@@ -457,7 +499,8 @@ def test_a_minute_closes_when_the_watermark_is_the_grace_period_past_its_end() -
     asyncio.run(run())
 
 
-def test_lost_records_mark_a_minute_when_the_next_one_has_a_clock_that_is_behind() -> None:
+@pytest.mark.parametrize("closed", [1, 2])
+def test_lost_records_mark_a_minute_when_the_next_one_has_a_clock_that_is_behind(closed) -> None:
     """How long records were lost for is known only from the time on the next one, and it is of another exchange."""
 
     async def run():
@@ -467,7 +510,7 @@ def test_lost_records_mark_a_minute_when_the_next_one_has_a_clock_that_is_behind
             record(trade_at("2020-01-01T00:10:01Z"), 0, 0, "2020-01-01T00:10:01Z"),
             record(Watermark(exchange="coinbase", through="2020-01-01T00:10:06Z"), 0, 1, "2020-01-01T00:10:06Z"),
         ]
-        await consumer._process_batch({TP: before})
+        await consumer._process_batch({TP: before[:closed]})
         after = [
             record(trade_at("2020-01-01T00:10:20Z", exchange="kraken"), 0, 5, "2020-01-01T00:01:00Z"),
             record(Watermark(exchange="coinbase", through="2020-01-01T00:12:06Z"), 0, 6, "2020-01-01T00:12:06Z"),
