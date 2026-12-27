@@ -26,7 +26,7 @@ from uuid import uuid4
 import psycopg2
 from aiokafka import TopicPartition
 from psycopg2.extensions import make_dsn
-from tenacity import RetryError, wait_none
+from tenacity import RetryError
 
 from services.consumer import ticker_consumer
 from services.consumer.base_consumer import MAX_TRADE_SKEW, BaseConsumer
@@ -475,7 +475,7 @@ class Run:
                         break  # Stopped, or the partition was given to another worker, between two batches.
                     everything = worker.places == [len(log) for log in self.world.log]
                     finished = everything and self.now > self.world.end + 1000
-            except (Killed, RetryError):
+            except (Killed, RetryError, psycopg2.OperationalError):
                 self.stats["kills"] += 1
                 self.check()
                 if hasattr(self.table, "get_candles"):
@@ -670,11 +670,7 @@ class RealTable(Database):
 def try_seed(seed, table):
     """Play one run. Returns its statistics, or raises AssertionError with the seed."""
     try:
-        with (
-            patch.object(ticker_consumer, "datetime", FakeClock),
-            patch.object(TickerConsumer._write.retry, "wait", wait_none()),
-            patch.object(TickerConsumer._load_feed_state.retry, "wait", wait_none()),
-        ):
+        with patch.object(ticker_consumer, "datetime", FakeClock), patch("tenacity.nap.time.sleep"):
             return Run(seed, table).execute()
     except Wrong as wrong:
         raise AssertionError(*wrong.args) from wrong
