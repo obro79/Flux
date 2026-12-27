@@ -62,7 +62,9 @@ class BaseExchange(ABC):
         self.joined_late = False  # One of them was confirmed after all.
         self.retry_delay = 1
         self._clocks = datetime.now(UTC), monotonic()
-        self.clock_jumped = False  # Since the last lost connection in Kafka.
+        self.partitions: int | None = None
+        # The next lost connection must also cover the last minute before it, whose late trades are still to come.
+        self.reach_back = False
         self._socket: websockets.ClientConnection | None = None
         self._waiting_for_frame = asyncio.Event()
 
@@ -155,7 +157,7 @@ class BaseExchange(ABC):
         self._clocks = time, steady
         if abs((time - time_before).total_seconds() - (steady - steady_before)) > CLOCK_JUMP_SECONDS:
             logger.warning("%s: the clock was set from %s to %s", self.name, time_before, time)
-            self.clock_jumped = True
+            self.reach_back = True  # A clock that jumps ahead settles minutes too early.
         return time
 
     async def _received_through(self) -> datetime | None:
@@ -191,11 +193,10 @@ class BaseExchange(ABC):
         start = self.through
         if start is not None:
             end = max(end, start)  # The clock can be set back.
-            if self.clock_jumped:
-                # A clock that jumps ahead also settles the last minutes before their late trades have come.
+            if self.reach_back:
                 start -= timedelta(minutes=1)
         await self._send_state(producer, ConnectionLost(exchange=self.name, start=start, end=end))
-        self.clock_jumped = False
+        self.reach_back = False
 
     async def _publish_state(self, producer: AIOKafkaProducer) -> None:
         """Tell the readers of the topic, about every second, how far this feed is complete.
@@ -218,11 +219,16 @@ class BaseExchange(ABC):
                 lost = True
                 await self._send_lost(producer, self._now())
                 continue
+            partitions = len(await producer.partitions_for(TOPIC))
+            if self.partitions not in (None, partitions):
+                logger.warning("%s: %s has %d partitions now, not %d", self.name, TOPIC, partitions, self.partitions)
+                self.reach_back = True  # Markets move to other partitions, and a minute can have trades in two.
+            self.partitions = partitions
             if self.joined_late:
                 # Its trades begin in the middle of a minute. That can be after `through`, so ask again first.
                 self.joined_late, lost = False, True
                 continue
-            if lost or self.clock_jumped:
+            if lost or self.reach_back:
                 await self._send_lost(producer, through)
                 lost = False
             if self.through is None or through > self.through:

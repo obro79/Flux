@@ -112,7 +112,7 @@ A mark can also be **too careful**:
 - One unreadable record marks every minute that is not settled, and five more. A lost connection marks all products of its exchange, and so does a market that the exchange confirms only after half a minute.
 - A repeat of a trade that comes after its minute is settled counts as late, because the IDs are forgotten by then.
 - The demo publisher sends no watermarks, so its candles are always marked `clock`.
-- If the topic gets more partitions while a minute is open, its trades can end up in two of them. That minute is marked. Flux never does this by itself. [How to do it by hand](OPERATIONS.md#more-partitions).
+- If the topic gets more partitions while a minute is open, its trades can end up in two of them. The ingestion process marks that minute and the one before it. Flux never does this by itself. [How to do it by hand](OPERATIONS.md#more-partitions).
 
 Missed trades are not fetched later. Kafka must still hold the offsets that a worker goes back to. If it does not, the candles that could be affected are marked `gap`, also when a worker that is running has fallen that far behind.
 

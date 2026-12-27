@@ -36,10 +36,11 @@ def trade(number, symbol="BTC/USD"):
 
 
 class Topic:
-    """One partition. Nothing is confirmed while `up` is cleared. `refuse` picks payloads that fail for good."""
+    """One list for all partitions. Nothing is confirmed while `up` is cleared. `refuse` picks what fails for good."""
 
     def __init__(self):
         self.records = []
+        self.partitions = {0}
         self.up = asyncio.Event()
         self.up.set()
         self.refuse = lambda payload: False
@@ -48,7 +49,7 @@ class Topic:
 
     def producer(self, **_):
         producer = AsyncMock()
-        producer.partitions_for.return_value = {0}
+        producer.partitions_for.side_effect = lambda _: self.partitions
         sends = set()
 
         async def send(topic, payload, key, partition=0):
@@ -252,6 +253,29 @@ def test_a_clock_that_is_set_while_the_connection_lasts_is_a_gap(monkeypatch, ho
         # Minutes that a late trade could still correct are settled too early as well.
         assert lost.start == last - timedelta(minutes=1)
         assert lost.end >= last + max(timedelta(hours=hours), timedelta(0))
+
+    asyncio.run(run())
+
+
+def test_partitions_added_while_the_connection_lasts_are_a_gap(monkeypatch):
+    """Some markets move to another partition. Two workers then each have a part of the minute, and neither knows."""
+
+    async def exchange(socket):
+        for ack in ACKS:
+            await socket.send(ack)
+        await socket.wait_closed()
+
+    async def run():
+        async with running(monkeypatch, exchange) as (_, topic, _):
+            await until(lambda: len(topic.of(Watermark)) >= 2)
+            topic.partitions = {0, 1}
+            await until(lambda: len(topic.of(ConnectionLost)) >= 2)
+            await asyncio.sleep(0.2)
+        # Once is enough for each of the two.
+        first, second = topic.of(ConnectionLost)[1:]
+        assert first == second
+        before = topic.records[topic.records.index(first) - 1]
+        assert first.start == before.through - timedelta(minutes=1)
 
     asyncio.run(run())
 
