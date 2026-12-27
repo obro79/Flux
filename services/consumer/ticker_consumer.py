@@ -17,6 +17,7 @@ from services.utils import retry_policy
 
 # feed_state has one row for the partition itself, under a name that no exchange can have.
 PARTITION = ""
+LATEST = datetime.max.replace(tzinfo=timezone.utc) - timedelta(days=1)
 EXCHANGE_NAME = TypeAdapter(Identifier)
 
 
@@ -120,22 +121,25 @@ class TickerConsumer(BaseConsumer):
 
     async def process_feed_state(self, state: FeedState) -> None:
         feed = self._feed(state.exchange)
-        # The publisher cannot speak about later than now. The limits also keep date arithmetic in range.
+        # The limits also keep date arithmetic in range.
         sent = record_time(self._record.timestamp)
         if isinstance(state, Watermark):
+            # The publisher cannot speak about later than now.
             feed.watermark(max(EPOCH, min(state.through, sent)))
             return
         # A trade's clock and the publisher's can differ by the grace period, so widen the gap by it.
-        end = max(EPOCH, min(state.end, sent))
+        end = max(EPOCH, min(state.end, LATEST))
+        now = min(end, sent)
         start = feed.last_word()
         if state.start is not None:
             start = max(EPOCH, min(state.start, sent)) - feed.grace
-        if feed.last_word() + feed.grace > end:
-            # The last watermark is later than this: the publisher's clock was ahead and has been corrected.
+        if max(feed.last_word() + feed.grace, end - feed.grace) > now:
+            # The last watermark is later than now: the publisher's clock was ahead and has been corrected.
             # The outage was then shorter than the error, and more than five minutes is not allowed.
-            start = min(start, end - MAX_TRADE_SKEW - feed.grace)
-            # The minutes up to that watermark are closed already, and their trades are still to come. If this
-            # worker has not read one, an earlier worker has read on from here, and its watermark is no error.
+            start = min(start, now - MAX_TRADE_SKEW - feed.grace)
+            # The minutes up to that watermark are closed already, and their trades are still to come. A publisher
+            # that was not restarted ends the outage there. Otherwise only a worker that has read the watermark
+            # knows: what an earlier worker has stored can also come from records after this one.
             end = max(end, feed.told or end)
         began = self._partitions[self.current_partition].began
         self._gaps.append((state.exchange, max(began, start), end + feed.grace))

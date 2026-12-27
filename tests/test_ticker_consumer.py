@@ -316,6 +316,27 @@ def test_clock_set_back_marks_the_minutes_that_it_had_already_closed() -> None:
     asyncio.run(run())
 
 
+def test_clock_set_back_marks_those_minutes_also_after_a_restart() -> None:
+    """Only the worker before this one read the wrong watermark. The lost connection says how far it went."""
+
+    async def run():
+        db = FakeDatabase()
+        db.save_feed_state("", 0, *[datetime(2020, 1, 1, tzinfo=timezone.utc)] * 2)
+        db.save_feed_state("coinbase", 0, *[datetime(2020, 1, 1, 0, m, tzinfo=timezone.utc) for m in (10, 9)])
+        consumer = starting_worker(db)
+        consumer.consumer.committed.return_value = 7
+        lost = ConnectionLost(exchange="coinbase", start="2020-01-01T00:09:30Z", end="2020-01-01T00:10:30Z")
+        batch = [record(lost, 0, 7, "2020-01-01T00:01:00Z")]
+        for offset, minute in ((8, 0), (9, 5), (10, 8)):
+            batch.append(record(trade_at(f"2020-01-01T00:0{minute}:10Z"), 0, offset, f"2020-01-01T00:0{minute}:11Z"))
+        await consumer._process_batch({TP: batch})
+        assert marked(db) == [0, 5, 8]
+        far = ConnectionLost(exchange="coinbase", start=None, end="9999-12-31T23:59:59-01:00")
+        await consumer._process_batch({TP: [record(far, 0, 11, "2020-01-01T00:09:12Z")]})
+
+    asyncio.run(run())
+
+
 def test_records_read_again_do_not_look_like_a_clock_that_was_set_back() -> None:
     """The worker before this one had read on, so what it closed is later than the lost connection."""
 
