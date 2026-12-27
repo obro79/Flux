@@ -349,6 +349,30 @@ def test_clock_set_back_marks_the_minutes_that_it_had_already_closed() -> None:
     asyncio.run(run())
 
 
+def test_word_of_a_second_publisher_does_not_hide_how_far_a_wrong_clock_went() -> None:
+    """One publisher was ten minutes ahead and is gone. The other one is right, so its next watermark is an earlier one.
+
+    Trades of those ten minutes still find them settled, and the lost connection that follows has to say so.
+    """
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        lost = ConnectionLost(exchange="coinbase", start="2020-01-01T00:01:01Z", end="2020-01-01T00:01:20Z")
+        batches = [
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:10:30Z"), 0, 0, "2020-01-01T00:10:30Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:01:01Z"), 0, 1, "2020-01-01T00:01:01Z"),
+            record(lost, 0, 2, "2020-01-01T00:01:20Z"),
+            record(trade_at("2020-01-01T00:07:10Z"), 0, 3, "2020-01-01T00:07:11Z"),
+        ]
+        for item in batches:
+            await consumer._process_batch({TP: [item]})
+        [candle] = db.rows
+        assert candle["gap"] and not candle["complete"]
+
+    asyncio.run(run())
+
+
 def test_clock_set_back_marks_those_minutes_also_after_a_restart() -> None:
     """Only the worker before this one read the wrong watermark. The lost connection says how far it went."""
 
@@ -739,6 +763,33 @@ def test_the_clock_settles_a_minute_only_five_minutes_after_its_end() -> None:
             assert (candle["trades"], candle["late_trades"]) == (2, 1)
 
     asyncio.run(run())
+
+
+def test_candle_made_only_of_late_trades_waits_for_the_word_of_the_feed() -> None:
+    """The clock settled its minute. Another trade can still be on its way until the feed says that none is."""
+
+    async def run(second_trade):
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        batches = [
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:00:01Z"), 0, 0, "2020-01-01T00:00:01Z"),
+            record(trade_at("2020-01-01T00:07:00Z", exchange="kraken"), 0, 1, "2020-01-01T00:07:00Z"),
+            record(trade_at("2020-01-01T00:00:10Z", trade_id="1"), 0, 2, "2020-01-01T00:07:01Z"),
+        ]
+        if second_trade:
+            batches.append(record(trade_at("2020-01-01T00:00:20Z", trade_id="2"), 0, 3, "2020-01-01T00:07:02Z"))
+        for item in batches:
+            await consumer._process_batch({TP: [item]})
+            assert not any(row["complete"] for row in db.rows)
+        word = Watermark(exchange="coinbase", through="2020-01-01T00:07:03Z")
+        await consumer._process_batch({TP: [record(word, 0, len(batches), "2020-01-01T00:07:03Z")]})
+        [candle] = [row for row in db.rows if row["exchange"] == "coinbase"]
+        # Everything that the feed had is read now, so the candle is whole or knows what it lacks.
+        assert (candle["trades"], candle["late_trades"]) == (1, int(second_trade))
+        assert candle["complete"] == (not second_trade)
+
+    asyncio.run(run(False))
+    asyncio.run(run(True))
 
 
 def test_watermark_ahead_of_its_own_record_does_not_close_the_future() -> None:

@@ -190,7 +190,7 @@ class TickerConsumer(BaseConsumer):
             for feed in state.feeds.values():
                 closed_to, settled_to = feed.bounds(state.clock)
                 candles += feed.due(state.clock, number, position)
-                late += feed.late(number, position, closed_to)
+                late += feed.late(number, position)
                 if (closed_to, settled_to) != (feed.closed_to, feed.settled_to):
                     bounds.append((feed.exchange, number, closed_to, settled_to))
                 moved.append((partition, feed, closed_to, settled_to))

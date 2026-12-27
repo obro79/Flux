@@ -237,27 +237,29 @@ class LiveCandles:
                 for product in sorted(minute.unsaved):
                     candle = minute.candles[product]
                     self.corrections += candle.stored
-                    by_the_clock = minute.closed_by == "clock"
-                    rows.append(self._row(product, start, candle, partition, next_offset, by_clock=by_the_clock))
+                    row = self._row(product, start, candle, partition, next_offset)
+                    rows.append({**row, "by_clock": minute.closed_by == "clock"})
         return rows
 
-    def late(self, partition: int, next_offset: int, closed_to: datetime) -> list[tuple[dict[str, object], list[int]]]:
-        """Refused trades by candle: the candle they make alone, and the offset of each."""
+    def late(self, partition: int, next_offset: int) -> list[tuple[dict[str, object], list[int]]]:
+        """Refused trades by candle: the candle they make alone, and the offset of each.
+
+        It does not say if the clock settled the minute. feed_state says so until the feed has confirmed it.
+        """
         rows = []
         for (product, start), trades in self.refused.items():
             alone = LiveCandle(trades[0][1])
             offsets = [offset for trade, offset in trades if alone.trades.add_trade(trade) == "accepted"]
-            row = self._row(product, start, alone, partition, next_offset, by_clock=start >= closed_to)
+            row = self._row(product, start, alone, partition, next_offset)
             rows.append((row, offsets))
         return rows
 
-    def _row(self, product: str, start: datetime, candle: LiveCandle, partition: int, next_offset: int, *, by_clock):
+    def _row(self, product: str, start: datetime, candle: LiveCandle, partition: int, next_offset: int) -> dict:
         return {
             "exchange": self.exchange,
             "product_id": product,
             "timestamp": start,
             **candle.trades.to_dict(),
-            "by_clock": by_clock,
             "kafka_partition": partition,
             "first_offset": candle.first_offset,
             "next_offset": next_offset,
