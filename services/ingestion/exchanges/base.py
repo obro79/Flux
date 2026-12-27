@@ -7,7 +7,8 @@ from abc import ABC, abstractmethod
 from collections import defaultdict
 from collections.abc import AsyncGenerator, Collection, Iterable, Iterator
 from contextlib import aclosing
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from time import monotonic
 from typing import Any
 
 import websockets
@@ -30,6 +31,7 @@ PRODUCER_STOP_SECONDS = 5
 PRODUCER_BATCH_BYTES = 512 * 1024
 WATERMARK_SECONDS = 1
 SUBSCRIBE_SECONDS = 30
+CLOCK_JUMP_SECONDS = 1
 
 
 def live_trades(message: MarketTradeMessage) -> Iterator[Trade]:
@@ -59,6 +61,8 @@ class BaseExchange(ABC):
         self.given_up: set[str] = set()  # Not confirmed in time. The feed counts as complete without them.
         self.joined_late = False  # One of them was confirmed after all.
         self.retry_delay = 1
+        self._clocks = datetime.now(UTC), monotonic()
+        self.clock_jumped = False  # Since the last lost connection in Kafka.
         self._socket: websockets.ClientConnection | None = None
         self._waiting_for_frame = asyncio.Event()
 
@@ -145,6 +149,15 @@ class BaseExchange(ABC):
                 self._socket = None
                 self.connected.set_function(lambda: 0)
 
+    def _now(self) -> datetime:
+        """The time for a word about the feed. Notices if the clock was set since the last one."""
+        (time_before, steady_before), (time, steady) = self._clocks, (datetime.now(UTC), monotonic())
+        self._clocks = time, steady
+        if abs((time - time_before).total_seconds() - (steady - steady_before)) > CLOCK_JUMP_SECONDS:
+            logger.warning("%s: the clock was set from %s to %s", self.name, time_before, time)
+            self.clock_jumped = True
+        return time
+
     async def _received_through(self) -> datetime | None:
         """A time up to which every trade the exchange sent is published. None if the feed is not complete.
 
@@ -154,7 +167,7 @@ class BaseExchange(ABC):
         """
         if not self.complete():
             return None
-        asked = datetime.now(UTC)
+        asked = self._now()
         answer = await self._socket.ping()
         await answer
         # Trades from before the answer can still wait in the socket's queue. The reader
@@ -175,9 +188,14 @@ class BaseExchange(ABC):
         await self.sends.confirmed()
 
     async def _send_lost(self, producer: AIOKafkaProducer, end: datetime) -> None:
-        if self.through is not None:
-            end = max(end, self.through)  # The clock can be set back.
-        await self._send_state(producer, ConnectionLost(exchange=self.name, start=self.through, end=end))
+        start = self.through
+        if start is not None:
+            end = max(end, start)  # The clock can be set back.
+            if self.clock_jumped:
+                # A clock that jumps ahead also settles the last minutes before their late trades have come.
+                start -= timedelta(minutes=1)
+        await self._send_state(producer, ConnectionLost(exchange=self.name, start=start, end=end))
+        self.clock_jumped = False
 
     async def _publish_state(self, producer: AIOKafkaProducer) -> None:
         """Tell the readers of the topic, about every second, how far this feed is complete.
@@ -198,13 +216,13 @@ class BaseExchange(ABC):
                 return  # The reader sees it too, once it has published what it still holds.
             if through is None:
                 lost = True
-                await self._send_lost(producer, datetime.now(UTC))
+                await self._send_lost(producer, self._now())
                 continue
             if self.joined_late:
                 # Its trades begin in the middle of a minute. That can be after `through`, so ask again first.
                 self.joined_late, lost = False, True
                 continue
-            if lost:
+            if lost or self.clock_jumped:
                 await self._send_lost(producer, through)
                 lost = False
             if self.through is None or through > self.through:
@@ -236,7 +254,7 @@ class BaseExchange(ABC):
                 await asyncio.gather(*tasks, return_exceptions=True)
         except (OSError, WebSocketException):
             # Only the exchange is gone. Kafka still gets what we have, however long that takes.
-            await self._send_lost(producer, datetime.now(UTC))
+            await self._send_lost(producer, self._now())
             raise
         except KafkaError as error:
             logger.error("%s: a send to Kafka failed for good, trades are missing: %r", self.name, error)

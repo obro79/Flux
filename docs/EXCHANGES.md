@@ -50,6 +50,7 @@ Two small records go into `market_trades` between the trades, once for every par
 
 - A connection counts as complete when the exchange has confirmed all 12 subscriptions. If one is still missing after 30 seconds, that is logged as an error and the feed counts as complete without it. If it is confirmed after all, that is a gap for the whole exchange, because its trades then begin in the middle of a minute.
 - Bitfinex sends nothing useful during its maintenance, so that is a gap too.
+- If the clock here is set by more than a second while the process runs, that is written as a lost connection from one minute before the last watermark to the new time. After a clock was set back there are no watermarks until it has passed the last one.
 - **`through` is the time here, not a trade time.** An exchange needs a moment to publish a trade, and one that answers pings at its edge can hide a delay behind it. Allow a grace period.
 - A trade that arrived but could not be read is not in the topic. It is counted in `ingestion_rejected_trades_total` or `ingestion_invalid_frames_total`, and does not make a gap.
 - The ping needs no new permission: the WebSocket library already sent one every 20 seconds. One a second has not been tried on the live exchanges yet.

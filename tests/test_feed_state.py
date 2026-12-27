@@ -219,6 +219,43 @@ def test_a_lost_connection_is_reported_from_the_last_watermark_to_the_next(monke
     asyncio.run(run())
 
 
+@pytest.mark.parametrize("hours", [1, -1])
+def test_a_clock_that_is_set_while_the_connection_lasts_is_a_gap(monkeypatch, hours):
+    """Trades keep their right time. So minutes would close too early, or a word from before would be wrong."""
+
+    class Clock(datetime):
+        ahead = timedelta(0)
+
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.now(tz) + cls.ahead
+
+    async def exchange(socket):
+        for ack in ACKS:
+            await socket.send(ack)
+        await socket.wait_closed()
+
+    async def run():
+        monkeypatch.setattr(base, "datetime", Clock)
+        async with running(monkeypatch, exchange) as (venue, topic, _):
+            await until(lambda: len(topic.of(Watermark)) >= 2)
+            assert len(topic.of(ConnectionLost)) == 1
+            Clock.ahead = timedelta(hours=hours)
+            await until(lambda: len(topic.of(ConnectionLost)) == 2)
+            count = len(topic.records)
+            await asyncio.sleep(0.2)
+            assert len(topic.of(ConnectionLost)) == 2  # Once is enough.
+            # A clock that was set back says nothing until it is past its last word.
+            assert (len(topic.records) > count) == (hours > 0)
+        place = topic.records.index(topic.of(ConnectionLost)[1])
+        last, lost = topic.records[place - 1].through, topic.records[place]
+        # Minutes that a late trade could still correct are settled too early as well.
+        assert lost.start == last - timedelta(minutes=1)
+        assert lost.end >= last + max(timedelta(hours=hours), timedelta(0))
+
+    asyncio.run(run())
+
+
 def test_a_refused_trade_ends_the_connection_and_stays_inside_the_reported_gap(monkeypatch, caplog):
     connections = []
 
