@@ -23,7 +23,7 @@ EXCHANGE_NAME = TypeAdapter(Identifier)
 @dataclass(slots=True)
 class PartitionState:
     feeds: dict[str, LiveCandles] = field(default_factory=dict)
-    clock: datetime = EPOCH  # The newest time Kafka has put on a record, or the real time once all are read.
+    clock: datetime = EPOCH  # The newest time on a Kafka record, or the real time once all are read.
     # No record in it can hold a trade from before this. A topic can get more partitions, and what goes missing
     # in a new one must not put the whole history of an exchange in doubt.
     began: datetime = EPOCH

@@ -40,7 +40,7 @@ Check that a liquid market's candle timestamps advance after a full minute plus 
 
 The candle worker adds the columns and two small tables when it starts. Stop the old candle worker first. The API needs the new columns, so start the worker before it, as Compose does.
 
-- The first start builds an index. Writers wait for it, a few seconds for each few million rows. Readers do not.
+- The first start builds an index. Writers wait for it, longer the more rows there are. Readers wait only for the short step before it, which adds the columns.
 - Rows from before the upgrade are not complete and get the reason `unchecked`. No later write changes them.
 - The first minutes after the upgrade are marked `gap`, about five after the first record that the new worker reads. The old worker did not note what it had stored.
 - An old worker must not run next to a new one. It would store candles that nothing may replace.

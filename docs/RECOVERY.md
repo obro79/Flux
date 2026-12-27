@@ -58,11 +58,11 @@ uv run python -m scripts.recovery_smoke \
   --database-url postgresql://flux@127.0.0.1:15432/postgres
 ```
 
-It takes about ten seconds. Every worker has the same name, so Kafka gives it the partition of the killed one at once. A failed check exits with an error. [CI](../.github/workflows/ci.yml) runs it on every change.
+It takes about ten seconds. Every worker has the same name, so Kafka gives it the partition of the killed one at once. A failed check exits with an error. [CI](../.github/workflows/ci.yml) runs it on pull requests and on every push to `main`.
 
 ## What it does not test
 
 A Kafka or database failure, two workers sharing the work, more than one market, or the exchange connections. Two other tests cover part of that:
 
 - [Several workers](../tests/test_worker_group.py) share 48 markets on a real Kafka while one joins, two are killed and one is stopped.
-- The [random test](../scripts/random_candles.py) has several exchanges, markets and partitions, and a second worker that takes over from a paused one, with a fake Kafka.
+- The [random test](../scripts/random_candles.py) has several exchanges, markets and partitions, and a second worker that takes over from a paused one, with a fake Kafka. Its database fails too, and records are deleted from its Kafka.

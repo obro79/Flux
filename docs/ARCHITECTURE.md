@@ -2,7 +2,7 @@
 
 Trades from four exchanges go into one Kafka topic. Three groups of workers read that topic separately: one builds candles for PostgreSQL, one keeps the last price in Redis, one keeps indicators in Redis. FastAPI reads both stores.
 
-The part worth your time is the first section: how the candle worker survives a crash, corrects a candle and still never stores a wrong one without saying so.
+The part worth your time is the first section: how the candle worker survives a crash, corrects a candle and marks one that can be wrong. It has [exceptions](#what-this-does-not-protect), and they are listed.
 
 ## Every candle is right, or says that it may not be
 
@@ -22,7 +22,7 @@ A candle can lack trades. The connection to the exchange was lost, or a trade ca
 
 The ingestion process puts two more kinds of record into the topic, [between the trades](../services/market_data/models.py):
 
-- A **watermark**: every trade up to time T is before this record.
+- A **watermark**: every trade that the exchange had sent on this connection by time T is before this record.
 - A **lost connection**, from A to B. After a restart of the ingestion process A is unknown, and the last watermark takes its place.
 
 Each exchange closes its own minutes with its own watermarks. An exchange whose clock runs ahead no longer closes minutes for the others.
@@ -35,7 +35,7 @@ A minute goes through three stages:
 | **Closed** | when a watermark is 5 seconds past the minute's end. The candle is stored | corrects the stored candle |
 | **Settled** | when a watermark is one more minute further. Only now can the candle be `complete` | is refused, and counted on the stored candle |
 
-If the watermarks stop, the clock closes the minute 30 seconds after its end and marks it `clock`. If they come back, the mark goes away. Five minutes after its end, the clock settles it in any case. A candle that the feed had closed but not settled by then also says `clock`, until a watermark comes that far. The clock is the time that Kafka put on the newest record, or the real time once the worker has read everything.
+If the watermarks stop, the clock closes the minute 30 seconds after its end and marks it `clock`. If they come back, the mark goes away. Five minutes after its end, the clock settles it in any case. A candle that the feed had closed but not settled by then also says `clock`, until a watermark comes that far. The clock is the time on the newest Kafka record, which the publisher puts there, or the real time once the worker has read everything.
 
 ### The offset rule
 
@@ -92,7 +92,7 @@ Now stop the worker at the worst moments:
 
 - [One test](../tests/test_ticker_consumer.py) runs this example and kills the worker at every record: before the write, before the commit and after it.
 - [The crash test](RECOVERY.md) kills a real worker with SIGKILL nine times against a real Kafka and PostgreSQL, also after the commit. [CI](../.github/workflows/ci.yml) repeats it.
-- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable records, records that Kafka deletes before they are read, wrong clocks and a topic that gets a second partition. It kills and pauses workers between any two steps, and lets a paused one go on writing after another took over. After every step it compares each candle that claims to be complete with one made from the full list of trades. It leaves out only a trade that came after its minute was settled and that the worker has not read yet. In [20,000 runs](results/random-candles.json) on a real PostgreSQL, with 30,097 kills, 21,795 of 186,989 candles were wrong. All of them said so.
+- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable records, records that Kafka deletes although they are still needed, clocks that are wrong or are set, two publishers at once, one that dies between two sends and a topic that gets a second partition. It kills and pauses workers between any two steps, lets a paused one go on writing after another took over, and lets the database fail. After every batch and every kill it compares each candle that claims to be complete with one made from the full list of trades. It makes no trade that is both late and lost, because of [the limits below](#what-this-does-not-protect), and it lets a candle lack a trade that came after its minute was settled until the worker has read it. In [20,000 runs](results/random-candles.json) on December 26, with 30,097 kills, 21,795 of 186,989 candles were wrong. All of them said so. That was before the test had two publishers, clocks that are set and a database that fails.
 
 ## What this does not protect
 
@@ -103,7 +103,7 @@ A candle can be wrong **without a mark** in these cases:
 - **The ingestion process rejects a trade** because a field is invalid. It counts this in its metrics, but not on the candle.
 - **A trade that was both late and lost.** A gap marks the minutes in which the connection was down, not earlier ones whose trades were still on their way. The same holds, until it arrives, for a late trade that a stuck ingestion process still has while a second one already sends watermarks.
 - **PostgreSQL goes back in time**, from a backup or by a failover that lost rows, while Kafka's commit stays. Move the group's offset back to before the backup, or the rows in between stay missing and the minute at the edge can be partial. The same holds for moving offsets by hand and for a topic that was deleted and made again.
-- **Kafka loses records that it had confirmed**, for example when the only broker's host loses power. New records then get the same offsets. A running worker notices that the offsets went back and marks its candles. One that starts afterwards does not.
+- **Kafka loses records that it had confirmed**, for example when the only broker's host loses power. New records then get the same offsets. A running worker notices if it asks Kafka before new records have reached its old position, and marks its candles. If it asks later, or starts afterwards, it does not.
 
 A minute **without a row** had no trades, or none arrived. `feed_gaps` has the times of all lost connections. Longer bars look there, so a lost minute inside them is marked. The one-minute route shows only the rows that exist.
 

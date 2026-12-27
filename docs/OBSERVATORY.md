@@ -4,7 +4,7 @@
 
 ## What a run is
 
-Each session restores a dependency and code snapshot into a disposable Vercel Sandbox VM. It starts a fresh Apache Kafka 4.2.2 broker, PostgreSQL, Redis, FastAPI, the exchange adapters and three consumer processes (candles, quotes, indicators). No trades, offsets or database contents carry over. The single broker has one partition and one replica. The indicator engine uses the Python implementation, and the [Rust benchmarks](INDICATORS.md#optional-rust-acceleration) were measured separately.
+Each session restores a dependency and code snapshot into a disposable Vercel Sandbox VM. It starts a fresh Apache Kafka 4.2.2 broker, PostgreSQL, Redis, FastAPI, the exchange adapters and three consumer processes (candles, quotes, indicators). The snapshot is older than this repository's newest code: its candles do not say yet whether they are complete. No trades, offsets or database contents carry over. The single broker has one partition and one replica. The indicator engine uses the Python implementation, and the [Rust benchmarks](INDICATORS.md#optional-rust-acceleration) were measured separately.
 
 ## Isolation
 
