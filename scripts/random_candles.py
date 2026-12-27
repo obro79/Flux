@@ -127,7 +127,11 @@ class FakeTable:
 class World:
     """The trades of one run, and the Kafka log they led to.
 
-    trades[(exchange, product, minute)][id] = (time, price, size, partition, offset or None if it never got there)
+    trades[(exchange, product, minute)][id] = [
+        the trade,
+        its partition and offset, or None if it was lost or refused,
+        its partition and offset if it came only after its minute was settled, else None,
+    ]
     """
 
     def __init__(self, seed):
@@ -311,14 +315,20 @@ class World:
             minute = what.time.replace(second=0, microsecond=0)
             entry = self.trades[exchange, what.product_id, minute][what.trade_id]
             # A trade too far ahead of its record is refused, as if it was unreadable.
-            if entry[1] is None and what.time <= at(self.wall(exchange, sent)) + MAX_TRADE_SKEW:
-                entry[1] = partition, len(self.log[partition])
+            refused = what.time > at(self.wall(exchange, sent)) + MAX_TRADE_SKEW
+            if entry[1] is None and entry[2] is None:
+                place = partition, len(self.log[partition])
+                entry[1] = None if refused else place
                 # Did this trade come only after its minute was settled?
                 # In a topic that grows it can go to the other partition, whose worker cannot correct the candle.
                 settles = minute + timedelta(seconds=(120 if self.grows is None else 60) + GRACE)
                 # Only the exchange can break this promise. If the publisher was slow, it has not promised yet.
+                # A second publisher speaks for both, and knows of no late trade that the slow one still holds.
                 came = at(self.arrives[exchange, what.trade_id])
-                entry[2] = told.get(exchange, START) >= settles and came >= settles - timedelta(seconds=GRACE)
+                grace = timedelta(seconds=GRACE)
+                due = what.time + grace if "twin" in self.trouble else settles - grace
+                late = came >= due and told.get(exchange, START) >= settles
+                entry[2] = place if late else None
             targets = [partition]
         elif isinstance(what, str):
             targets, value = (
@@ -499,8 +509,8 @@ class Run:
         if cut <= max(self.first[number], self.committed.get(number, 0)) or self.given[number] != self.done[number]:
             return
         for trades in self.world.trades.values():
-            for tid, (_, place, broken_promise) in list(trades.items()):
-                if broken_promise and place[0] == number and self.done[number] <= place[1] < cut:
+            for tid, (*_, late) in list(trades.items()):
+                if late and late[0] == number and self.done[number] <= late[1] < cut:
                     del trades[tid]  # Late, and then lost: nobody can know that it was ever there.
         self.first[number] = cut
         self.now = max(self.now, log[cut].sent)
@@ -540,9 +550,9 @@ class Run:
         """Nobody can know of a trade that comes after its minute is settled. It counts once the worker has read it."""
         known, later = [], []
         for key in keys:
-            for trade, place, broken_promise in self.world.trades[key].values():
-                unread = place is not None and place[1] >= self.done[place[0]]
-                (later if broken_promise and unread and not final else known).append((place, trade))
+            for trade, _, late in self.world.trades[key].values():
+                unread = late and late[1] >= self.done[late[0]] and not final
+                (later if unread else known).append((late, trade))
         got = tuple(row[name] for name in VALUES)
         # A killed worker may have stored trades of a batch that it did not finish.
         later = sorted((pair for pair in later if pair[0][1] < self.given[pair[0][0]]), key=lambda pair: pair[0])
