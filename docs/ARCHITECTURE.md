@@ -10,7 +10,7 @@ A candle can lack trades. The connection to the exchange was lost, or a trade ca
 
 | Reason | What happened |
 |---|---|
-| `gap` | The feed was lost for part of this minute, or Kafka records that could belong to it cannot be read any more |
+| `gap` | The feed was lost during this minute or before the time for its late trades was over, or Kafka records that could belong to it cannot be read any more |
 | `late` | Trades came after the minute was settled. `late_trades` says how many are missing |
 | `clock` | The exchange's feed has not confirmed that the minute and the time for late trades are over. The clock ended it instead |
 | `unchecked` | The row was stored by a version of Flux that did not keep track |
@@ -23,7 +23,7 @@ A candle can lack trades. The connection to the exchange was lost, or a trade ca
 The ingestion process puts two more kinds of record into the topic, [between the trades](../services/market_data/models.py):
 
 - A **watermark**: every trade that the exchange had sent on this connection by time T is before this record.
-- A **lost connection**, from A to B. After a restart of the ingestion process A is unknown, and the last watermark takes its place.
+- A **lost connection**, from A to B. After a restart of the ingestion process A is unknown, and the last watermark takes its place. It marks the minutes that it touches. It also marks the ones before that were not settled yet at A, normally one, because their last trades can have been on their way.
 
 Each exchange closes its own minutes with its own watermarks. An exchange whose clock runs ahead no longer closes minutes for the others.
 
@@ -92,7 +92,7 @@ Now stop the worker at the worst moments:
 
 - [One test](../tests/test_ticker_consumer.py) runs this example and kills the worker at every record: before the write, before the commit and after it.
 - [The crash test](RECOVERY.md) kills a real worker with SIGKILL nine times against a real Kafka and PostgreSQL, also after the commit. [CI](../.github/workflows/ci.yml) repeats it.
-- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable records, records that Kafka deletes although they are still needed, clocks that are wrong or are set, two publishers at once, one that dies between two sends and a topic that gets a second partition. It kills and pauses workers between any two steps, lets a paused one go on writing after another took over, and lets the database fail. After every batch and every kill it compares each candle that claims to be complete with one made from the full list of trades. It makes no trade that is both late and lost, because of [the limits below](#what-this-does-not-protect), and it lets a candle lack a trade that came after its minute was settled until the worker has read it. In [20,000 runs](results/random-candles.json) on December 26, with 30,097 kills, 21,795 of 186,989 candles were wrong. All of them said so. That was before the test had two publishers, clocks that are set and a database that fails.
+- [A random test](../scripts/random_candles.py) makes up feeds with late and repeated trades, lost connections, unreadable records, records that Kafka deletes although they are still needed, clocks that are wrong or are set, two publishers at once, one that dies between two sends and a topic that gets a second partition. It kills and pauses workers between any two steps, lets a paused one go on writing after another took over, and lets the database fail. After every batch and every kill it compares each candle that claims to be complete with one made from the full list of trades. A trade that comes after its minute was settled is never lost there, because of [the limits below](#what-this-does-not-protect), and a candle may lack it until the worker has read it. In [20,000 runs](results/random-candles.json) on December 26, with 30,097 kills, 21,795 of 186,989 candles were wrong. All of them said so. That was before the test had two publishers, clocks that are set and a database that fails.
 
 ## What this does not protect
 
@@ -101,7 +101,7 @@ A candle can be wrong **without a mark** in these cases:
 - **The feed is wrong about itself.** If an exchange leaves trades out without closing the connection, or its clock or that of the ingestion host is off by more than 5 seconds around a lost connection, nobody notices. [The feeds](EXCHANGES.md) differ in what they promise. A clock of the ingestion host that is *set* while it runs is noticed. Every minute between the old and the new time is then a `gap`.
 - **An exchange's clock is more than a minute behind**, or the ingestion host's is always more than a minute ahead. Trades then come after their minute is settled. A candle claims to be complete until the first such trade arrives, and is marked `late` from then on. If all its trades are that late, the first one makes the candle, and it claims to be complete until the second. With less than a minute, the candle is `unfinished` while the trades come. The same can happen for the minutes that the ingestion host's clock was ahead, if the ingestion process and the worker are both restarted while it is put right.
 - **The ingestion process rejects a trade** because a field is invalid. It counts this in its metrics, but not on the candle.
-- **A trade that was both late and lost.** A gap marks the minutes in which the connection was down, not earlier ones whose trades were still on their way. For example, everything stops ten seconds after a minute ended, and a trade of that minute would have come after fifteen. Then the candle lacks it and claims to be complete, for good. The same holds, until it arrives, for a late trade that a stuck ingestion process still has while a second one already sends watermarks.
+- **A trade that would have come after its minute was settled, and was lost.** A lost connection, an unreadable record or a deleted one marks every minute that is not settled. A trade that is later than that is `late` when it comes. If it never comes, nobody can know of it, and the candle claims to be complete for good. The same holds, until it arrives, for a late trade that a stuck ingestion process still has while a second one already sends watermarks.
 - **PostgreSQL goes back in time**, from a backup or by a failover that lost rows, while Kafka's commit stays. Move the group's offset back to before the backup, or the rows in between stay missing and the minute at the edge can be partial. The same holds for moving offsets by hand and for a topic that was deleted and made again.
 - **Kafka loses records that it had confirmed**, for example when the only broker's host loses power. New records then get the same offsets. A running worker notices if it asks Kafka before new records have reached its old position, and marks its candles. If it asks later, or starts afterwards, it does not.
 
@@ -110,6 +110,7 @@ A minute **without a row** had no trades, or none arrived. `feed_gaps` has the t
 A mark can also be **too careful**:
 
 - One unreadable record marks every minute that is not settled, and five more. A lost connection marks all products of its exchange, and so does a market that the exchange confirms only after half a minute.
+- A lost connection also marks the minute before it, although most often nothing of that minute was on its way. If the clock of the ingestion host is set or the topic gets more partitions, it marks one minute more than needed.
 - A repeat of a trade that comes after its minute is settled counts as late, because the IDs are forgotten by then.
 - The demo publisher sends no watermarks, so its candles are always marked `clock`.
 - If the topic gets more partitions while a minute is open, its trades can end up in two of them. The ingestion process marks that minute and the one before it. Flux never does this by itself. [How to do it by hand](OPERATIONS.md#more-partitions).

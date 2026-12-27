@@ -193,7 +193,9 @@ def test_trade_for_a_settled_minute_without_a_candle_makes_one() -> None:
     asyncio.run(run())
 
 
-def test_lost_connection_marks_the_minutes_it_touches_and_no_others() -> None:
+def test_lost_connection_marks_the_minutes_it_touches_and_the_one_before_that_was_not_settled() -> None:
+    """A trade of the minute before can have been on its way when the connection was lost. Later minutes are whole."""
+
     async def run():
         db = FakeDatabase()
         consumer = make_consumer(db)
@@ -208,7 +210,7 @@ def test_lost_connection_marks_the_minutes_it_touches_and_no_others() -> None:
         await feed_says(consumer, "2020-01-01T00:05:05Z", exchange="kraken")
         await consumer.on_batch_end()
         marked = [(row["exchange"], row["timestamp"].minute) for row in db.rows if not row["complete"]]
-        assert marked == [("coinbase", 1), ("coinbase", 2)]
+        assert marked == [("coinbase", 0), ("coinbase", 1), ("coinbase", 2)]
         assert all(row["gap"] for row in db.rows if not row["complete"])
 
     asyncio.run(run())
@@ -217,9 +219,12 @@ def test_lost_connection_marks_the_minutes_it_touches_and_no_others() -> None:
 @pytest.mark.parametrize(
     ("last", "marks"),
     [
-        ("2020-01-01T00:01:40Z", [False, True, True, False]),
-        # A trade from the end of the first minute may still have been on its way.
         ("2020-01-01T00:01:04Z", [True, True, True, False]),
+        # The first minute is closed. A late trade of it may still have been on its way.
+        ("2020-01-01T00:01:40Z", [True, True, True, False]),
+        ("2020-01-01T00:02:04Z", [True, True, True, False]),
+        # Now it is settled, and nothing of it was expected any more.
+        ("2020-01-01T00:02:05Z", [False, True, True, False]),
     ],
 )
 def test_restarted_publisher_loses_everything_since_its_last_watermark(last, marks) -> None:
@@ -262,7 +267,10 @@ def marked(db):
 
 
 def test_lost_connection_is_widened_by_the_grace_period_on_both_sides() -> None:
-    """The clocks of a trade and of the publisher can differ by it. Here the difference crosses a minute."""
+    """The clocks of a trade and of the publisher can differ by it. Here the difference crosses a minute.
+
+    At the start it decides whether the minute before was settled.
+    """
 
     async def run(start, end):
         db = FakeDatabase()
@@ -274,9 +282,33 @@ def test_lost_connection_is_widened_by_the_grace_period_on_both_sides() -> None:
         await consumer.on_batch_end()
         return marked(db)
 
-    assert asyncio.run(run("2020-01-01T00:02:04Z", "2020-01-01T00:02:20Z")) == [1, 2]
-    assert asyncio.run(run("2020-01-01T00:02:06Z", "2020-01-01T00:02:54Z")) == [2]
-    assert asyncio.run(run("2020-01-01T00:02:40Z", "2020-01-01T00:02:56Z")) == [2, 3]
+    assert asyncio.run(run("2020-01-01T00:02:04Z", "2020-01-01T00:02:20Z")) == [0, 1, 2]
+    assert asyncio.run(run("2020-01-01T00:02:06Z", "2020-01-01T00:02:54Z")) == [1, 2]
+    assert asyncio.run(run("2020-01-01T00:02:40Z", "2020-01-01T00:02:56Z")) == [1, 2, 3]
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_trade_that_was_on_its_way_when_everything_stopped_does_not_leave_a_complete_candle(known) -> None:
+    """The minute was over and stored, and the outage is after it. Only its last trade never came."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        last = "2020-01-01T00:01:10Z"
+        start = last if known else None  # Not known if the publisher was restarted.
+        for offset, (item, sent) in enumerate(
+            [
+                (trade_at("2020-01-01T00:00:10Z"), "2020-01-01T00:00:10Z"),
+                (Watermark(exchange="coinbase", through=last), last),
+                (ConnectionLost(exchange="coinbase", start=start, end="2020-01-01T00:01:40Z"), "2020-01-01T00:01:40Z"),
+                (Watermark(exchange="coinbase", through="2020-01-01T00:09:00Z"), "2020-01-01T00:09:00Z"),
+            ]
+        ):
+            await consumer._process_batch({TP: [record(item, 0, offset, sent)]})
+        [candle] = db.rows
+        assert candle["gap"] and not candle["complete"]
+
+    asyncio.run(run())
 
 
 def test_restart_after_the_publishers_clock_was_set_back_still_marks_the_outage() -> None:

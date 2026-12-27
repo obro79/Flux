@@ -96,8 +96,8 @@ class ConnectionLost(BaseModel):
     It comes before the first watermark after the loss. While an outage lasts the record is
     repeated with the same `start` and a later `end`. `start` is None when the publisher has just
     been started and does not know: then it is the last watermark of this exchange in the topic.
-    A trade can take a moment to come from the exchange, so one stamped just before `start` can be
-    missing too.
+    A trade can take a while to come from the exchange, so one stamped before `start` can be missing
+    too. The candle worker therefore also doubts the minutes that were not settled at `start`.
     """
 
     channel: Literal["connection_lost"] = "connection_lost"

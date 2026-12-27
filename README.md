@@ -31,7 +31,7 @@ flowchart LR
 
 The engine's speed leaves out decoding messages, Kafka, the network and the database. It is not the speed of the whole pipeline. For scale, a [recorded live run](docs/results/kafka-live.json) had 3,642 trades in under three minutes.
 
-**What can still be lost:** trades sent while a feed, the ingestion process or Kafka is down, and trades that arrive more than about a minute after their candle was stored. The candle is then marked as incomplete. It is not marked, for example, if an exchange leaves out trades without closing the connection. [All the exceptions](docs/ARCHITECTURE.md#what-this-does-not-protect)
+**What can still be lost:** trades sent or still on their way while a feed, the ingestion process or Kafka is down, and trades that arrive more than about a minute after their candle was stored. The candle is then marked as incomplete. It is not marked, for example, if an exchange leaves out trades without closing the connection. [All the exceptions](docs/ARCHITECTURE.md#what-this-does-not-protect)
 
 ## Run it
 

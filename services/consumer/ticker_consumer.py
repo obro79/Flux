@@ -144,6 +144,8 @@ class TickerConsumer(BaseConsumer):
         start = feed.last_word()
         if state.start is not None:
             start = max(EPOCH, min(state.start, sent)) - feed.grace
+        # A minute that was not settled by then could still get trades, and those on their way are lost too.
+        start -= feed.correct_for
         if max(feed.last_word() + feed.grace, end - feed.grace) > now:
             # The last watermark is later than now: the publisher's clock was ahead and has been corrected.
             # The outage was then shorter than the error, and more than five minutes is not allowed.

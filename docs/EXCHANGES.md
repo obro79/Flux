@@ -28,7 +28,7 @@ Pass `--exchange coinbase --exchange kraken` to restrict the venues. The 60 seco
 
 ## Disconnects
 
-- There is **no historical backfill**. Trades missed during a gap are lost.
+- There is **no historical backfill**. Trades missed during a gap are lost. So are trades from just before it that were still on their way, and therefore the candle worker also marks the minute before, unless it was [settled](ARCHITECTURE.md#what-the-exchanges-own-feed-says) by then.
 - Snapshot history is skipped, including at startup.
 - A disconnect or rejected subscription retries after 1 to 60 seconds with exponential backoff.
 - Bitstamp uses WebSocket ping/pong to detect a dead connection. The others expect a frame within 30 seconds.

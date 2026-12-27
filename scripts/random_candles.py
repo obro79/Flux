@@ -203,12 +203,18 @@ class World:
                 side="BUY",
             )
             arrives = made + delay
-            lost = any(begin <= arrives <= end or begin <= made <= end for begin, end, _ in outages)
             if twin and twin[0] <= arrives <= twin[1]:
                 twins.append((arrives, next(order), exchange, trade))
-            # Nobody can know of a late trade that then gets lost or is unreadable, so that happens only to others.
-            lost &= delay < GRACE
-            unreadable = not lost and not silent and ahead < 2 and delay < GRACE and chance(0.01)
+            # Nobody can know of a trade that goes missing after its minute was settled, so that happens only before.
+            # If there are two publishers, the other one can have settled it already.
+            settles = (made + ahead) // 60 * 60 + 120 + GRACE
+            lost = any(
+                (begin <= arrives <= end or begin <= made <= end)
+                and (delay < GRACE or not twin and max(begin, self.wall(exchange, begin)) < settles)
+                for begin, end, _ in outages
+            )
+            noticed = delay < GRACE or not twin and max(arrives, self.wall(exchange, arrives)) < settles
+            unreadable = not lost and not silent and ahead < 2 and noticed and chance(0.01)
             minute = trade.time.replace(second=0, microsecond=0)
             place = self.trades[exchange, trade.product_id, minute]
             place[trade.trade_id] = [trade, None, None]
