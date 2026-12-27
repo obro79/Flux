@@ -141,8 +141,8 @@ class World:
         self.arrives = {}  # When the exchange sent each trade.
         self.trouble = set()
         self.minutes = rng.randint(2, 6)
-        # When the topic gets its second partition. docs/OPERATIONS.md stops all publishers for that.
-        self.grows = None
+        # When the topic gets its second partition. docs/OPERATIONS.md stops all publishers for that, or they run on.
+        self.grows, self.stops = None, rng.random() < 0.5
         if rng.random() < 0.15:
             self.partitions, self.grows = 2, rng.uniform(0, self.minutes * 60)
             self.trouble.add("grown")
@@ -176,7 +176,7 @@ class World:
         while ahead < 2 and not silent and chance(0.35) and len(outages) < 3:
             begin = rng.uniform(0, length)
             outages.append((begin, begin + rng.choice([2, 20, 100]) * rng.random(), rng.random() < 0.4))
-        if self.grows is not None and not silent:
+        if self.grows is not None and self.stops and not silent:
             outages.append((self.grows - rng.uniform(0, 3), self.grows + rng.uniform(0, 100), True))
         outages.sort()
         out = []
@@ -278,8 +278,8 @@ class World:
                 if restarted:
                     last = None
                 continue
-            if abs(wall - before - step) > 1:
-                # The minutes that could still be corrected will now settle too early.
+            if abs(wall - before - step) > 1 or (self.grows is not None and now - step < self.grows <= now):
+                # The minutes that could still be corrected will now settle too early, or lie in two partitions.
                 start = None if last is None else last - 60
                 out.append((now, next(order), exchange, self.lost(exchange, start, max(wall, last or wall))))
             if last is None or wall > last:
@@ -303,7 +303,7 @@ class World:
         begin = rng.uniform(0, self.minutes * 60)
         end = begin + rng.choice([20, 100, 500])
         if self.grows is not None and begin < self.grows:
-            end = min(end, self.grows)  # It is stopped then, and its last messages find one partition.
+            end = min(end, self.grows)  # Its last messages from before find one partition.
         return [(end if begin <= sent < end else sent, place, *rest) for place, (sent, _, *rest) in enumerate(out)]
 
     def append(self, sent, exchange, what, told):
@@ -392,6 +392,8 @@ class Run:
         self.counted = {}
         self.stats = Counter()
         self.calm = not self.world.trouble
+        # aiokafka looks for new partitions every five minutes.
+        self.seen = (self.world.grows or 0) + (0 if self.world.stops else self.rng.uniform(0, 300))
         self.asleep = self.replaced = False
         self.plan()
 
@@ -458,8 +460,10 @@ class Run:
             for number, log in enumerate(self.world.log):
                 place = max(worker.places[number], self.first[number])
                 until = self.now
-                if number and self.world.grows is not None and self.done[0] < self.world.grown_at:
-                    until = self.world.grows  # Nobody adds a partition before the first one is empty.
+                if number and self.world.grows is not None:
+                    empty = not self.world.stops or self.done[0] >= self.world.grown_at
+                    if not empty or self.now < self.seen:
+                        until = self.world.grows  # By hand, nobody adds a partition before the first one is empty.
                 records = [r for r in log[place : place + self.rng.choice([1, 5, 30, 200])] if r.sent <= until]
                 if records:
                     batch[TopicPartition("market_trades", number)] = records
