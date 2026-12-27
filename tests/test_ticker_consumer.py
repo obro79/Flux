@@ -424,6 +424,39 @@ def test_records_that_kafka_loses_while_the_worker_runs_mark_its_candles(jump) -
     asyncio.run(run())
 
 
+def test_lost_records_also_mark_an_exchange_that_comes_only_later() -> None:
+    """Nobody knows whose trades were in them, so the first minutes of a new exchange are in doubt too."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        batch = [
+            record(trade_at("2020-01-01T00:10:01Z"), 0, 0, "2020-01-01T00:10:01Z"),
+            record(trade_at("2020-01-01T00:10:02Z", trade_id="2"), 0, 5, "2020-01-01T00:10:02Z"),
+            record(trade_at("2020-01-01T00:10:20Z", exchange="kraken"), 0, 6, "2020-01-01T00:10:20Z"),
+            record(Watermark(exchange="kraken", through="2020-01-01T00:12:06Z"), 0, 7, "2020-01-01T00:12:06Z"),
+        ]
+        for item in batch:
+            await consumer._process_batch({TP: [item]})
+        [candle] = [row for row in db.rows if row["exchange"] == "kraken"]
+        assert candle["gap"] and not candle["complete"]
+
+    asyncio.run(run())
+
+
+def test_a_minute_closes_when_the_watermark_is_the_grace_period_past_its_end() -> None:
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        await consumer._process_batch({TP: [record(trade_at("2020-01-01T00:00:10Z"), 0, 0, "2020-01-01T00:00:10Z")]})
+        for offset, second in ((1, "04"), (2, "05")):
+            time = f"2020-01-01T00:01:{second}Z"
+            await consumer._process_batch({TP: [record(Watermark(exchange="coinbase", through=time), 0, offset, time)]})
+            assert len(db.rows) == (second == "05")
+
+    asyncio.run(run())
+
+
 def test_lost_records_mark_a_minute_when_the_next_one_has_a_clock_that_is_behind() -> None:
     """How long records were lost for is known only from the time on the next one, and it is of another exchange."""
 
