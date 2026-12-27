@@ -19,19 +19,19 @@ flowchart LR
 
 **The hard part is a crash in the middle of a minute.** A candle is written a few seconds after its minute ends, so until then its trades are not in the database. The candle worker therefore never moves its Kafka offset past the first trade of a candle that can still change. After a restart it reads those trades again. Each stored candle knows which Kafka records it was made from, and only a candle from at least the same records may replace it.
 
-**Every candle is right, or says that it may not be.** A lost connection, a trade that came too late or a minute that only the clock closed is marked on the candle, with the reason. A candle counts as complete about a minute after its end, because until then a late trade still corrects it.
+**Every candle is right, or says that it may not be**, with [a short list of exceptions](docs/ARCHITECTURE.md#what-this-does-not-protect). A lost connection, a trade that came too late or a minute that only the clock closed is marked on the candle, with the reason. A candle counts as complete about a minute after its end, because until then a late trade still corrects it.
 
 | What was checked | Result |
 |---|---|
-| Candle worker killed nine times around storing, correcting and settling one minute | [One correct candle](docs/RECOVERY.md) after every kill, nothing lost or doubled. Nine made-up records in one market. CI repeats it with a real Kafka and PostgreSQL |
+| Candle worker killed nine times around storing, correcting and settling one minute | [Never a wrong candle without a mark](docs/RECOVERY.md), and no trade lost or counted twice. Nine made-up records in one market. CI repeats it with a real Kafka and PostgreSQL |
 | The offline replay's candle engine alone, one thread, made-up trades | [987,000 trades a second](docs/BENCHMARK.md). 99% of updates took about 4.1 µs or less, not counting the closing of a minute |
 | Its candles against a separate, simpler calculation | [600 of 600 match](docs/BENCHMARK.md) |
-| Whole pipeline, one real Nasdaq close at its own speed: 457,000 trades in six minutes | [23,117 of 23,117 candles right](docs/LOAD.md#the-code-as-it-is-now), on one laptop |
+| Whole pipeline, one real Nasdaq close at its own speed: 457,000 trades in six minutes | [23,117 of 23,117 candles right](docs/LOAD.md#a-later-check-december-26), on one laptop, with the code of December 26 |
 | One price update to 1,000 WebSocket clients on the same machine | [All 1,000 got it](docs/WEBSOCKETS.md), from one loop that reads Redis |
 
 The engine's speed leaves out decoding messages, Kafka, the network and the database. It is not the speed of the whole pipeline. For scale, a [recorded live run](docs/results/kafka-live.json) had 3,642 trades in under three minutes.
 
-**What can still be lost:** trades sent while a feed, the ingestion process or Kafka is down, and trades that arrive more than about a minute after their candle was stored. The candle is then marked as incomplete. It is not marked if an exchange leaves out trades without closing the connection. [More on the limits](docs/ARCHITECTURE.md#what-this-does-not-protect)
+**What can still be lost:** trades sent while a feed, the ingestion process or Kafka is down, and trades that arrive more than about a minute after their candle was stored. The candle is then marked as incomplete. It is not marked, for example, if an exchange leaves out trades without closing the connection. [All the exceptions](docs/ARCHITECTURE.md#what-this-does-not-protect)
 
 ## Run it
 
