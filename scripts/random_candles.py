@@ -20,6 +20,7 @@ from contextlib import closing
 from datetime import UTC, datetime, timedelta
 from math import isclose
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 import psycopg2
@@ -27,6 +28,7 @@ from aiokafka import TopicPartition
 from psycopg2.extensions import make_dsn
 
 from services.consumer import ticker_consumer
+from services.consumer.base_consumer import BaseConsumer
 from services.consumer.offsets import OffsetTracker
 from services.consumer.ticker_consumer import TickerConsumer
 from services.database.database import ALL_MINUTES, Database
@@ -361,12 +363,8 @@ class Run:
         self.asleep, self.replaced = False, True
 
     def worker(self):
-        worker = TickerConsumer.__new__(TickerConsumer)
-        worker.group_id = "random"
-        worker.db = Steps(self)
-        worker.grace = timedelta(seconds=GRACE)
-        worker._partitions, worker._gaps = {}, []
-        worker._offsets = OffsetTracker()
+        with patch.object(BaseConsumer, "__init__", without_kafka):
+            worker = TickerConsumer(Steps(self), timedelta(seconds=GRACE))
         worker.dlq_producer = SimpleNamespace(send_and_wait=nothing)
         worker.consumer = Kafka(self)
         worker.places = [
@@ -509,6 +507,11 @@ class Run:
 
     def kept(self, place):
         return place[1] >= self.first[place[0]]
+
+
+def without_kafka(worker, group_id):
+    worker.group_id = group_id
+    worker._offsets = OffsetTracker()
 
 
 async def nothing(*args, **kwargs):
