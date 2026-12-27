@@ -94,7 +94,8 @@ class TickerConsumer(BaseConsumer):
 
     def _doubt_everyone(self, state: PartitionState, sent: datetime) -> None:
         """Records sent up to this time are gone. A valid trade is at most MAX_TRADE_SKEW ahead of its record."""
-        end = sent + MAX_TRADE_SKEW
+        # That time can come from a publisher whose clock is behind. Then what the others have closed is later.
+        end = max(sent, *(feed.closed_to for feed in state.feeds.values()), EPOCH) + MAX_TRADE_SKEW
         self._gaps += [(exchange, max(state.began, feed.sure_to()), end) for exchange, feed in state.feeds.items()]
         state.unsure_to = max(state.unsure_to, end)
 
