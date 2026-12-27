@@ -403,7 +403,7 @@ class Replay:
         self.server = services["bootstrap_server"]
         self.day = Day(args.trades, *args.window, args.connections, args.speed)
         self.sizes = array("I", (last - first for first, last, _, _ in self.day.messages()))
-        names = load.worker_names(load.ROLES, args.workers)
+        names = load.worker_names(load.ROLES, [args.workers] * len(load.ROLES))
         self.ports = dict(zip(names, load.free_ports(len(names)), strict=True))
         self.scraper = load.Scraper(self.ports)
         self.workers = {}
