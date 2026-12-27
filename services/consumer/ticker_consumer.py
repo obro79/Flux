@@ -60,6 +60,12 @@ class TickerConsumer(BaseConsumer):
             self._partitions[partition] = state
         else:
             following = self._offsets.processed[partition]
+        sent = [record.timestamp or 0 for record in records]
+        if record_time(max(min(sent), 0)) < state.began:
+            # The clock was wrong when the partition began, and no gap so far reaches back further than that.
+            self._gaps += [(exchange, EPOCH, state.began) for exchange in state.feeds]
+            state.unsure_to = max(state.unsure_to, state.began)
+            state.began = EPOCH
         # Kafka deletes old records whether they were read or not, and the client then goes on with the oldest
         # that is left. It can also lose its newest ones, and then the client goes back. Neither is an error.
         if records[0].offset != following:
@@ -68,8 +74,7 @@ class TickerConsumer(BaseConsumer):
                 feed.skip_to(records[0].offset)
         await super()._process_partition(partition, records)
         # A backlog is read faster than it was written, so go by the time each record was sent.
-        sent = max(record.timestamp or 0 for record in records)
-        state.clock = max(state.clock, record_time(max(sent, 0)))
+        state.clock = max(state.clock, record_time(max(*sent, 0)))
 
     async def _open(self, partition: TopicPartition, first: aiokafka.ConsumerRecord) -> tuple[PartitionState, int]:
         """Load what an earlier worker settled. Also returns the offset that must come first if none are missing."""
@@ -107,6 +112,11 @@ class TickerConsumer(BaseConsumer):
         if result == "accepted":
             # The candles of a minute settle together, so the first of its trades holds the offset for all.
             self.defer_until_durable((self.current_partition, trade.exchange, minute_bucket(trade.time)))
+        if trade.time < self._partitions[self.current_partition].began:
+            # No gap here reaches back that far, so nothing is known of its minute.
+            minute = minute_bucket(trade.time)
+            if (gap := (trade.exchange, minute, minute)) not in self._gaps:
+                self._gaps.append(gap)
 
     async def process_feed_state(self, state: FeedState) -> None:
         feed = self._feed(state.exchange)
@@ -117,14 +127,16 @@ class TickerConsumer(BaseConsumer):
             return
         # A trade's clock and the publisher's can differ by the grace period, so widen the gap by it.
         end = max(EPOCH, min(state.end, sent))
+        start = feed.last_word()
         if state.start is not None:
             start = max(EPOCH, min(state.start, sent)) - feed.grace
-        else:
-            start = feed.last_word()
-            if start + feed.grace > end:
-                # The last watermark is later than the restart: the publisher's clock was ahead and has been
-                # corrected. The outage was then shorter than the error, and more than five minutes is not allowed.
-                start = end - MAX_TRADE_SKEW - feed.grace
+        if feed.last_word() + feed.grace > end:
+            # The last watermark is later than this: the publisher's clock was ahead and has been corrected.
+            # The outage was then shorter than the error, and more than five minutes is not allowed.
+            start = min(start, end - MAX_TRADE_SKEW - feed.grace)
+            # The minutes up to that watermark are closed already, and their trades are still to come. If this
+            # worker has not read one, an earlier worker has read on from here, and its watermark is no error.
+            end = max(end, feed.told or end)
         began = self._partitions[self.current_partition].began
         self._gaps.append((state.exchange, max(began, start), end + feed.grace))
 

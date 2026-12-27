@@ -14,7 +14,7 @@ from scripts.random_candles import FakeTable
 from services.consumer.offsets import OffsetTracker
 from services.consumer.ticker_consumer import PartitionState, TickerConsumer
 from services.database.database import Database
-from services.market_data.candles import CandleAggregator, minute_bucket
+from services.market_data.candles import CandleAggregator, LiveCandles, minute_bucket
 from services.market_data.models import ConnectionLost, MarketTradeMessage, Trade, Watermark
 
 TP = TopicPartition("market_trades", 0)
@@ -292,6 +292,68 @@ def test_restart_after_the_publishers_clock_was_set_back_still_marks_the_outage(
         await consumer.process_feed_state(ConnectionLost(exchange="coinbase", start=None, end="2020-01-01T14:00:58Z"))
         await consumer.on_batch_end()
         assert marked(db) == [0]
+
+    asyncio.run(run())
+
+
+def test_clock_set_back_marks_the_minutes_that_it_had_already_closed() -> None:
+    """The publisher's clock was ten minutes ahead for a while. Trades of those ten minutes find them settled."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = make_consumer(db)
+        await feed_says(consumer, "2020-01-01T00:10:30Z")
+        await consumer.on_batch_end()
+        next_record(consumer)
+        lost = ConnectionLost(exchange="coinbase", start="2020-01-01T00:10:30Z", end="2020-01-01T00:10:30Z")
+        consumer._record.timestamp = int(datetime(2020, 1, 1, 0, 1, 0, tzinfo=timezone.utc).timestamp() * 1000)
+        await consumer.process_feed_state(lost)
+        for minute in (1, 5):
+            await consumer.process_trade(trade_at(f"2020-01-01T00:0{minute}:10Z"))
+        await consumer.on_batch_end()
+        assert marked(db) == [1, 5]
+
+    asyncio.run(run())
+
+
+def test_records_read_again_do_not_look_like_a_clock_that_was_set_back() -> None:
+    """The worker before this one had read on, so what it closed is later than the lost connection."""
+
+    async def run():
+        db = FakeDatabase()
+        db.save_feed_state("coinbase", 0, *[datetime(2020, 1, 1, 0, minute, tzinfo=timezone.utc) for minute in (3, 1)])
+        consumer = make_consumer(db)
+        consumer._partitions[TP].feeds["coinbase"] = LiveCandles(
+            "coinbase", closed_to=datetime(2020, 1, 1, 0, 3, tzinfo=timezone.utc)
+        )
+        await consumer.process_feed_state(ConnectionLost(exchange="coinbase", start=None, end="2020-01-01T00:00:30Z"))
+        await consumer.process_trade(trade_at("2020-01-01T00:02:10Z"))
+        await feed_says(consumer, "2020-01-01T00:03:10Z")
+        await consumer.on_batch_end()
+        assert marked(db) == []
+
+    asyncio.run(run())
+
+
+def test_clock_that_was_wrong_when_the_topic_began_hides_no_gap() -> None:
+    """No gap reaches back further than the first record of the partition, so its time must be right."""
+
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        lost = ConnectionLost(exchange="coinbase", start="2020-01-01T00:01:20Z", end="2020-01-01T00:01:40Z")
+        # Its trade is from before the partition began, if one believes the first record.
+        early = record(trade_at("2020-01-01T00:00:10Z", exchange="kraken"), 0, 0, "2020-01-01T00:55:00Z")
+        await consumer._process_batch({TP: [early]})
+        assert ("kraken", minute_bucket(trade_at("2020-01-01T00:00:10Z").time)) in db.gaps
+        batch = [
+            record(trade_at("2020-01-01T00:01:10Z"), 0, 1, "2020-01-01T00:01:10Z"),
+            record(lost, 0, 2, "2020-01-01T00:01:40Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:03:05Z"), 0, 3, "2020-01-01T00:03:05Z"),
+        ]
+        await consumer._process_batch({TP: batch})
+        assert db.by_key["coinbase", "BTC-USD", datetime(2020, 1, 1, 0, 1, tzinfo=timezone.utc)]["gap"]
+        assert db.gaps["kraken", datetime(1970, 1, 1, tzinfo=timezone.utc)].minute == 50
 
     asyncio.run(run())
 
