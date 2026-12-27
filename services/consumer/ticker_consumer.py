@@ -124,8 +124,8 @@ class TickerConsumer(BaseConsumer):
         if result == "accepted":
             # The candles of a minute settle together, so the first of its trades holds the offset for all.
             self.defer_until_durable((self.current_partition, trade.exchange, minute))
-        began = self._partitions[self.current_partition].began + MAX_TRADE_SKEW
-        if trade.time < began and minute < minute_bucket(began):
+        first = self._partitions[self.current_partition].began + MAX_TRADE_SKEW
+        if trade.time < first - self.grace and minute < minute_bucket(first):
             # The partition began after this minute. If the topic had others before, its trades can be in one of them.
             if (gap := (trade.exchange, minute, minute)) not in self._gaps:
                 self._gaps.append(gap)

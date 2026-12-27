@@ -466,6 +466,21 @@ def test_late_trade_in_a_new_partition_is_not_a_whole_candle() -> None:
     asyncio.run(run())
 
 
+def test_first_trade_of_a_topic_can_be_from_just_before_the_border_of_a_minute() -> None:
+    async def run():
+        db = FakeDatabase()
+        consumer = starting_worker(db)
+        batch = [
+            record(trade_at("2020-01-01T00:00:59.900Z"), 0, 0, "2020-01-01T00:01:00.100Z"),
+            record(Watermark(exchange="coinbase", through="2020-01-01T00:02:06Z"), 0, 1, "2020-01-01T00:02:06Z"),
+        ]
+        await consumer._process_batch({TP: batch})
+        [candle] = db.rows
+        assert candle["complete"]
+
+    asyncio.run(run())
+
+
 def test_lost_records_also_mark_an_exchange_that_comes_only_later() -> None:
     """Nobody knows whose trades were in them, so the first minutes of a new exchange are in doubt too."""
 
