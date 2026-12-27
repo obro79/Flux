@@ -163,7 +163,9 @@ class World:
     def feed(self, exchange, calm):
         rng, length = self.rng, self.minutes * 60
         chance = (lambda p: False) if calm else (lambda p: rng.random() < p)
-        ahead = rng.choice([30, 90, 200]) if self.grows is None and chance(0.1) else rng.uniform(-1, 1)
+        # The exchange's clock is ahead, or the publisher's is behind, which looks the same. Then no outage may come.
+        alone = self.grows is None or not self.stops
+        ahead = rng.choice([30, 90, 200]) if alone and chance(0.1) else rng.uniform(-1, 1)
         silent = chance(0.08)  # Like the demo publisher: no watermarks at all.
         late_share = rng.choice([0.05, 0.3]) if chance(0.4) else 0
         if ahead > 2:
@@ -231,10 +233,11 @@ class World:
                     out.append((again, next(order), exchange, trade))
         if not silent:
             # After the last trade the feed goes on long enough for every minute to settle.
-            out += self.words(exchange, outages, -rng.uniform(GRACE + 1, 40), self.last_word(exchange, length), order)
+            begin = -rng.uniform(GRACE + 1, 40)
+            out += self.words(exchange, outages, begin, self.last_word(exchange, length), order, out)
         out = self.slow_down(out, chance)
         if twin:
-            out += self.slow_down(twins + self.words(exchange, [], *twin, order), chance)
+            out += self.slow_down(twins + self.words(exchange, [], *twin, order, twins), chance)
         return out
 
     def jumps(self, length):
@@ -253,7 +256,7 @@ class World:
         """What the publisher's clock says."""
         return now + next((off for begin, off in reversed(self.clocks[exchange]) if begin <= now), 0)
 
-    def words(self, exchange, outages, now, until, order):
+    def words(self, exchange, outages, now, until, order, trades):
         """The watermarks and lost connections of a publisher that keeps its promises."""
         rng, out = self.rng, []
         step = rng.choice([1, 3, 10])
@@ -288,7 +291,10 @@ class World:
             if abs(wall - before - step) > 1 or (self.grows is not None and now - step < self.grows <= now):
                 # The minutes that could still be corrected will now settle too early, or lie in two partitions.
                 start = None if last is None else last - 60
-                out.append((now, next(order), exchange, self.lost(exchange, start, max(wall, last or wall))))
+                published = (what.time for sent, _, _, what in trades if sent <= now and isinstance(what, Trade))
+                newest = (max(published, default=START) - START).total_seconds()
+                end = max(wall, last or wall, newest)
+                out.append((now, next(order), exchange, self.lost(exchange, start, end)))
             if last is None or wall > last:
                 out.append((now, next(order), exchange, Watermark(exchange=exchange, through=at(wall))))
                 last = wall

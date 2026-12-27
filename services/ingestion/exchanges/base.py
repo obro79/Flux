@@ -21,7 +21,15 @@ from websockets.protocol import State
 from services.config import kafka_bootstrap_servers
 from services.ingestion import metrics
 from services.ingestion.sends import TOPIC, Sends
-from services.market_data.models import ConnectionLost, FeedState, MarketTradeMessage, Trade, Watermark, market_key
+from services.market_data.models import (
+    MAX_TRADE_SKEW,
+    ConnectionLost,
+    FeedState,
+    MarketTradeMessage,
+    Trade,
+    Watermark,
+    market_key,
+)
 from services.topics import create_missing_topics
 
 logger = logging.getLogger(__name__)
@@ -63,6 +71,7 @@ class BaseExchange(ABC):
         self.retry_delay = 1
         self._clocks = datetime.now(UTC), monotonic()
         self.partitions: int | None = None
+        self.newest_trade: datetime | None = None  # By the exchange's clock.
         # The next lost connection must also cover the last minute before it, whose late trades are still to come.
         self.reach_back = False
         self._socket: websockets.ClientConnection | None = None
@@ -100,6 +109,8 @@ class BaseExchange(ABC):
         grouped: dict[str, list[Trade]] = defaultdict(list)
         for trade in live_trades(message):
             grouped[trade.product_id].append(trade)
+            if self.newest_trade is None or trade.time > self.newest_trade:
+                self.newest_trade = trade.time
         for product, trades in grouped.items():
             batch = MarketTradeMessage.from_trades(exchange=self.name, trades=trades, timestamp=message.timestamp)
             await self.sends.send(
@@ -193,8 +204,13 @@ class BaseExchange(ABC):
         start = self.through
         if start is not None:
             end = max(end, start)  # The clock can be set back.
-            if self.reach_back:
+        if self.reach_back:
+            if start is not None:
                 start -= timedelta(minutes=1)
+            if self.newest_trade is not None:
+                # Our clock can be behind the exchange's. A minute that is split over two partitions is then later
+                # than `end`, but never later than the newest trade. One absurd time must not mark years.
+                end = max(end, min(self.newest_trade, end + MAX_TRADE_SKEW))
         await self._send_state(producer, ConnectionLost(exchange=self.name, start=start, end=end))
         self.reach_back = False
 

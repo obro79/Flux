@@ -30,8 +30,8 @@ ACKS = [
 ]
 
 
-def trade(number, symbol="BTC/USD"):
-    row = dict(symbol=symbol, side="buy", price=100, qty=1, trade_id=number, timestamp="2026-01-01T00:00:00Z")
+def trade(number, symbol="BTC/USD", time="2026-01-01T00:00:00Z"):
+    row = dict(symbol=symbol, side="buy", price=100, qty=1, trade_id=number, timestamp=time)
     return json.dumps({"channel": "trade", "type": "update", "data": [row]})
 
 
@@ -276,6 +276,35 @@ def test_partitions_added_while_the_connection_lasts_are_a_gap(monkeypatch):
         assert first == second
         before = topic.records[topic.records.index(first) - 1]
         assert first.start == before.through - timedelta(minutes=1)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("ahead", "marked"), [(-60, 0), (30, 30), (10**8, 300)])
+def test_partitions_added_while_our_clock_is_behind_are_a_gap_up_to_the_newest_trade(monkeypatch, ahead, marked):
+    """The minute that is split is one of the exchange's clock. One trade from another year must not mark years."""
+    newest = datetime.now(UTC) + timedelta(seconds=ahead)
+
+    async def exchange(socket):
+        for ack in ACKS:
+            await socket.send(ack)
+        await socket.send(trade(1, time=newest.isoformat()))
+        await socket.send(trade(2, time=(newest - timedelta(seconds=5)).isoformat()))  # Not in order.
+        await socket.wait_closed()
+
+    async def run():
+        async with running(monkeypatch, exchange) as (_, topic, _):
+            await until(lambda: len(topic.ids) == 2 and topic.of(Watermark))
+            topic.partitions = {0, 1}
+            await until(lambda: len(topic.of(ConnectionLost)) >= 2)
+            seen = len(topic.records)
+            await until(lambda: len(topic.records) > seen + 2)
+        gap = topic.of(ConnectionLost)[1]
+        through = next(mark.through for mark in topic.of(Watermark) if mark.through > gap.start + timedelta(minutes=1))
+        if ahead == 30:
+            assert gap.end == newest
+        else:
+            assert gap.end == through + timedelta(seconds=marked)
 
     asyncio.run(run())
 

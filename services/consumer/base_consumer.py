@@ -30,11 +30,10 @@ from services.consumer.metrics import (
 )
 from services.consumer.offsets import OffsetTracker
 from services.market_data.candles import EPOCH
-from services.market_data.models import FeedState, MarketTradeMessage, Trade, parse_record
+from services.market_data.models import MAX_TRADE_SKEW, FeedState, MarketTradeMessage, Trade, parse_record
 
 logger = logging.getLogger(__name__)
 METRIC_EXCHANGES = frozenset(supported_exchanges())
-MAX_TRADE_SKEW = timedelta(minutes=5)
 # Kafka gives up on a silent worker after SESSION and on one that will not let go of its partitions
 # after REBALANCE. Stop waiting for a batch before that.
 SESSION_SECONDS = 10

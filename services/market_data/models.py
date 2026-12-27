@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Annotated, Literal, Self
 
 from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_validator, model_validator
@@ -8,6 +8,8 @@ from pydantic import AwareDatetime, BaseModel, Field, StringConstraints, field_v
 Identifier = Annotated[str, StringConstraints(pattern=r"^[^:\s\x00]+$")]
 Amount = Annotated[float, Field(gt=0, allow_inf_nan=False)]
 Side = Literal["BUY", "SELL"]
+# The workers refuse a trade that is further ahead of its Kafka record.
+MAX_TRADE_SKEW = timedelta(minutes=5)
 
 
 def market_key(exchange: str, product_id: str) -> bytes:
