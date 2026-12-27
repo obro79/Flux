@@ -25,7 +25,7 @@ Start with [the offset rule](ARCHITECTURE.md#the-offset-rule), which is the core
 
 1. Open [90 days of BTC](https://flux-markets.vercel.app/?asset=BTC&venue=coinbase&minutes=1440&range=2160&studies=ema,volume,spread) with the price differences between exchanges below the chart.
 2. Open [a trade that arrives at the deadline](https://flux-markets.vercel.app/lab.html#deadline). One more second of waiting changes the candle's close from 90,006 to 90,012.
-3. Open [Pipeline](https://flux-markets.vercel.app/pipeline.html). It shows a recorded run of the Python pipeline. **Start live run** starts or joins a new one.
+3. Open [Pipeline](https://flux-markets.vercel.app/pipeline.html). It shows a recorded run of the Python pipeline, in an older version whose candles do not say yet whether they are complete. **Start live run** starts or joins a new one.
 
 ## The offline replay
 
@@ -39,7 +39,7 @@ Every number links to its recorded file. They are separate checks of single part
 
 | Check | Result | Page |
 |---|---|---|
-| [Worker killed nine times](results/recovery-kills.json) | No trade lost or counted twice, and no candle wrong without saying so | [Crash test](RECOVERY.md) |
+| [Worker killed nine times](results/recovery-kills.json) | After every kill the stored candle was right or marked. The one trade that came too late was counted once | [Crash test](RECOVERY.md) |
 | [20,000 random feeds with kills](results/random-candles.json) | No wrong candle without a mark, with the code and the test of December 27. 1,500 more used PostgreSQL | [Architecture](ARCHITECTURE.md#how-this-is-tested) |
 | [Candle engine](results/engine.json) | 986,764 trades a second, 600 of 600 candles match | [Benchmarks](BENCHMARK.md#candle-engine) |
 | [1,000 WebSocket clients](results/websocket.json) | All got the update, on one machine and without Kafka | [WebSocket prices](WEBSOCKETS.md) |

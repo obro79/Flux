@@ -8,7 +8,7 @@ web
 
 ## Users
 
-People checking a public crypto market feed and investigating how trades became candles. A second audience is a recruiter opening a résumé link without credentials or a local development environment.
+People checking a public crypto market feed and investigating how trades became candles. The site works without credentials or a local development environment.
 
 ## Product purpose
 
